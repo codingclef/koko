@@ -524,7 +524,50 @@ describe('EventFormModal', () => {
     expect(dateInputs[1]).toHaveAccessibleName(/종료 날짜/)
   })
 
-  it('보이는 날짜 버튼 클릭 시 데스크톱 날짜 picker를 연다', () => {
+  describe('데스크톱 날짜 선택기', () => {
+    const original = window.matchMedia
+
+    beforeEach(() => {
+      window.matchMedia = jest.fn().mockReturnValue({
+        matches: true, addEventListener: jest.fn(), removeEventListener: jest.fn(),
+      })
+    })
+
+    afterEach(() => {
+      window.matchMedia = original
+    })
+
+    it('이전 달을 선택하면 시작과 종료에 반영하고 초점을 복원한다', () => {
+      render(<EventFormModal {...defaultProps} initial={appointment} />)
+      const start = screen.getByTestId('start-date-button')
+      fireEvent.click(start)
+      const panel = within(screen.getByRole('dialog', { name: '시작 날짜' }))
+      expect(panel.getByText('18')).toHaveFocus()
+      fireEvent.click(panel.getByLabelText('이전 달'))
+      fireEvent.click(panel.getByText('21'))
+      expect(start).toHaveFocus()
+      expect(start).toHaveTextContent('2026년 12월 21일')
+      expect(screen.getByTestId('end-date-button')).toHaveTextContent('2026년 12월 21일')
+      expect(screen.queryByRole('dialog', { name: '시작 날짜' })).toBeNull()
+    })
+
+    it('방향키로 이동하고 Escape 또는 외부 클릭으로 선택 없이 닫는다', () => {
+      render(<EventFormModal {...defaultProps} initial={appointment} />)
+      const end = screen.getByTestId('end-date-button')
+      fireEvent.click(end)
+      const panel = screen.getByRole('dialog', { name: '종료 날짜' })
+      fireEvent.keyDown(panel, { key: 'ArrowRight' })
+      expect(within(panel).getByText('19')).toHaveFocus()
+      fireEvent.keyDown(panel, { key: 'Escape' })
+      expect(end).toHaveFocus()
+      expect(end).toHaveTextContent('2027년 1월 18일')
+      fireEvent.click(end)
+      fireEvent.pointerDown(document.body)
+      expect(end).toHaveAttribute('aria-expanded', 'false')
+    })
+  })
+
+  it('모바일 날짜 버튼 클릭 시 기본 날짜 picker를 연다', () => {
     render(<EventFormModal {...defaultProps} initialDate={new Date('2026-03-31')} />)
     const dateInputs = document.querySelectorAll('input[type="date"]')
     const startShowPicker = jest.fn()
