@@ -203,29 +203,57 @@ describe('EventFormModal', () => {
     )
   })
 
-  it('종료 날짜가 시작보다 이르면 저장이 차단된다', async () => {
-    render(<EventFormModal {...defaultProps} initialDate={new Date('2026-03-31')} />)
+  const appointment = {
+    id: 'visit', family_id: 'fam-1', calendar_id: 'cal-1', created_by: 'user-1',
+    title: '검진', description: null, is_all_day: false, is_cancelled: false,
+    start_at: new Date('2027-01-18T08:45').toISOString(),
+    end_at: new Date('2027-01-18T09:10').toISOString(),
+    label_color: null, series_id: null, series_occurrence_date: null, created_at: '', updated_at: '',
+  }
 
-    // 종일 해제
-    fireEvent.click(screen.getByRole('button', { name: '종일' }))
+  it.each(['시작', '종료'])('%s 날짜를 전년으로 옮겨도 25분 일정을 유지한다', async (field) => {
+    render(<EventFormModal {...defaultProps} initial={appointment} />)
+    fireEvent.change(screen.getByLabelText(new RegExp(field + ' 날짜')), { target: { value: '2026-12-21' } })
+    await act(async () => { fireEvent.click(screen.getByText('저장')) })
+    expect(defaultProps.onSave).toHaveBeenCalledWith(expect.objectContaining({
+      startAt: new Date('2026-12-21T08:45').toISOString(),
+      endAt: new Date('2026-12-21T09:10').toISOString(),
+    }))
+  })
 
-    // 시작: 2026-03-31 09:00 (기본)
-    // 종료 날짜를 이전 날짜로 변경
-    const dateInputs = document.querySelectorAll('input[type="date"]')
-    const endDateInput = dateInputs[1] as HTMLInputElement
-    fireEvent.change(endDateInput, { target: { value: '2026-03-30' } })
+  it.each(['시작', '종료'])('%s 날짜를 지우면 원래 날짜로 저장한다', async (field) => {
+    render(<EventFormModal {...defaultProps} initial={appointment} />)
+    fireEvent.change(screen.getByLabelText(new RegExp(field + ' 날짜')), { target: { value: '' } })
+    await act(async () => { fireEvent.click(screen.getByText('저장')) })
+    expect(defaultProps.onSave).toHaveBeenCalledWith(expect.objectContaining({
+      startAt: appointment.start_at, endAt: appointment.end_at,
+    }))
+  })
 
-    // 종료가 시작으로 복귀되어야 함
-    expect(endDateInput.value).toBe('2026-03-31')
+  it('종일 일정의 기간 조절과 양방향 이동을 구분한다', () => {
+    render(<EventFormModal {...defaultProps} initialDate={new Date(2027, 0, 10)} />)
+    const start = screen.getByLabelText(/시작 날짜/)
+    const end = screen.getByLabelText(/종료 날짜/)
+    fireEvent.change(end, { target: { value: '2027-01-12' } })
+    expect(end).not.toHaveAttribute('min')
+    expect(start).toHaveValue('2027-01-10')
+    fireEvent.change(end, { target: { value: '2027-01-08' } })
+    expect(start).toHaveValue('2027-01-06')
+    expect(end).toHaveValue('2027-01-08')
+    fireEvent.change(start, { target: { value: '2027-01-30' } })
+    expect(end).toHaveValue('2027-02-01')
+  })
 
-    // 저장 시도해도 onSave 미호출 (title 없어서 차단됨 + end < start 차단)
-    const titleInput = screen.getByPlaceholderText('제목')
-    fireEvent.change(titleInput, { target: { value: '테스트' } })
-    // 종료가 이미 시작과 같으므로 저장 가능
-    await act(async () => {
-      fireEvent.click(screen.getByText('저장'))
-    })
-    expect(defaultProps.onSave).toHaveBeenCalled()
+  it('자정을 넘는 일정의 날짜 간격과 시각을 유지한다', async () => {
+    render(<EventFormModal {...defaultProps} initial={{
+      ...appointment, end_at: new Date('2027-01-19T01:00').toISOString(),
+    }} />)
+    fireEvent.change(screen.getByLabelText(/시작 날짜/), { target: { value: '2026-12-31' } })
+    await act(async () => { fireEvent.click(screen.getByText('저장')) })
+    expect(defaultProps.onSave).toHaveBeenCalledWith(expect.objectContaining({
+      startAt: new Date('2026-12-31T08:45').toISOString(),
+      endAt: new Date('2027-01-01T01:00').toISOString(),
+    }))
   })
 
   it('시작 날짜가 종료 날짜보다 뒤로 바뀌면 종료 날짜를 시작 날짜로 보정한다', () => {
@@ -496,7 +524,50 @@ describe('EventFormModal', () => {
     expect(dateInputs[1]).toHaveAccessibleName(/종료 날짜/)
   })
 
-  it('보이는 날짜 버튼 클릭 시 데스크톱 날짜 picker를 연다', () => {
+  describe('데스크톱 날짜 선택기', () => {
+    const original = window.matchMedia
+
+    beforeEach(() => {
+      window.matchMedia = jest.fn().mockReturnValue({
+        matches: true, addEventListener: jest.fn(), removeEventListener: jest.fn(),
+      })
+    })
+
+    afterEach(() => {
+      window.matchMedia = original
+    })
+
+    it('이전 달을 선택하면 시작과 종료에 반영하고 초점을 복원한다', () => {
+      render(<EventFormModal {...defaultProps} initial={appointment} />)
+      const start = screen.getByTestId('start-date-button')
+      fireEvent.click(start)
+      const panel = within(screen.getByRole('dialog', { name: '시작 날짜' }))
+      expect(panel.getByText('18')).toHaveFocus()
+      fireEvent.click(panel.getByLabelText('이전 달'))
+      fireEvent.click(panel.getByText('21'))
+      expect(start).toHaveFocus()
+      expect(start).toHaveTextContent('2026년 12월 21일')
+      expect(screen.getByTestId('end-date-button')).toHaveTextContent('2026년 12월 21일')
+      expect(screen.queryByRole('dialog', { name: '시작 날짜' })).toBeNull()
+    })
+
+    it('방향키로 이동하고 Escape 또는 외부 클릭으로 선택 없이 닫는다', () => {
+      render(<EventFormModal {...defaultProps} initial={appointment} />)
+      const end = screen.getByTestId('end-date-button')
+      fireEvent.click(end)
+      const panel = screen.getByRole('dialog', { name: '종료 날짜' })
+      fireEvent.keyDown(panel, { key: 'ArrowRight' })
+      expect(within(panel).getByText('19')).toHaveFocus()
+      fireEvent.keyDown(panel, { key: 'Escape' })
+      expect(end).toHaveFocus()
+      expect(end).toHaveTextContent('2027년 1월 18일')
+      fireEvent.click(end)
+      fireEvent.pointerDown(document.body)
+      expect(end).toHaveAttribute('aria-expanded', 'false')
+    })
+  })
+
+  it('모바일 날짜 버튼 클릭 시 기본 날짜 picker를 연다', () => {
     render(<EventFormModal {...defaultProps} initialDate={new Date('2026-03-31')} />)
     const dateInputs = document.querySelectorAll('input[type="date"]')
     const startShowPicker = jest.fn()
