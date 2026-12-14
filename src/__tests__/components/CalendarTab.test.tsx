@@ -758,7 +758,7 @@ describe('CalendarTab — touch-action 스크롤 차단', () => {
     await act(async () => {})
     const header = screen.getByTestId('calendar-tab-header')
     expect(header).toHaveStyle({ marginTop: 'var(--ios-header-gap)' })
-    expect(header.className).toContain('pt-2')
+    expect(header.className).toContain('pt-1.5')
     expect(header.className).not.toContain('pt-8')
   })
 
