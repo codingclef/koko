@@ -84,7 +84,7 @@ describe('EventDetailSheet', () => {
 
     expect(await screen.findByText('반복 일정')).toBeInTheDocument()
     expect(screen.getByText('매주 수요일')).toBeInTheDocument()
-    expect(screen.getByText('종료일 미설정 · 시작일 기준 1년 생성')).toBeInTheDocument()
+    expect(screen.getByText('종료일 미설정')).toBeInTheDocument()
   })
 
   it('메모 상세는 개행을 보존해서 표시한다', () => {

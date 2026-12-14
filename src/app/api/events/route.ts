@@ -4,6 +4,27 @@ import { supabaseAdmin } from '@/lib/supabase-admin'
 import { sendEventNotification } from '@/lib/push-utils'
 import { ALLOWED_LABEL_COLORS } from '@/lib/label-colors'
 import { isAllowedReminderOffset, isReminderOffsetList } from '@/lib/event-reminder-options'
+import { REMINDER_TIME_ZONE } from '@/lib/reminders'
+import { isRecurrenceEndDateValid } from '@/types/recurrence'
+
+function getDateInReminderTimeZone(date: Date): string {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: REMINDER_TIME_ZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(date)
+  const year = parts.find((part) => part.type === 'year')?.value
+  const month = parts.find((part) => part.type === 'month')?.value
+  const day = parts.find((part) => part.type === 'day')?.value
+  return `${year}-${month}-${day}`
+}
+
+function isDateString(value: unknown): value is string {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
+  const parsed = new Date(`${value}T00:00:00Z`)
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value
+}
 
 interface RecurrenceInput {
   freq: 'daily' | 'weekly' | 'monthly' | 'yearly'
@@ -51,6 +72,22 @@ export async function POST(req: NextRequest) {
 
   // ── Recurring event ──────────────────────────────────────
   if (recurrence) {
+    if (!['daily', 'weekly', 'monthly', 'yearly'].includes(recurrence.freq)) {
+      return NextResponse.json({ error: 'Invalid recurrence frequency' }, { status: 400 })
+    }
+    if (recurrence.endDate) {
+      const startDate = new Date(startAt)
+      if (Number.isNaN(startDate.getTime())
+          || !isDateString(recurrence.endDate)
+          || !isRecurrenceEndDateValid(
+            recurrence.freq,
+            getDateInReminderTimeZone(startDate),
+            recurrence.endDate
+          )) {
+        return NextResponse.json({ error: 'Invalid recurrence end date' }, { status: 400 })
+      }
+    }
+
     const { data, error } = await supabaseAdmin.rpc('create_recurring_series_authorized', {
       p_actor_user_id:    actorUserId,
       p_calendar_id:      calendarId,

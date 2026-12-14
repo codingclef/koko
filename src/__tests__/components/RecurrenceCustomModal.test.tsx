@@ -1,5 +1,6 @@
 import { render, screen, fireEvent, createEvent } from '@testing-library/react'
 import { RecurrenceCustomModal } from '@/components/calendar/RecurrenceCustomModal'
+import { RecurrencePickerSheet } from '@/components/calendar/RecurrencePickerSheet'
 
 const defaultProps = {
   initial: { freq: 'weekly' as const, interval: 1, daysOfWeek: [6], endDate: '2026-08-22' },
@@ -76,7 +77,55 @@ describe('RecurrenceCustomModal', () => {
       fireEvent.keyDown(day, { key })
       expect(day).toHaveFocus()
     })
+    it('연도 목록에서 최대 연도까지 점프할 수 있다', () => {
+      render(<RecurrenceCustomModal {...defaultProps}
+        initial={{ freq: 'yearly', interval: 1, endDate: '2027-05-22' }} />)
+      fireEvent.click(screen.getByTestId('recurrence-end-date-button'))
+      fireEvent.click(screen.getByLabelText('연도 선택'))
+      expect(screen.getByRole('listbox', { name: '연도' })).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('option', { name: '2046년' }))
+      expect(screen.getByText('2046년')).toBeInTheDocument()
+      fireEvent.click(screen.getByLabelText(/2046년 5월 22일/))
+      fireEvent.click(screen.getByText('완료'))
+      expect(defaultProps.onSave).toHaveBeenCalledWith(
+        { freq: 'yearly', interval: 1, endDate: '2046-05-22' }
+      )
+    })
+
+    it('월 목록에서 점프하고 범위 밖 달은 비활성화된다', () => {
+      render(<RecurrenceCustomModal {...defaultProps} />)
+      fireEvent.click(screen.getByTestId('recurrence-end-date-button'))
+      fireEvent.click(screen.getByLabelText('월 선택'))
+      expect(screen.getByRole('option', { name: '4월' })).toBeDisabled()
+      fireEvent.click(screen.getByRole('option', { name: '9월' }))
+      expect(screen.getByText('9월')).toBeInTheDocument()
+    })
+
+    it('윤일에서 평년으로 점프하면 커서가 2월 말일로 당겨진다', () => {
+      render(<RecurrenceCustomModal {...defaultProps} startDate="2028-02-29"
+        initial={{ freq: 'yearly', interval: 1, endDate: '2028-02-29' }} />)
+      fireEvent.click(screen.getByTestId('recurrence-end-date-button'))
+      fireEvent.click(screen.getByLabelText('연도 선택'))
+      fireEvent.click(screen.getByRole('option', { name: '2029년' }))
+      expect(screen.getByLabelText(/2029년 2월 28일/)).toHaveFocus()
+    })
+
+    it('Esc는 연도 목록만 먼저 닫고 다시 누르면 팝업을 닫는다', () => {
+      render(<RecurrenceCustomModal {...defaultProps} />)
+      const trigger = screen.getByTestId('recurrence-end-date-button')
+      fireEvent.click(trigger)
+      fireEvent.click(screen.getByLabelText('연도 선택'))
+      const selected = screen.getByRole('option', { name: '2026년' })
+      fireEvent.keyDown(selected, { key: 'Escape' })
+      expect(screen.queryByRole('listbox', { name: '연도' })).not.toBeInTheDocument()
+      expect(screen.getByRole('dialog', { name: '반복 종료일' })).toBeInTheDocument()
+      fireEvent.keyDown(screen.getByText('22'), { key: 'Escape' })
+      expect(screen.queryByRole('dialog', { name: '반복 종료일' })).not.toBeInTheDocument()
+      expect(trigger).toHaveFocus()
+    })
+
   })
+
 
   it('모바일에서 윤일 기준 2년 상한을 넘는 입력은 적용하지 않는다', () => {
     render(<RecurrenceCustomModal {...defaultProps} startDate="2028-02-29"
@@ -126,5 +175,88 @@ describe('RecurrenceCustomModal', () => {
     expect(endDateInput.max).toBe('2028-05-23')
     expect(endDateInput.min).toBe('2026-05-23')
     expect(endDateInput.value).toBe('2026-05-30')
+  })
+
+  it('매년 반복은 종료일을 시작일 +20년까지 설정할 수 있고 프리셋이 동작한다', () => {
+    render(<RecurrenceCustomModal {...defaultProps}
+      initial={{ freq: 'yearly', interval: 1, endDate: '2036-05-22' }} />)
+    const input = screen.getByLabelText('반복 종료일') as HTMLInputElement
+    expect(input.max).toBe('2046-05-22')
+    expect(screen.getByText('종료일은 시작일로부터 최대 20년까지 설정할 수 있어요.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '10년 후' })).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(screen.getByRole('button', { name: '5년 후' }))
+    expect(input.value).toBe('2031-05-22')
+    expect(screen.getByRole('button', { name: '5년 후' })).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(screen.getByText('완료'))
+    expect(defaultProps.onSave).toHaveBeenCalledWith(
+      { freq: 'yearly', interval: 1, endDate: '2031-05-22' }
+    )
+  })
+
+  it('매년 반복은 종료일 토글이 꺼져 있어도 프리셋이 보이고 누르면 종료일이 설정된다', () => {
+    render(<RecurrenceCustomModal {...defaultProps}
+      initial={{ freq: 'yearly', interval: 1 }} />)
+    const preset = screen.getByRole('button', { name: '10년 후' })
+    expect(preset).toHaveAttribute('aria-pressed', 'false')
+    fireEvent.click(preset)
+    expect(screen.getByRole('button', { name: '10년 후' })).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(screen.getByText('완료'))
+    expect(defaultProps.onSave).toHaveBeenCalledWith(
+      { freq: 'yearly', interval: 1, endDate: '2036-05-22' }
+    )
+  })
+
+  it('매년 반복이 아니면 프리셋이 없고 상한 안내가 2년이다', () => {
+    render(<RecurrenceCustomModal {...defaultProps} />)
+    expect(screen.queryByRole('button', { name: '5년 후' })).not.toBeInTheDocument()
+    expect(screen.getByText('종료일은 시작일로부터 최대 2년까지 설정할 수 있어요.')).toBeInTheDocument()
+  })
+
+  it('종료일 미설정 도움말은 주기별 생성 기간을 보여준다', () => {
+    const { unmount } = render(<RecurrenceCustomModal {...defaultProps}
+      initial={{ freq: 'yearly', interval: 1 }} />)
+    expect(screen.getByText(
+      '종료일을 설정하지 않으면 시작일 기준 20년 동안 반복 일정을 생성해요.'
+    )).toBeInTheDocument()
+    unmount()
+    render(<RecurrenceCustomModal {...defaultProps}
+      initial={{ freq: 'monthly', interval: 1, dayOfMonth: 22 }} />)
+    expect(screen.getByText(
+      '종료일을 설정하지 않으면 시작일 기준 1년 동안 반복 일정을 생성해요.'
+    )).toBeInTheDocument()
+  })
+
+  it('상한을 넘는 저장 종료일은 모달 진입 시 상한으로 당겨진다', () => {
+    render(<RecurrenceCustomModal {...defaultProps}
+      initial={{ freq: 'weekly', interval: 1, daysOfWeek: [6], endDate: '2036-05-22' }} />)
+    const input = screen.getByLabelText('반복 종료일') as HTMLInputElement
+    expect(input.value).toBe('2028-05-22')
+  })
+
+  it('시작일보다 앞선 저장 종료일은 모달 진입 시 시작일로 당겨진다', () => {
+    render(<RecurrenceCustomModal {...defaultProps}
+      initial={{ freq: 'weekly', interval: 1, daysOfWeek: [6], endDate: '2026-05-01' }} />)
+    const input = screen.getByLabelText('반복 종료일') as HTMLInputElement
+    expect(input.value).toBe('2026-05-22')
+  })
+
+  it('주기를 매년에서 매주로 바꾸면 종료일이 2년 상한으로 당겨진다', () => {
+    render(<RecurrenceCustomModal {...defaultProps}
+      initial={{ freq: 'yearly', interval: 1, endDate: '2036-05-22' }} />)
+    fireEvent.click(screen.getByText(/매년/))
+    fireEvent.click(screen.getByRole('button', { name: '매주' }))
+    const input = screen.getByLabelText('반복 종료일') as HTMLInputElement
+    expect(input.value).toBe('2028-05-22')
+    expect(input.max).toBe('2028-05-22')
+  })
+})
+
+describe('RecurrencePickerSheet', () => {
+  it('종료일 미설정 도움말에 매년 20년과 그 외 1년을 함께 표시한다', () => {
+    render(<RecurrencePickerSheet value={null} onSelect={jest.fn()} onCustomize={jest.fn()}
+      customRule={null} onClose={jest.fn()} />)
+    expect(screen.getByText(
+      '종료일을 따로 설정하지 않으면 매년 반복은 시작일 기준 20년, 그 외 반복은 1년 동안 반복 일정을 생성해요.'
+    )).toBeInTheDocument()
   })
 })

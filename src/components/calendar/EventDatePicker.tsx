@@ -28,6 +28,7 @@ type Props = {
 export function EventDatePicker({ field, className, value, min, max, disabled = false, onChange }: Props) {
   const [desktop, setDesktop] = useState(false)
   const [cursor, setCursor] = useState<Date | null>(null)
+  const [jumpList, setJumpList] = useState<'year' | 'month' | null>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const popup = useRef<HTMLDivElement>(null)
   const selected = new Date(value + 'T00:00:00')
@@ -50,7 +51,7 @@ export function EventDatePicker({ field, className, value, min, max, disabled = 
     if (!media) return
     function update() {
       setDesktop(media.matches)
-      if (!media.matches) setCursor(null)
+      if (!media.matches) { setCursor(null); setJumpList(null) }
     }
     update()
     media.addEventListener('change', update)
@@ -85,11 +86,19 @@ export function EventDatePicker({ field, className, value, min, max, disabled = 
       window.removeEventListener('resize', position)
       window.removeEventListener('scroll', position, true)
     }
-  }, [open, recurrence])
+  }, [open, recurrence, jumpList])
 
   useLayoutEffect(() => {
-    if (cursor) popup.current?.querySelector<HTMLButtonElement>('[tabindex="0"]')?.focus()
-  }, [cursor])
+    if (cursor && !jumpList) popup.current?.querySelector<HTMLButtonElement>('[tabindex="0"]')?.focus()
+  }, [cursor, jumpList])
+
+  useLayoutEffect(() => {
+    if (jumpList) {
+      const target = popup.current?.querySelector<HTMLButtonElement>('[role="option"][aria-selected="true"]:not(:disabled)')
+        ?? popup.current?.querySelector<HTMLButtonElement>('[role="option"]:not(:disabled)')
+      target?.focus()
+    }
+  }, [jumpList])
 
   function inRange(key: string) {
     return !!key && (!min || key >= min) && (!max || key <= max)
@@ -119,7 +128,18 @@ export function EventDatePicker({ field, className, value, min, max, disabled = 
 
   function close() {
     setCursor(null)
+    setJumpList(null)
     trigger.current?.focus({ preventScroll: true })
+  }
+
+  function jumpTo(year: number, month: number) {
+    if (!cursor) return
+    const lastDay = new Date(year, month + 1, 0).getDate()
+    let next = new Date(year, month, Math.min(cursor.getDate(), lastDay))
+    if (min && dateKey(next) < min) next = new Date(min + 'T00:00:00')
+    if (max && dateKey(next) > max) next = new Date(max + 'T00:00:00')
+    setCursor(next)
+    setJumpList(null)
   }
 
   function choose(key: string) {
@@ -135,12 +155,23 @@ export function EventDatePicker({ field, className, value, min, max, disabled = 
   const offset = new Date(year, month, 1).getDay()
   const today = dateKey(new Date())
   const nav = 'disabled:opacity-30 grid size-11 place-items-center rounded-xl text-accent-700 dark:text-accent-300 hover:bg-stone-100 dark:hover:bg-stone-800'
+  const thisYear = new Date().getFullYear()
+  const rangeYears = [thisYear - 10, thisYear + 20, selected.getFullYear(), year,
+    ...(min ? [Number(min.slice(0, 4))] : []), ...(max ? [Number(max.slice(0, 4))] : [])]
+  const firstYear = Math.min(...rangeYears)
+  const lastYear = Math.max(...rangeYears)
+  const years = Array.from({ length: lastYear - firstYear + 1 }, (_, i) => firstYear + i)
+  const yearDisabled = (y: number) =>
+    (!!min && y < Number(min.slice(0, 4))) || (!!max && y > Number(max.slice(0, 4)))
+  const monthDisabled = (m: number) =>
+    (!!min && dateKey(new Date(year, m + 1, 0)) < min) ||
+    (!!max && dateKey(new Date(year, m, 1)) > max)
 
   return (
     <>
       <button
         ref={trigger} type="button" data-testid={testId} aria-label={name} disabled={disabled}
-        aria-haspopup="dialog" aria-expanded={open} onClick={() => setCursor(open ? null : new Date(initialKey + 'T00:00:00'))}
+        aria-haspopup="dialog" aria-expanded={open} onClick={() => { setJumpList(null); setCursor(open ? null : new Date(initialKey + 'T00:00:00')) }}
         className={`${className} whitespace-nowrap aria-expanded:ring-2 aria-expanded:ring-accent-700 dark:aria-expanded:ring-accent-300`}
       >
         {content}
@@ -152,7 +183,20 @@ export function EventDatePicker({ field, className, value, min, max, disabled = 
           onKeyDown={event => {
             if (event.key === 'Escape') {
               event.stopPropagation()
-              close()
+              if (jumpList) setJumpList(null)
+              else close()
+              return
+            }
+            if (jumpList) {
+              const cols = jumpList === 'year' ? 4 : 3
+              const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -cols, ArrowDown: cols }[event.key]
+              if (!step) return
+              event.preventDefault()
+              const options = Array.from(
+                popup.current?.querySelectorAll<HTMLButtonElement>('[role="option"]:not(:disabled)') ?? []
+              )
+              const index = options.indexOf(document.activeElement as HTMLButtonElement)
+              options[Math.max(0, Math.min(options.length - 1, index + step))]?.focus()
               return
             }
             const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[event.key]
@@ -163,7 +207,15 @@ export function EventDatePicker({ field, className, value, min, max, disabled = 
           }}
         >
           <div className="mb-2 flex items-center">
-            <strong aria-live="polite" className="mr-auto ml-1.5 text-xl">{year}년 {month + 1}월</strong>
+            <span className="mr-auto ml-1.5 flex items-center gap-1 text-xl font-bold">
+              <span aria-live="polite" className="sr-only">{year}년 {month + 1}월</span>
+              <button type="button" aria-label="연도 선택" aria-haspopup="listbox" aria-expanded={jumpList === 'year'}
+                onClick={() => setJumpList(jumpList === 'year' ? null : 'year')}
+                className="rounded-lg px-1 hover:bg-stone-100 dark:hover:bg-stone-800">{year}년</button>
+              <button type="button" aria-label="월 선택" aria-haspopup="listbox" aria-expanded={jumpList === 'month'}
+                onClick={() => setJumpList(jumpList === 'month' ? null : 'month')}
+                className="rounded-lg px-1 hover:bg-stone-100 dark:hover:bg-stone-800">{month + 1}월</button>
+            </span>
             <button type="button" className={nav} aria-label="이전 달"
               disabled={!!min && dateKey(new Date(year, month, 0)) < min}
               onClick={() => {
@@ -175,6 +227,27 @@ export function EventDatePicker({ field, className, value, min, max, disabled = 
               disabled={!!max && dateKey(new Date(year, month + 1, 1)) > max}
               onClick={() => setCursor(new Date(year, month + 1, 1))}><ChevronRight /></button>
           </div>
+          {jumpList === 'year' ? (
+            <div role="listbox" aria-label="연도" className="grid max-h-[320px] grid-cols-4 gap-1 overflow-y-auto">
+              {years.map(y => (
+                <button key={y} type="button" role="option" aria-selected={y === year} disabled={yearDisabled(y)}
+                  onClick={() => jumpTo(y, month)}
+                  className={`rounded-xl py-2.5 text-base font-medium tabular-nums disabled:opacity-30 ${y === year
+                    ? 'bg-accent-700 text-white dark:bg-accent-300 dark:text-stone-950'
+                    : 'hover:bg-stone-100 dark:hover:bg-stone-800'}`}>{y}년</button>
+              ))}
+            </div>
+          ) : jumpList === 'month' ? (
+            <div role="listbox" aria-label="월" className="grid grid-cols-3 gap-1">
+              {Array.from({ length: 12 }, (_, m) => (
+                <button key={m} type="button" role="option" aria-selected={m === month} disabled={monthDisabled(m)}
+                  onClick={() => jumpTo(year, m)}
+                  className={`rounded-xl py-3 text-base font-medium disabled:opacity-30 ${m === month
+                    ? 'bg-accent-700 text-white dark:bg-accent-300 dark:text-stone-950'
+                    : 'hover:bg-stone-100 dark:hover:bg-stone-800'}`}>{m + 1}월</button>
+              ))}
+            </div>
+          ) : (
           <div className="grid grid-cols-7 text-center">
             {weekdays.map(day => <span key={day} className="text-[15px] leading-8 text-stone-500 dark:text-stone-400">{day}</span>)}
             {Array.from({ length: 42 }, (_, index) => {
@@ -194,6 +267,7 @@ export function EventDatePicker({ field, className, value, min, max, disabled = 
               )
             })}
           </div>
+          )}
         </div>, document.body
       )}
     </>

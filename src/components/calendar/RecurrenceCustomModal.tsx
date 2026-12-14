@@ -4,7 +4,15 @@ import { useState } from 'react'
 import { ChevronLeft } from 'lucide-react'
 import { EventDatePicker } from './EventDatePicker'
 import type { RecurrenceFreq, RecurrenceRule } from '@/types/recurrence'
-import { buildRecurrenceLabel, DOW_KR, getRecurrenceIntervalUnit } from '@/types/recurrence'
+import {
+  addYearsClamped,
+  buildRecurrenceLabel,
+  DOW_KR,
+  getRecurrenceDefaultGenerationYears,
+  getRecurrenceEndCapDate,
+  getRecurrenceEndCapYears,
+  getRecurrenceIntervalUnit,
+} from '@/types/recurrence'
 
 interface Props {
   initial: RecurrenceRule | null
@@ -37,13 +45,13 @@ function addMonths(date: string, n: number): string {
   return d.toISOString().slice(0, 10)
 }
 
-function addYears(date: string, n: number): string {
-  const d = new Date(date + 'T00:00:00Z')
-  const month = d.getUTCMonth()
-  d.setUTCFullYear(d.getUTCFullYear() + n)
-  // Match PostgreSQL year intervals when February 29 rolls into March.
-  if (d.getUTCMonth() !== month) d.setUTCDate(0)
-  return d.toISOString().slice(0, 10)
+const YEARLY_END_PRESETS = [1, 3, 5, 10]
+
+function clampEndDate(freq: RecurrenceFreq, startDate: string, endDate: string): string {
+  const cap = getRecurrenceEndCapDate(freq, startDate)
+  if (endDate > cap) return cap
+  if (endDate < startDate) return startDate
+  return endDate
 }
 
 export function RecurrenceCustomModal({ initial, startDate, onSave, onBack }: Props) {
@@ -54,8 +62,8 @@ export function RecurrenceCustomModal({ initial, startDate, onSave, onBack }: Pr
   )
   const dayOfMonth = initial?.dayOfMonth ?? defaultDayOfMonth(startDate)
   const [hasEndDate, setHasEndDate] = useState(!!initial?.endDate)
-  const [endDate, setEndDate] = useState<string>(
-    initial?.endDate ?? addMonths(startDate, 3)
+  const [endDate, setEndDate] = useState<string>(() =>
+    clampEndDate(initial?.freq ?? 'weekly', startDate, initial?.endDate ?? addMonths(startDate, 3))
   )
   const [showFreqPicker, setShowFreqPicker] = useState(false)
 
@@ -126,7 +134,7 @@ export function RecurrenceCustomModal({ initial, startDate, onSave, onBack }: Pr
               {FREQ_OPTIONS.map((opt) => (
                 <button
                   key={opt.value}
-                  onClick={() => { setFreq(opt.value); setShowFreqPicker(false) }}
+                  onClick={() => { setFreq(opt.value); setEndDate((prev) => clampEndDate(opt.value, startDate, prev)); setShowFreqPicker(false) }}
                   className={`w-full flex items-center justify-between px-4 py-3 text-sm ${
                     freq === opt.value
                       ? 'text-accent-400 font-semibold'
@@ -206,6 +214,29 @@ export function RecurrenceCustomModal({ initial, startDate, onSave, onBack }: Pr
               <span className="text-sm text-stone-700 dark:text-stone-300">종료일 설정</span>
               <Toggle on={hasEndDate} onClick={() => setHasEndDate((v) => !v)} />
             </div>
+            {freq === 'yearly' && (
+              <div className="flex gap-2 border-t border-stone-100 px-4 py-3.5 dark:border-stone-700">
+                {YEARLY_END_PRESETS.map((years) => {
+                  const presetDate = addYearsClamped(startDate, years)
+                  const selected = hasEndDate && endDate === presetDate
+                  return (
+                    <button
+                      key={years}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => { setEndDate(presetDate); setHasEndDate(true) }}
+                      className={`rounded-full px-3 py-1.5 text-xs font-medium transition-colors ${
+                        selected
+                          ? 'bg-accent-400 text-white'
+                          : 'bg-stone-200 text-stone-600 hover:bg-stone-300 dark:bg-stone-700 dark:text-stone-200 dark:hover:bg-stone-600'
+                      }`}
+                    >
+                      {years}년 후
+                    </button>
+                  )
+                })}
+              </div>
+            )}
             {hasEndDate && (
               <div className="border-t border-stone-100 dark:border-stone-700">
                 <EventDatePicker
@@ -213,15 +244,19 @@ export function RecurrenceCustomModal({ initial, startDate, onSave, onBack }: Pr
                   className="relative flex w-full cursor-pointer items-center justify-between px-4 py-3.5"
                   value={endDate}
                   min={startDate}
-                  max={addYears(startDate, 2)}
+                  max={getRecurrenceEndCapDate(freq, startDate)}
                   onChange={setEndDate}
                 />
               </div>
             )}
           </div>
-          {!hasEndDate && (
+          {hasEndDate ? (
             <p className="mt-2 px-1 text-xs text-stone-400">
-              종료일을 설정하지 않으면 시작일 기준 1년 동안 반복 일정을 생성해요.
+              종료일은 시작일로부터 최대 {getRecurrenceEndCapYears(freq)}년까지 설정할 수 있어요.
+            </p>
+          ) : (
+            <p className="mt-2 px-1 text-xs text-stone-400">
+              종료일을 설정하지 않으면 시작일 기준 {getRecurrenceDefaultGenerationYears(freq)}년 동안 반복 일정을 생성해요.
             </p>
           )}
         </div>
