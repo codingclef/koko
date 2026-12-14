@@ -55,14 +55,39 @@ export function formatRecurrenceDate(date: string): string {
   return `${value.getFullYear()}년 ${value.getMonth() + 1}월 ${value.getDate()}일`
 }
 
-export function buildRecurrenceEndLabel(
-  rule: RecurrenceRule,
-  options: { defaultGenerationYears?: number } = {}
-): string {
+export function getRecurrenceEndCapYears(freq: RecurrenceFreq): number {
+  return freq === 'yearly' ? 20 : 2
+}
+
+export function getRecurrenceDefaultGenerationYears(freq: RecurrenceFreq): number {
+  return freq === 'yearly' ? 20 : 1
+}
+
+// Feb 29 clamps to Feb 28 in non-leap years, matching PostgreSQL year intervals.
+export function addYearsClamped(date: string, years: number): string {
+  const value = new Date(`${date}T00:00:00Z`)
+  const month = value.getUTCMonth()
+  value.setUTCFullYear(value.getUTCFullYear() + years)
+  if (value.getUTCMonth() !== month) value.setUTCDate(0)
+  return value.toISOString().slice(0, 10)
+}
+
+export function getRecurrenceEndCapDate(freq: RecurrenceFreq, startDate: string): string {
+  return addYearsClamped(startDate, getRecurrenceEndCapYears(freq))
+}
+
+export function isRecurrenceEndDateValid(
+  freq: RecurrenceFreq,
+  startDate: string,
+  endDate: string
+): boolean {
+  return endDate >= startDate && endDate <= getRecurrenceEndCapDate(freq, startDate)
+}
+
+export function buildRecurrenceEndLabel(rule: RecurrenceRule): string {
   if (rule.endDate) {
     return `${formatRecurrenceDate(rule.endDate)}까지`
   }
 
-  const defaultGenerationYears = options.defaultGenerationYears ?? 1
-  return `종료일 미설정 · 시작일 기준 ${defaultGenerationYears}년 생성`
+  return '종료일 미설정'
 }

@@ -2,8 +2,8 @@ import { after, NextRequest, NextResponse } from 'next/server'
 import { getAuthenticatedUserId } from '@/lib/api-auth'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { sendEventNotification } from '@/lib/push-utils'
-import type { RecurrenceScope } from '@/types/recurrence'
-import { VALID_SCOPES } from '@/types/recurrence'
+import type { RecurrenceFreq, RecurrenceScope } from '@/types/recurrence'
+import { isRecurrenceEndDateValid, VALID_SCOPES } from '@/types/recurrence'
 import { ALLOWED_LABEL_COLORS } from '@/lib/label-colors'
 import { REMINDER_TIME_ZONE } from '@/lib/reminders'
 import { isReminderOffsetList } from '@/lib/event-reminder-options'
@@ -82,11 +82,6 @@ function isDateString(value: unknown): value is string {
   return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value
 }
 
-function addYears(date: string, years: number): string {
-  const value = new Date(`${date}T00:00:00Z`)
-  value.setUTCFullYear(value.getUTCFullYear() + years)
-  return value.toISOString().slice(0, 10)
-}
 
 function getRegularConversionError(body: UpdateEventRequest, offsets: number[] | undefined): string | null {
   const recurrence = body.recurrence
@@ -148,8 +143,7 @@ function getRegularConversionError(body: UpdateEventRequest, offsets: number[] |
     recurrence.endDate !== undefined
     && recurrence.endDate !== null
     && (!isDateString(recurrence.endDate)
-      || recurrence.endDate < body.localStartDate
-      || recurrence.endDate > addYears(body.localStartDate, 2))
+      || !isRecurrenceEndDateValid(recurrence.freq, body.localStartDate, recurrence.endDate))
   ) {
     return 'Invalid recurrence end date'
   }
@@ -281,6 +275,26 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       }
       if (!body.localStartDate) {
         return NextResponse.json({ error: 'localStartDate required for following split' }, { status: 400 })
+      }
+
+      // Cap validation needs the effective frequency; without freq the DB keeps
+      // the existing rule's frequency, which the API cannot see (known hole).
+      if (body.recurrence?.endDate
+          && (!isDateString(body.localStartDate) || !isDateString(body.recurrence.endDate))) {
+        return NextResponse.json({ error: 'Invalid recurrence end date' }, { status: 400 })
+      }
+      if (body.recurrence?.freq && body.recurrence.endDate) {
+        if (!isDateString(body.localStartDate)
+            || !isDateString(body.recurrence.endDate)
+            || !isRecurrenceEndDateValid(
+              body.recurrence.freq as RecurrenceFreq,
+              body.localStartDate,
+              body.recurrence.endDate
+            )) {
+          return NextResponse.json({ error: 'Invalid recurrence end date' }, { status: 400 })
+        }
+      } else if (body.recurrence?.endDate && body.recurrence.endDate < body.localStartDate) {
+        return NextResponse.json({ error: 'Invalid recurrence end date' }, { status: 400 })
       }
 
       const { data: result, error } = await supabaseAdmin.rpc('split_recurring_series_following_authorized', {

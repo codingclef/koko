@@ -122,6 +122,36 @@ describe('POST /api/events (recurring)', () => {
     expect(res.status).toBe(403)
   })
 
+  it('매년 반복 종료일 +20년은 허용하고 +20년 초과는 400을 반환한다', async () => {
+    mockRpc.mockResolvedValue({ data: [{ series_id: SERIES_ID, event_count: 21 }], error: null })
+    const ok = await POST(makeRequest('POST', 'http://localhost/api/events', {
+      ...recurringBody,
+      recurrence: { freq: 'yearly', interval: 1, endDate: '2046-04-17' },
+    }))
+    expect(ok.status).toBe(201)
+
+    const over = await POST(makeRequest('POST', 'http://localhost/api/events', {
+      ...recurringBody,
+      recurrence: { freq: 'yearly', interval: 1, endDate: '2046-04-18' },
+    }))
+    expect(over.status).toBe(400)
+  })
+
+  it('매주 반복 종료일 +2년 초과와 시작일 이전 종료일은 400을 반환한다', async () => {
+    const over = await POST(makeRequest('POST', 'http://localhost/api/events', {
+      ...recurringBody,
+      recurrence: { freq: 'weekly', interval: 1, daysOfWeek: [5], endDate: '2028-04-18' },
+    }))
+    expect(over.status).toBe(400)
+
+    const before = await POST(makeRequest('POST', 'http://localhost/api/events', {
+      ...recurringBody,
+      recurrence: { freq: 'weekly', interval: 1, daysOfWeek: [5], endDate: '2026-04-16' },
+    }))
+    expect(before.status).toBe(400)
+    expect(mockRpc).not.toHaveBeenCalled()
+  })
+
   it('recurrence 없으면 create_event_authorized RPC를 사용한다', async () => {
     mockRpc.mockResolvedValue({ data: [{ id: EVENT_ID, family_id: FAMILY_ID }], error: null })
     const bodyWithoutRecurrence = { ...recurringBody, recurrence: undefined }
@@ -240,9 +270,46 @@ describe('PATCH /api/events/[id] (regular -> recurring)', () => {
     expect(res.status).toBe(400)
     expect(mockRpc).not.toHaveBeenCalled()
   })
-})
+  it('매년 반복 전환은 종료일 +20년을 허용하고 초과는 400을 반환한다', async () => {
+    mockRpc.mockResolvedValue({
+      data: {
+        is_changed: true, family_id: FAMILY_ID, new_calendar_id: null,
+        new_title: '주간 회의', new_start_at: '2099-04-17T09:00:00.000Z',
+        series_id: SERIES_ID, event_count: 21,
+      },
+      error: null,
+    })
+    const ok = await PATCH(
+      makeRequest('PATCH', `http://localhost/api/events/${EVENT_ID}`, {
+        ...conversionBody,
+        recurrence: { freq: 'yearly', interval: 1, endDate: '2119-04-17' },
+      }),
+      makeParams(EVENT_ID)
+    )
+    expect(ok.status).toBe(204)
 
-// ── PATCH: series scope ───────────────────────────────────────
+    const over = await PATCH(
+      makeRequest('PATCH', `http://localhost/api/events/${EVENT_ID}`, {
+        ...conversionBody,
+        recurrence: { freq: 'yearly', interval: 1, endDate: '2119-04-18' },
+      }),
+      makeParams(EVENT_ID)
+    )
+    expect(over.status).toBe(400)
+  })
+
+  it('매주 반복 전환은 종료일 +2년 초과를 400으로 거부한다', async () => {
+    const res = await PATCH(
+      makeRequest('PATCH', `http://localhost/api/events/${EVENT_ID}`, {
+        ...conversionBody,
+        recurrence: { freq: 'weekly', interval: 1, endDate: '2101-04-18' },
+      }),
+      makeParams(EVENT_ID)
+    )
+    expect(res.status).toBe(400)
+    expect(mockRpc).not.toHaveBeenCalled()
+  })
+})
 
 describe('PATCH /api/events/[id] (series scope)', () => {
   it('scope=following이면 update_series_authorized를 호출한다', async () => {
@@ -555,6 +622,65 @@ describe('PATCH /api/events/[id] (series scope)', () => {
     )
     expect(res.status).toBe(400)
     expect(mockSendEventNotification).not.toHaveBeenCalled()
+  })
+
+  it('following split에서 상한을 넘는 종료일은 RPC 호출 전에 400을 반환한다', async () => {
+    const res = await PATCH(
+      makeRequest('PATCH', `http://localhost/api/events/${EVENT_ID}`, {
+        title: '회의',
+        scope: 'following',
+        anchorOccurrenceDate: '2026-04-17',
+        localStartDate: '2026-04-17',
+        startAt: '2026-04-17T09:00:00.000Z',
+        recurrence: { freq: 'weekly', interval: 1, daysOfWeek: [5], endDate: '2028-04-18' },
+      }),
+      makeParams(EVENT_ID)
+    )
+    expect(res.status).toBe(400)
+    expect(mockRpc).not.toHaveBeenCalled()
+  })
+
+  it('following split에서 freq 없이 형식이 잘못된 종료일은 400을 반환한다', async () => {
+    const res = await PATCH(
+      makeRequest('PATCH', `http://localhost/api/events/${EVENT_ID}`, {
+        title: '회의',
+        scope: 'following',
+        anchorOccurrenceDate: '2026-04-17',
+        localStartDate: '2026-04-17',
+        startAt: '2026-04-17T09:00:00.000Z',
+        recurrence: { endDate: 'not-a-date' },
+      }),
+      makeParams(EVENT_ID)
+    )
+    expect(res.status).toBe(400)
+    expect(mockRpc).not.toHaveBeenCalled()
+  })
+
+  it('following split에서 매년 반복 종료일 +20년은 허용한다', async () => {
+    mockRpc.mockResolvedValue({
+      data: {
+        is_changed: true, family_id: FAMILY_ID, new_calendar_id: null,
+        new_title: '회의', new_start_at: '2026-04-17T09:00:00.000Z',
+        series_id: 'series-2', old_series_id: SERIES_ID,
+      },
+      error: null,
+    })
+    const res = await PATCH(
+      makeRequest('PATCH', `http://localhost/api/events/${EVENT_ID}`, {
+        title: '회의',
+        scope: 'following',
+        anchorOccurrenceDate: '2026-04-17',
+        localStartDate: '2026-04-17',
+        startAt: '2026-04-17T09:00:00.000Z',
+        recurrence: { freq: 'yearly', interval: 1, endDate: '2046-04-17' },
+      }),
+      makeParams(EVENT_ID)
+    )
+    expect(res.status).toBe(204)
+    expect(mockRpc).toHaveBeenCalledWith(
+      'split_recurring_series_following_authorized',
+      expect.objectContaining({ p_end_date: '2046-04-17' })
+    )
   })
 
   it('all scope에서 날짜 이동을 요청하면 400을 반환한다', async () => {
