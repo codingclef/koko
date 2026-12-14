@@ -825,7 +825,7 @@ describe('CalendarTab — touch-action 스크롤 차단', () => {
     const addButton = screen.getByRole('button', { name: '일정 추가' })
 
     expect(wrapper).toHaveClass('relative')
-    expect(addButton).toHaveClass('absolute', 'right-4', 'bottom-4')
+    expect(addButton).toHaveClass('absolute', 'right-4', 'bottom-2')
     expect(addButton).not.toHaveClass('fixed', 'calendar-fab')
     expect(addButton).not.toHaveAttribute('style')
   })
