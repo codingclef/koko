@@ -23,7 +23,8 @@
   --accent-950: #431407;
 }
 
-@media (display-mode: standalone) {
+/* iOS Home Screen web apps can report fullscreen instead of standalone. */
+@media (display-mode: standalone), (display-mode: fullscreen) {
   @supports (-webkit-touch-callout: none) {
     :root {
       /* The iOS status bar blur extends below the top safe area. */
@@ -31,7 +32,9 @@
       --ios-overlay-top: calc(env(safe-area-inset-top, 0px) + var(--ios-header-gap));
     }
   }
+}
 
+@media (display-mode: standalone) {
   :root {
     --app-viewport-height: 100vh;
   }
