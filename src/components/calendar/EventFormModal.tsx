@@ -27,6 +27,11 @@ function formatDateWithDOW(dateStr: string): string {
   return `${d.getFullYear()}년 ${d.getMonth() + 1}월 ${d.getDate()}일 (${DOW_KR[d.getDay()]})`
 }
 
+// Date-only ISO strings use UTC, so a daylight-saving change cannot shift the day.
+function shiftDate(date: string, from: string, to: string): string {
+  return new Date(Date.parse(date) + (Date.parse(to) - Date.parse(from))).toISOString().slice(0, 10)
+}
+
 function buildTime(h: number, m: number): string {
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`
 }
@@ -354,6 +359,7 @@ export function EventFormModal({
   }
 
   const handleStartDateChange = (value: string) => {
+    if (!value || !canEditStartDate) return
     if (followingAnchorDate && value < followingAnchorDate) {
       setDateError('이후 일정은 선택한 일정 날짜 이후로만 이동할 수 있어요.')
       return
@@ -361,16 +367,15 @@ export function EventFormModal({
 
     setDateError(null)
     setStartDate(value)
-    if (isFollowingSeriesEdit) {
-      setEndDate(value)
-      return
-    }
-    keepEndAtOrAfterStart(value, startTime)
+    setEndDate(isFollowingSeriesEdit ? value : shiftDate(endDate, startDate, value))
   }
 
   const handleEndDateChange = (value: string) => {
-    if (!canEditEndDate) return
-    if (keepEndAtOrAfterStart(startDate, startTime, value)) {
+    if (!value || !canEditEndDate) return
+    if (value < startDate) {
+      setStartDate(shiftDate(startDate, endDate, value))
+      setEndDate(value)
+    } else if (keepEndAtOrAfterStart(startDate, startTime, value)) {
       setEndDate(value)
     }
   }
@@ -761,7 +766,6 @@ export function EventFormModal({
                       ref={endDateInputRef}
                       type="date"
                       value={endDate}
-                      min={startDate}
                       disabled={!canEditEndDate}
                       aria-label={`종료 날짜 ${formatDateWithDOW(endDate)}`}
                       onChange={(e) => handleEndDateChange(e.target.value)}
