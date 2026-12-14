@@ -79,7 +79,25 @@ This includes:
 
 Before any action, restate the request and wait for approval.
 
+### UI Mockup Approval
+
+For any task that includes UI changes, obtain separate mockup approval after the initial task approval.
+
+1. Create a mockup that matches the intended app screen as closely as possible.
+2. Share the mockup with the user for review.
+3. If the user requests changes, revise the mockup and share it again for approval.
+4. Begin implementation only after the user explicitly approves the latest mockup.
+
 ## Workflow Rules
+
+### Mandatory Git Delegation
+
+- Delegate every Git command and GitHub CLI or GitHub MCP operation to `git-operator` in `.codex/agents/git-operator.toml` (gpt-6.1-terra, medium, fresh context). This includes read-only checks such as `git status`, `git diff`, and `gh pr checks`.
+- Only that subagent may execute these operations. Never bypass delegation through scripts, aliases, APIs, or other tools.
+- Pass the approved scope and applicable repository rules to the subagent. Delegation preserves all user approval requirements.
+- If the required configuration is unavailable or delegation fails, stop the affected work and report the blocker. Never execute directly or substitute another model or reasoning level.
+
+Review and trust the project PreToolUse hook in Codex via `/hooks` before relying on it. It requires Python 3 and checks the model for recognized shell commands and GitHub MCP calls. It cannot verify the agent identity or reasoning effort, or inspect arbitrary scripts. The delegation rule applies even when the hook misses a call.
 
 ### Git
 
