@@ -13,6 +13,16 @@ describe('RecurrenceCustomModal', () => {
     jest.clearAllMocks()
   })
 
+  it('상태 표시줄 아래에 헤더를 두고 완료로 매년 반복 설정을 적용한다', () => {
+    const rule = { freq: 'yearly' as const, interval: 1, endDate: '2036-04-05' }
+    const { container } = render(<RecurrenceCustomModal {...defaultProps} initial={rule} />)
+    expect(container.firstElementChild).toHaveStyle({
+      paddingTop: 'var(--ios-overlay-top)',
+    })
+    fireEvent.click(screen.getByRole('button', { name: '완료' }))
+    expect(defaultProps.onSave).toHaveBeenCalledWith(rule)
+  })
+
   it('보이는 종료일 행 클릭 시 데스크톱 날짜 picker를 연다', () => {
     render(<RecurrenceCustomModal {...defaultProps} />)
 
