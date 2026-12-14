@@ -1360,7 +1360,7 @@ export function CalendarTab({
         aria-label="일정 추가"
         onClick={() => openNewEvent(selectedDate ?? today)}
         disabled={!calendarContextReady}
-        className="absolute right-4 bottom-4 w-11 h-11 rounded-full bg-accent-400 hover:bg-accent-500 disabled:cursor-default disabled:bg-stone-300 disabled:shadow-none dark:disabled:bg-stone-700 text-white shadow-lg flex items-center justify-center transition-colors z-30"
+        className="absolute right-4 bottom-2 w-11 h-11 rounded-full bg-accent-400 hover:bg-accent-500 disabled:cursor-default disabled:bg-stone-300 disabled:shadow-none dark:disabled:bg-stone-700 text-white shadow-lg flex items-center justify-center transition-colors z-30"
       >
         <Plus size={18} />
       </button>
