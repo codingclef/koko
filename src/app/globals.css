@@ -30,6 +30,14 @@
       /* The iOS status bar blur extends below the top safe area. */
       --ios-header-gap: min(16px, env(safe-area-inset-top, 0px));
       --ios-overlay-top: calc(env(safe-area-inset-top, 0px) + var(--ios-header-gap));
+      /* Match the standalone large viewport height in fullscreen too. */
+      --app-viewport-height: 100vh;
+    }
+
+    @supports (height: 100lvh) {
+      :root {
+        --app-viewport-height: 100lvh;
+      }
     }
   }
 }

@@ -22,6 +22,12 @@ describe('app viewport height CSS', () => {
     )
   })
 
+  it('fullscreen으로 보고되는 iOS 홈화면 앱도 large viewport 높이를 사용한다', () => {
+    expect(css).toMatch(
+      /@media \(display-mode: standalone\), \(display-mode: fullscreen\) \{\s*@supports \(-webkit-touch-callout: none\) \{\s*:root \{[^}]*--app-viewport-height: 100vh;[^}]*\}\s*@supports \(height: 100lvh\) \{\s*:root \{\s*--app-viewport-height: 100lvh;/
+    )
+  })
+
   it('standalone PWA는 large viewport 높이와 fallback을 사용한다', () => {
     const standaloneRules = css.match(
       /@media \(display-mode: standalone\) \{[\s\S]*?--app-viewport-height: 100vh;[\s\S]*?@supports \(height: 100lvh\) \{[\s\S]*?--app-viewport-height: 100lvh;/
