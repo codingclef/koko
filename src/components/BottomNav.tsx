@@ -28,7 +28,7 @@ export function BottomNav({ activeTab, onTabChange }: Props) {
           const active = tabMode
             ? activeTab === tabId
             : pathname.startsWith(href)
-          const className = `flex-1 flex flex-col items-center gap-1 py-3 text-xs font-medium transition-colors ${
+          const className = `flex-1 flex flex-col items-center gap-1 py-2.5 text-xs font-medium transition-colors ${
             active
               ? 'text-accent-500'
               : 'text-stone-400 dark:text-stone-500 hover:text-stone-600 dark:hover:text-stone-300'

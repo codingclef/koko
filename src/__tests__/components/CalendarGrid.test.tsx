@@ -478,6 +478,38 @@ describe('getSingleEventDisplayBudget', () => {
     })).toEqual({ visibleCount: 3, showOverflow: true })
   })
 
+  it('6주 월 셀 높이에서는 일정 4개를 모두 표시한다', () => {
+    expect(getSingleEventDisplayBudget({
+      ...base,
+      rowHeight: 104,
+      singleEventCount: 4,
+    })).toEqual({ visibleCount: 4, showOverflow: false })
+  })
+
+  it('6주 월 셀 높이에서 일정 5개는 3개와 +2로 표시한다', () => {
+    expect(getSingleEventDisplayBudget({
+      ...base,
+      rowHeight: 104,
+      singleEventCount: 5,
+    })).toEqual({ visibleCount: 3, showOverflow: true })
+  })
+
+  it('임계 행 높이 103px에서는 일정 4개를 모두 표시한다', () => {
+    expect(getSingleEventDisplayBudget({
+      ...base,
+      rowHeight: 103,
+      singleEventCount: 4,
+    })).toEqual({ visibleCount: 4, showOverflow: false })
+  })
+
+  it('행 높이가 임계값보다 낮으면 일정 4개를 2개와 +2로 표시한다', () => {
+    expect(getSingleEventDisplayBudget({
+      ...base,
+      rowHeight: 102,
+      singleEventCount: 4,
+    })).toEqual({ visibleCount: 2, showOverflow: true })
+  })
+
   it('6주 월처럼 낮은 셀에서는 표시 개수를 줄여 overflow 줄까지 포함해 맞춘다', () => {
     expect(getSingleEventDisplayBudget({
       ...base,

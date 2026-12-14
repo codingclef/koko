@@ -40,7 +40,7 @@ import type { Holiday } from '@/types/holidays'
 const DOW = ['일', '월', '화', '수', '목', '금', '토']
 const DATE_HEADER_HEIGHT = 28  // px – date circle (h-6=24) + mb-0.5 (2) + border (1) ≈ 28
 const LUNAR_DATE_HEIGHT = 12   // px – text-[9px] leading-tight (9 × 1.25 ≈ 12)
-const WEEKDAY_HEADER_HEIGHT = 28
+const WEEKDAY_HEADER_HEIGHT = 24
 
 function getChipStyle(isAllDay: boolean, color: string): CSSProperties {
   if (isAllDay) return { backgroundColor: color }
@@ -398,7 +398,7 @@ export function CalendarGrid({
         {DOW.map((d, i) => (
           <div
             key={d}
-            className={`text-center text-xs font-medium py-1.5 ${
+            className={`text-center text-xs font-medium py-1 ${
               i === 0 ? 'text-red-400' : i === 6 ? 'text-blue-400' : 'text-stone-400 dark:text-stone-500'
             }`}
           >

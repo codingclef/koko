@@ -6,7 +6,9 @@ export interface CalendarDayCell {
 }
 
 export const CALENDAR_EVENT_LANE_HEIGHT = 18
-const CELL_VERTICAL_CHROME = 5
+// Pre-chip height is 29px: border 1 + cell padding 2 + date circle 24 + margin 2.
+// dateHeaderHeight (28) covers all but the border, so chrome adds just that 1px.
+const CELL_VERTICAL_CHROME = 1
 const CHIP_HEIGHT = 17
 const CHIP_GAP = 2
 const HOLIDAY_EVENT_GAP = 2
