@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useRef, useEffect, useLayoutEffect, type MouseEvent } from 'react'
+import { useState, useRef, useEffect, useLayoutEffect } from 'react'
 import { X, Bell, RefreshCw, Check, Tag, CalendarDays, Clock3, ChevronRight, AlignLeft, Trash2 } from 'lucide-react'
 import {
   getEventSuggestions,
@@ -11,6 +11,7 @@ import {
   type EventSuggestion,
 } from '@/lib/calendar'
 import { toDisplayColor } from '@/lib/label-colors'
+import { EventDatePicker } from './EventDatePicker'
 import { TimeWheelPicker } from './TimeWheelPicker'
 import { EventReminderPicker } from './EventReminderPicker'
 import { RecurrencePickerSheet } from './RecurrencePickerSheet'
@@ -19,12 +20,9 @@ import { buildRecurrenceLabel, type RecurrenceRule, type RecurrenceScope } from 
 import { getReminderTriggerAt, REMINDER_DATE_FORMAT, REMINDER_TIME_ZONE, usesFixedMorningAllDayReminder } from '@/lib/reminders'
 import { formatReminderOffset, isAllowedReminderOffset } from '@/lib/event-reminder-options'
 
-const DOW_KR = ['일', '월', '화', '수', '목', '금', '토']
-
-function formatDateWithDOW(dateStr: string): string {
-  if (!dateStr) return ''
-  const d = new Date(dateStr + 'T00:00:00')
-  return `${d.getFullYear()}년 ${d.getMonth() + 1}월 ${d.getDate()}일 (${DOW_KR[d.getDay()]})`
+// Date-only ISO strings use UTC, so a daylight-saving change cannot shift the day.
+function shiftDate(date: string, from: string, to: string): string {
+  return new Date(Date.parse(date) + (Date.parse(to) - Date.parse(from))).toISOString().slice(0, 10)
 }
 
 function buildTime(h: number, m: number): string {
@@ -237,8 +235,6 @@ export function EventFormModal({
     : null
 
   const titleInputRef = useRef<HTMLInputElement>(null)
-  const startDateInputRef = useRef<HTMLInputElement>(null)
-  const endDateInputRef = useRef<HTMLInputElement>(null)
   const descriptionTextareaRef = useRef<HTMLTextAreaElement>(null)
   const labelColorTouchedRef = useRef(false)
   const suggestionRequestSeqRef = useRef(0)
@@ -318,17 +314,6 @@ export function EventFormModal({
     setActiveTimePicker((prev) => (prev === which ? null : which))
   }
 
-  const openDatePicker = (input: HTMLInputElement) => {
-    input.focus({ preventScroll: true })
-    input.showPicker()
-  }
-
-  const handleDateButtonClick = (event: MouseEvent<HTMLLabelElement>, input: HTMLInputElement | null) => {
-    if (!input || input.disabled || typeof input.showPicker !== 'function') return
-    event.preventDefault()
-    openDatePicker(input)
-  }
-
   const keepEndAtOrAfterStart = (
     nextStartDate: string,
     nextStartTime: string,
@@ -354,6 +339,7 @@ export function EventFormModal({
   }
 
   const handleStartDateChange = (value: string) => {
+    if (!value || !canEditStartDate) return
     if (followingAnchorDate && value < followingAnchorDate) {
       setDateError('이후 일정은 선택한 일정 날짜 이후로만 이동할 수 있어요.')
       return
@@ -361,16 +347,15 @@ export function EventFormModal({
 
     setDateError(null)
     setStartDate(value)
-    if (isFollowingSeriesEdit) {
-      setEndDate(value)
-      return
-    }
-    keepEndAtOrAfterStart(value, startTime)
+    setEndDate(isFollowingSeriesEdit ? value : shiftDate(endDate, startDate, value))
   }
 
   const handleEndDateChange = (value: string) => {
-    if (!canEditEndDate) return
-    if (keepEndAtOrAfterStart(startDate, startTime, value)) {
+    if (!value || !canEditEndDate) return
+    if (value < startDate) {
+      setStartDate(shiftDate(startDate, endDate, value))
+      setEndDate(value)
+    } else if (keepEndAtOrAfterStart(startDate, startTime, value)) {
       setEndDate(value)
     }
   }
@@ -712,23 +697,14 @@ export function EventFormModal({
               <div className="grid grid-cols-[3.25rem_minmax(0,1fr)] items-center gap-y-2.5 sm:grid-cols-[4.5rem_minmax(0,1fr)] sm:gap-y-5">
                 <span className="text-base font-medium text-stone-800 dark:text-stone-100 sm:text-lg">시작</span>
                 <div className={`flex justify-end gap-2 ${isAllDay ? '' : 'min-w-0'}`}>
-                  <label
-                    data-testid="start-date-button"
-                    onClick={(event) => handleDateButtonClick(event, startDateInputRef.current)}
+                  <EventDatePicker
+                    field="start"
                     className={`${isAllDay ? 'w-full max-w-[18rem]' : 'flex-1'} ${dateBtnCls}`}
-                  >
-                    <span className="relative z-10 pointer-events-none whitespace-nowrap">{formatDateWithDOW(startDate)}</span>
-                    <input
-                      ref={startDateInputRef}
-                      type="date"
-                      value={startDate}
-                      min={followingAnchorDate ?? undefined}
-                      disabled={!canEditStartDate}
-                      aria-label={`시작 날짜 ${formatDateWithDOW(startDate)}`}
-                      onChange={(e) => handleStartDateChange(e.target.value)}
-                      className={`absolute inset-0 h-full w-full opacity-0 ${canEditStartDate ? 'cursor-pointer' : 'cursor-default'}`}
-                    />
-                  </label>
+                    value={startDate}
+                    disabled={!canEditStartDate}
+                    min={followingAnchorDate ?? undefined}
+                    onChange={handleStartDateChange}
+                  />
                   {!isAllDay && (
                     <button
                       onClick={() => toggleTimePicker('start')}
@@ -751,23 +727,13 @@ export function EventFormModal({
 
                 <span className="text-base font-medium text-stone-800 dark:text-stone-100 sm:text-lg">종료</span>
                 <div className={`flex justify-end gap-2 ${endShake ? 'shake' : ''}`}>
-                  <label
-                    data-testid="end-date-button"
-                    onClick={(event) => handleDateButtonClick(event, endDateInputRef.current)}
+                  <EventDatePicker
+                    field="end"
                     className={`${isAllDay ? 'w-full max-w-[18rem]' : 'flex-1'} ${dateBtnCls}`}
-                  >
-                    <span className="relative z-10 pointer-events-none whitespace-nowrap">{formatDateWithDOW(endDate)}</span>
-                    <input
-                      ref={endDateInputRef}
-                      type="date"
-                      value={endDate}
-                      min={startDate}
-                      disabled={!canEditEndDate}
-                      aria-label={`종료 날짜 ${formatDateWithDOW(endDate)}`}
-                      onChange={(e) => handleEndDateChange(e.target.value)}
-                      className={`absolute inset-0 h-full w-full opacity-0 ${canEditEndDate ? 'cursor-pointer' : 'cursor-default'}`}
-                    />
-                  </label>
+                    value={endDate}
+                    disabled={!canEditEndDate}
+                    onChange={handleEndDateChange}
+                  />
                   {!isAllDay && (
                     <button
                       onClick={() => toggleTimePicker('end')}
