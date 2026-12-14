@@ -104,8 +104,11 @@ export function RecurrenceCustomModal({ initial, startDate, onSave, onBack }: Pr
   }
 
   return (
-    <div className="fixed inset-0 z-[90] bg-white dark:bg-stone-900 flex flex-col">
-      <div className="flex items-center justify-between px-4 py-4 border-b border-stone-100 dark:border-stone-800 pt-safe">
+    <div
+      className="fixed inset-0 z-[90] bg-white dark:bg-stone-900 flex flex-col"
+      style={{ paddingTop: 'var(--ios-overlay-top)' }}
+    >
+      <div className="flex items-center justify-between px-4 py-4 border-b border-stone-100 dark:border-stone-800 shrink-0">
         <button onClick={onBack} className="p-1 text-stone-500 dark:text-stone-400">
           <ChevronLeft size={22} />
         </button>

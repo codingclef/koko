@@ -8,6 +8,8 @@
   --surface-overlay: rgba(245, 245, 244, 0.8);
   --surface-ring: rgba(0, 0, 0, 0.05);
   --app-viewport-height: 100dvh;
+  --ios-header-gap: 0px;
+  --ios-overlay-top: 0px;
 
   /* Default theme: tangerine (orange) */
   --accent-50: #fff7ed;
@@ -22,6 +24,14 @@
 }
 
 @media (display-mode: standalone) {
+  @supports (-webkit-touch-callout: none) {
+    :root {
+      /* The iOS status bar blur extends below the top safe area. */
+      --ios-header-gap: min(16px, env(safe-area-inset-top, 0px));
+      --ios-overlay-top: calc(env(safe-area-inset-top, 0px) + var(--ios-header-gap));
+    }
+  }
+
   :root {
     --app-viewport-height: 100vh;
   }
