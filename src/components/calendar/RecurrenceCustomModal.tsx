@@ -1,7 +1,8 @@
 'use client'
 
-import { useRef, useState, type MouseEvent } from 'react'
+import { useState } from 'react'
 import { ChevronLeft } from 'lucide-react'
+import { EventDatePicker } from './EventDatePicker'
 import type { RecurrenceFreq, RecurrenceRule } from '@/types/recurrence'
 import { buildRecurrenceLabel, DOW_KR, getRecurrenceIntervalUnit } from '@/types/recurrence'
 
@@ -37,8 +38,11 @@ function addMonths(date: string, n: number): string {
 }
 
 function addYears(date: string, n: number): string {
-  const d = new Date(date + 'T00:00:00')
-  d.setFullYear(d.getFullYear() + n)
+  const d = new Date(date + 'T00:00:00Z')
+  const month = d.getUTCMonth()
+  d.setUTCFullYear(d.getUTCFullYear() + n)
+  // Match PostgreSQL year intervals when February 29 rolls into March.
+  if (d.getUTCMonth() !== month) d.setUTCDate(0)
   return d.toISOString().slice(0, 10)
 }
 
@@ -54,7 +58,6 @@ export function RecurrenceCustomModal({ initial, startDate, onSave, onBack }: Pr
     initial?.endDate ?? addMonths(startDate, 3)
   )
   const [showFreqPicker, setShowFreqPicker] = useState(false)
-  const endDateInputRef = useRef<HTMLInputElement>(null)
 
   const currentRule: RecurrenceRule = {
     freq,
@@ -89,18 +92,6 @@ export function RecurrenceCustomModal({ initial, startDate, onSave, onBack }: Pr
       return
     }
     setInterval(parsed)
-  }
-
-  const openDatePicker = (input: HTMLInputElement) => {
-    input.focus({ preventScroll: true })
-    input.showPicker()
-  }
-
-  const handleEndDateButtonClick = (event: MouseEvent<HTMLLabelElement>) => {
-    const input = endDateInputRef.current
-    if (!input || typeof input.showPicker !== 'function') return
-    event.preventDefault()
-    openDatePicker(input)
   }
 
   return (
@@ -217,24 +208,14 @@ export function RecurrenceCustomModal({ initial, startDate, onSave, onBack }: Pr
             </div>
             {hasEndDate && (
               <div className="border-t border-stone-100 dark:border-stone-700">
-                <label
-                  data-testid="recurrence-end-date-button"
-                  onClick={handleEndDateButtonClick}
-                  className="relative flex cursor-pointer items-center justify-between px-4 py-3.5"
-                >
-                  <span className="text-sm text-stone-700 dark:text-stone-300">종료일</span>
-                  <span className="text-sm text-stone-500 dark:text-stone-400">{endDate}</span>
-                  <input
-                    ref={endDateInputRef}
-                    type="date"
-                    value={endDate}
-                    min={startDate}
-                    max={addYears(startDate, 2)}
-                    aria-label="반복 종료일"
-                    onChange={(e) => setEndDate(e.target.value)}
-                    className="absolute inset-0 opacity-0 w-full h-full cursor-pointer"
-                  />
-                </label>
+                <EventDatePicker
+                  field="recurrence-end"
+                  className="relative flex w-full cursor-pointer items-center justify-between px-4 py-3.5"
+                  value={endDate}
+                  min={startDate}
+                  max={addYears(startDate, 2)}
+                  onChange={setEndDate}
+                />
               </div>
             )}
           </div>
