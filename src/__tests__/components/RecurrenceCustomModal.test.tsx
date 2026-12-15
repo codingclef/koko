@@ -256,7 +256,74 @@ describe('RecurrencePickerSheet', () => {
     render(<RecurrencePickerSheet value={null} onSelect={jest.fn()} onCustomize={jest.fn()}
       customRule={null} onClose={jest.fn()} />)
     expect(screen.getByText(
-      '종료일을 따로 설정하지 않으면 매년 반복은 시작일 기준 20년, 그 외 반복은 1년 동안 반복 일정을 생성해요.'
+      '종료일을 따로 설정하지 않으면 매년 반복(음력 포함)은 시작일 기준 20년, 그 외 반복은 1년 동안 반복 일정을 생성해요.'
     )).toBeInTheDocument()
+  })
+})
+describe('RecurrenceCustomModal lunar', () => {
+  it('매년 반복에서 음력을 고르면 도출된 음력 날짜를 보여주고 간격 행을 숨긴다', () => {
+    render(<RecurrenceCustomModal {...defaultProps} startDate="2026-09-25"
+      initial={{ freq: 'yearly', interval: 1 }} />)
+    expect(screen.getByLabelText('반복 간격')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '음력' }))
+    expect(screen.getByText('음력 8월 15일')).toBeInTheDocument()
+    expect(screen.queryByLabelText('반복 간격')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '10년 후' })).toBeInTheDocument()
+    fireEvent.click(screen.getByText('완료'))
+    expect(defaultProps.onSave).toHaveBeenCalledWith({
+      freq: 'lunar_yearly', interval: 1, lunarMonth: 8, lunarDay: 15, lunarLeap: false,
+    })
+  })
+
+  it('clamp된 발생일에서 열어도 저장된 음력 기준일을 표시하고 저장한다', () => {
+    // Lunar 2027-08-30 does not exist; the occurrence was clamped to
+    // lunar 8/29 = solar 2027-09-29. Deriving from it would rewrite day 30→29.
+    render(<RecurrenceCustomModal {...defaultProps} startDate="2027-09-29"
+      initial={{ freq: 'lunar_yearly', interval: 1, lunarMonth: 8, lunarDay: 30, lunarLeap: false }} />)
+    expect(screen.getByText('음력 8월 30일')).toBeInTheDocument()
+    fireEvent.click(screen.getByText('완료'))
+    expect(defaultProps.onSave).toHaveBeenCalledWith({
+      freq: 'lunar_yearly', interval: 1, lunarMonth: 8, lunarDay: 30, lunarLeap: false,
+    })
+  })
+
+  it('윤달 대체된 발생일에서 열어도 저장된 윤달 기준일을 표시하고 저장한다', () => {
+    // Stored anchor is leap lunar 6/1; 2026 has no leap 6th month, so the
+    // occurrence fell on regular lunar 6/1 = solar 2026-07-14.
+    render(<RecurrenceCustomModal {...defaultProps} startDate="2026-07-14"
+      initial={{ freq: 'lunar_yearly', interval: 1, lunarMonth: 6, lunarDay: 1, lunarLeap: true }} />)
+    expect(screen.getByText('음력 윤6월 1일')).toBeInTheDocument()
+    fireEvent.click(screen.getByText('완료'))
+    expect(defaultProps.onSave).toHaveBeenCalledWith({
+      freq: 'lunar_yearly', interval: 1, lunarMonth: 6, lunarDay: 1, lunarLeap: true,
+    })
+  })
+
+  it('시작일이 음력 변환 범위를 넘으면 음력 선택 시 완료를 막고 오류를 보여준다', () => {
+    const onSave = jest.fn()
+    render(<RecurrenceCustomModal {...defaultProps} onSave={onSave} startDate="2051-01-01"
+      initial={{ freq: 'yearly', interval: 1 }} />)
+    fireEvent.click(screen.getByRole('button', { name: '음력' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('2050년')
+    const done = screen.getByRole('button', { name: '완료' })
+    expect(done).toBeDisabled()
+    fireEvent.click(done)
+    expect(onSave).not.toHaveBeenCalled()
+    // Switching back to solar unblocks saving.
+    fireEvent.click(screen.getByRole('button', { name: '양력' }))
+    expect(done).not.toBeDisabled()
+    fireEvent.click(done)
+    expect(onSave).toHaveBeenCalledWith({ freq: 'yearly', interval: 1 })
+  })
+
+  it('음력 규칙으로 열면 매년+음력 상태로 표시된다', () => {
+    render(<RecurrenceCustomModal {...defaultProps} startDate="2025-07-25"
+      initial={{ freq: 'lunar_yearly', interval: 1, lunarMonth: 6, lunarDay: 1, lunarLeap: true }} />)
+    expect(screen.getByText('음력 윤6월 1일')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '음력' })).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(screen.getByText('완료'))
+    expect(defaultProps.onSave).toHaveBeenCalledWith({
+      freq: 'lunar_yearly', interval: 1, lunarMonth: 6, lunarDay: 1, lunarLeap: true,
+    })
   })
 })

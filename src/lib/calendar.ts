@@ -226,6 +226,9 @@ function toRecurrenceRule(rule: RecurrenceRuleRow): RecurrenceRule {
     interval: rule.interval,
     ...(rule.days_of_week ? { daysOfWeek: rule.days_of_week } : {}),
     ...(rule.day_of_month ? { dayOfMonth: rule.day_of_month } : {}),
+    ...(rule.lunar_month ? { lunarMonth: rule.lunar_month } : {}),
+    ...(rule.lunar_day ? { lunarDay: rule.lunar_day } : {}),
+    ...(rule.lunar_leap != null ? { lunarLeap: rule.lunar_leap } : {}),
     ...(rule.end_date ? { endDate: rule.end_date } : {}),
   }
 }

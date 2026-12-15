@@ -84,6 +84,9 @@ function isSameRecurrenceRule(a: RecurrenceRule | null, b: RecurrenceRule | null
     a.interval === b.interval &&
     daysA === daysB &&
     (a.dayOfMonth ?? null) === (b.dayOfMonth ?? null) &&
+    (a.lunarMonth ?? null) === (b.lunarMonth ?? null) &&
+    (a.lunarDay ?? null) === (b.lunarDay ?? null) &&
+    (a.lunarLeap ?? null) === (b.lunarLeap ?? null) &&
     (a.endDate ?? null) === (b.endDate ?? null)
   )
 }
@@ -220,7 +223,10 @@ export function EventFormModal({
   )
   const [recurrenceModal, setRecurrenceModal] = useState<'picker' | 'custom' | null>(null)
   const isAllSeriesEdit = Boolean(initial?.series_id && recurrenceScope === 'all')
-  const canEditStartDate = !isAllSeriesEdit
+  const isLunarFollowingEdit = isFollowingSeriesEdit
+    && initialRecurrence?.freq === 'lunar_yearly'
+    && recurrence?.freq === 'lunar_yearly'
+  const canEditStartDate = !isAllSeriesEdit && !isLunarFollowingEdit
   const canEditEndDate = !isAllSeriesEdit && !isFollowingSeriesEdit
   const regularConversionError = isRegularEventEdit && recurrence
     ? startDate < getTodayInReminderTimeZone()

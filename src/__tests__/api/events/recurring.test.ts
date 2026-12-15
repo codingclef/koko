@@ -37,6 +37,36 @@ const FAMILY_ID     = 'fam-1'
 const SERIES_ID     = 'series-1'
 const EVENT_ID      = 'evt-1'
 
+let mockStoredRule: Record<string, unknown> | null = {
+  freq: 'weekly', interval: 1, end_date: null,
+  lunar_month: null, lunar_day: null, lunar_leap: null,
+}
+let mockStoredRuleErrorTable: string | null = null
+
+function makeStoredRuleChain(table: string) {
+  const data = table === 'events'
+    ? { series_id: SERIES_ID }
+    : table === 'recurrence_series'
+      ? { rule_id: 'rule-1' }
+      : mockStoredRule
+  return {
+    select: () => ({
+      eq: () => ({
+        maybeSingle: () => Promise.resolve(
+          mockStoredRuleErrorTable === table
+            ? { data: null, error: { message: 'lookup failed' } }
+            : { data, error: null }
+        ),
+        order: () => ({
+          limit: () => ({
+            single: () => Promise.resolve({ data: { family_id: FAMILY_ID, calendar_id: null }, error: null }),
+          }),
+        }),
+      }),
+    }),
+  }
+}
+
 function makeFirstEventChain() {
   return {
     select: () => ({
@@ -72,7 +102,12 @@ beforeEach(() => {
     error: null,
   })
   mockSendEventNotification.mockResolvedValue(undefined)
-  mockFrom.mockReturnValue(makeFirstEventChain())
+  mockFrom.mockImplementation((table: string) => makeStoredRuleChain(table))
+  mockStoredRule = {
+    freq: 'weekly', interval: 1, end_date: null,
+    lunar_month: null, lunar_day: null, lunar_leap: null,
+  }
+  mockStoredRuleErrorTable = null
 })
 
 // ── POST: recurring ──────────────────────────────────────────
@@ -796,3 +831,153 @@ describe('DELETE /api/events/[id] (series scope)', () => {
     expect(res.status).toBe(403)
   })
 })
+
+describe('lunar yearly recurrence API', () => {
+  const lunarRule = {
+    freq: 'lunar_yearly', interval: 1, end_date: null,
+    lunar_month: 8, lunar_day: 15, lunar_leap: false,
+  }
+
+  it('POST 음력 매년은 날짜 목록을 계산해 새 RPC를 호출한다', async () => {
+    mockRpc.mockResolvedValue({ data: [{ series_id: SERIES_ID, event_count: 5 }], error: null })
+    const res = await POST(makeRequest('POST', 'http://localhost/api/events', {
+      calendarId: null, title: '추석', description: null,
+      startAt: '2026-09-25T00:00:00.000Z', endAt: '2026-09-25T00:00:00.000Z',
+      isAllDay: true, reminderMinutes: [],
+      recurrence: { freq: 'lunar_yearly', interval: 1, lunarMonth: 8, lunarDay: 15, lunarLeap: false, endDate: '2030-12-31' },
+    }))
+    expect(res.status).toBe(201)
+    expect(mockRpc).toHaveBeenCalledWith('create_lunar_recurring_series_authorized',
+      expect.objectContaining({
+        p_lunar_month: 8, p_lunar_day: 15, p_lunar_leap: false,
+        p_occurrence_dates: ['2026-09-25', '2027-09-15', '2028-10-03', '2029-09-22', '2030-09-12'],
+      }))
+  })
+
+  it('POST 음력 간격이 1이 아니면 400을 반환한다', async () => {
+    const res = await POST(makeRequest('POST', 'http://localhost/api/events', {
+      calendarId: null, title: '추석', description: null,
+      startAt: '2026-09-25T00:00:00.000Z', endAt: '2026-09-25T00:00:00.000Z',
+      isAllDay: true, reminderMinutes: [],
+      recurrence: { freq: 'lunar_yearly', interval: 2 },
+    }))
+    expect(res.status).toBe(400)
+    expect(mockRpc).not.toHaveBeenCalled()
+  })
+
+  it('PATCH 변환 음력 매년은 convert lunar RPC를 호출한다', async () => {
+    mockRpc.mockResolvedValue({
+      data: { is_changed: true, family_id: FAMILY_ID, new_calendar_id: null, new_title: '추석', new_start_at: '2027-09-15T00:00:00Z', series_id: SERIES_ID },
+      error: null,
+    })
+    const res = await PATCH(makeRequest('PATCH', `http://localhost/api/events/${EVENT_ID}`, {
+      calendarId: null, title: '추석', description: null,
+      startAt: '2027-09-15T00:00:00.000Z', endAt: '2027-09-15T00:00:00.000Z',
+      localStartDate: '2027-09-15', localEndDate: '2027-09-15',
+      isAllDay: true, reminderMinutes: [],
+      recurrence: { freq: 'lunar_yearly', interval: 1, lunarMonth: 8, lunarDay: 15, lunarLeap: false, endDate: '2030-12-31' },
+    }), makeParams(EVENT_ID))
+    expect(res.status).toBe(204)
+    expect(mockRpc).toHaveBeenCalledWith('convert_lunar_event_to_recurring_series_authorized',
+      expect.objectContaining({
+        p_occurrence_dates: ['2027-09-15', '2028-10-03', '2029-09-22', '2030-09-12'],
+      }))
+  })
+
+  it('음력 시리즈 following 날짜 이동은 400으로 거부한다', async () => {
+    mockStoredRule = { ...lunarRule }
+    const res = await PATCH(makeRequest('PATCH', `http://localhost/api/events/${EVENT_ID}`, {
+      title: '추석', scope: 'following', anchorOccurrenceDate: '2027-09-15',
+      localStartDate: '2027-09-16',
+      startAt: '2027-09-16T00:00:00.000Z', endAt: '2027-09-16T00:00:00.000Z', isAllDay: true,
+    }), makeParams(EVENT_ID))
+    expect(res.status).toBe(400)
+    expect(mockRpc).not.toHaveBeenCalled()
+  })
+
+  it('음력 시리즈 규칙 편집은 저장된 기준일로 split lunar RPC를 호출한다', async () => {
+    mockStoredRule = { ...lunarRule }
+    mockRpc.mockResolvedValue({
+      data: { is_changed: true, family_id: FAMILY_ID, new_calendar_id: null, new_title: '추석', new_start_at: '2027-09-15T00:00:00Z', series_id: 'series-2' },
+      error: null,
+    })
+    const res = await PATCH(makeRequest('PATCH', `http://localhost/api/events/${EVENT_ID}`, {
+      title: '추석', scope: 'following', anchorOccurrenceDate: '2027-09-15',
+      localStartDate: '2027-09-15',
+      startAt: '2027-09-15T00:00:00.000Z', endAt: '2027-09-15T00:00:00.000Z', isAllDay: true,
+      recurrence: { freq: 'lunar_yearly', interval: 1, lunarMonth: 8, lunarDay: 15, lunarLeap: false, endDate: '2030-12-31' },
+    }), makeParams(EVENT_ID))
+    expect(res.status).toBe(204)
+    expect(mockRpc).toHaveBeenCalledWith('split_lunar_recurring_series_following_authorized',
+      expect.objectContaining({
+        p_lunar_month: 8,
+        p_occurrence_dates: ['2027-09-15', '2028-10-03', '2029-09-22', '2030-09-12'],
+      }))
+  })
+
+  it('양력에서 음력으로 전환하며 날짜를 옮기는 것은 허용한다', async () => {
+    mockStoredRule = { freq: 'yearly', interval: 1, end_date: null, lunar_month: null, lunar_day: null, lunar_leap: null }
+    mockRpc.mockResolvedValue({
+      data: { is_changed: true, family_id: FAMILY_ID, new_calendar_id: null, new_title: '추석', new_start_at: '2027-09-15T00:00:00Z', series_id: 'series-2' },
+      error: null,
+    })
+    const res = await PATCH(makeRequest('PATCH', `http://localhost/api/events/${EVENT_ID}`, {
+      title: '추석', scope: 'following', anchorOccurrenceDate: '2027-09-10',
+      localStartDate: '2027-09-15',
+      startAt: '2027-09-15T00:00:00.000Z', endAt: '2027-09-15T00:00:00.000Z', isAllDay: true,
+      recurrence: { freq: 'lunar_yearly', interval: 1, lunarMonth: 8, lunarDay: 15, lunarLeap: false, endDate: '2030-12-31' },
+    }), makeParams(EVENT_ID))
+    expect(res.status).toBe(204)
+    expect(mockRpc).toHaveBeenCalledWith('split_lunar_recurring_series_following_authorized',
+      expect.anything())
+  })
+
+  it('음력에서 양력으로 전환하며 날짜를 옮기면 양력 split RPC를 호출한다', async () => {
+    mockStoredRule = { ...lunarRule }
+    mockRpc.mockResolvedValue({
+      data: { is_changed: true, family_id: FAMILY_ID, new_calendar_id: null, new_title: '추석', new_start_at: '2027-09-20T00:00:00Z', series_id: 'series-2' },
+      error: null,
+    })
+    const res = await PATCH(makeRequest('PATCH', `http://localhost/api/events/${EVENT_ID}`, {
+      title: '추석', scope: 'following', anchorOccurrenceDate: '2027-09-15',
+      localStartDate: '2027-09-20',
+      startAt: '2027-09-20T00:00:00.000Z', endAt: '2027-09-20T00:00:00.000Z', isAllDay: true,
+      recurrence: { freq: 'yearly', interval: 1, endDate: '2030-12-31' },
+    }), makeParams(EVENT_ID))
+    expect(res.status).toBe(204)
+    expect(mockRpc).toHaveBeenCalledWith('split_recurring_series_following_authorized',
+      expect.objectContaining({ p_freq: 'yearly', p_local_start_date: '2027-09-20' }))
+  })
+
+  it('음력 시리즈 제목만 바꾸는 following 편집은 split 없이 update_series를 호출한다', async () => {
+    mockStoredRule = { ...lunarRule }
+    mockRpc.mockResolvedValue({
+      data: { is_changed: true, family_id: FAMILY_ID, new_calendar_id: null, new_title: '추석 모임', new_start_at: '2027-09-15T00:00:00Z', series_id: SERIES_ID },
+      error: null,
+    })
+    const res = await PATCH(makeRequest('PATCH', `http://localhost/api/events/${EVENT_ID}`, {
+      title: '추석 모임', scope: 'following', anchorOccurrenceDate: '2027-09-15',
+      localStartDate: '2027-09-15',
+      startAt: '2027-09-15T00:00:00.000Z', endAt: '2027-09-15T00:00:00.000Z', isAllDay: true,
+    }), makeParams(EVENT_ID))
+    expect(res.status).toBe(204)
+    expect(mockRpc).toHaveBeenCalledWith('update_series_authorized',
+      expect.objectContaining({ p_scope: 'following', p_title: '추석 모임' }))
+    expect(mockRpc).not.toHaveBeenCalledWith(
+      'split_lunar_recurring_series_following_authorized', expect.anything())
+  })
+
+  it('저장된 규칙 조회가 실패하면 500을 반환하고 RPC를 호출하지 않는다', async () => {
+    mockStoredRule = { ...lunarRule }
+    mockStoredRuleErrorTable = 'recurrence_rules'
+    const res = await PATCH(makeRequest('PATCH', `http://localhost/api/events/${EVENT_ID}`, {
+      title: '추석', scope: 'following', anchorOccurrenceDate: '2027-09-15',
+      localStartDate: '2027-09-15',
+      startAt: '2027-09-15T00:00:00.000Z', endAt: '2027-09-15T00:00:00.000Z', isAllDay: true,
+      recurrence: { freq: 'lunar_yearly', interval: 1, lunarMonth: 8, lunarDay: 15, lunarLeap: false, endDate: '2030-12-31' },
+    }), makeParams(EVENT_ID))
+    expect(res.status).toBe(500)
+    expect(mockRpc).not.toHaveBeenCalled()
+  })
+})
+

@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { ChevronLeft } from 'lucide-react'
 import { EventDatePicker } from './EventDatePicker'
 import type { RecurrenceFreq, RecurrenceRule } from '@/types/recurrence'
+import { deriveLunarAnchor, LunarRangeError } from '@/lib/lunar-recurrence'
 import {
   addYearsClamped,
   buildRecurrenceLabel,
@@ -55,7 +56,10 @@ function clampEndDate(freq: RecurrenceFreq, startDate: string, endDate: string):
 }
 
 export function RecurrenceCustomModal({ initial, startDate, onSave, onBack }: Props) {
-  const [freq, setFreq] = useState<RecurrenceFreq>(initial?.freq ?? 'weekly')
+  const [freq, setFreq] = useState<RecurrenceFreq>(
+    initial?.freq === 'lunar_yearly' ? 'yearly' : initial?.freq ?? 'weekly'
+  )
+  const [lunar, setLunar] = useState(initial?.freq === 'lunar_yearly')
   const [interval, setInterval] = useState(initial?.interval ?? 1)
   const [daysOfWeek, setDaysOfWeek] = useState<number[]>(
     initial?.daysOfWeek ?? defaultDaysOfWeek(startDate)
@@ -67,13 +71,39 @@ export function RecurrenceCustomModal({ initial, startDate, onSave, onBack }: Pr
   )
   const [showFreqPicker, setShowFreqPicker] = useState(false)
 
-  const currentRule: RecurrenceRule = {
-    freq,
-    interval,
-    ...(freq === 'weekly' ? { daysOfWeek } : {}),
-    ...(freq === 'monthly' ? { dayOfMonth } : {}),
-    ...(hasEndDate ? { endDate } : {}),
+  const isLunarYearly = freq === 'yearly' && lunar
+  // Stored anchor wins over the value derived from the anchor occurrence:
+  // a clamped (30→29) or leap-substituted occurrence would otherwise
+  // silently rewrite the rule's lunar month/day/leap.
+  const storedLunarAnchor = initial?.freq === 'lunar_yearly'
+      && initial.lunarMonth != null && initial.lunarDay != null && initial.lunarLeap != null
+    ? { month: initial.lunarMonth, day: initial.lunarDay, leap: initial.lunarLeap }
+    : null
+  let derivedLunarAnchor = null
+  let lunarRangeError = false
+  try {
+    derivedLunarAnchor = isLunarYearly ? deriveLunarAnchor(startDate) : null
+  } catch (e) {
+    if (!(e instanceof LunarRangeError)) throw e
+    lunarRangeError = isLunarYearly
   }
+  const lunarAnchor = storedLunarAnchor ?? derivedLunarAnchor
+  const currentRule: RecurrenceRule = isLunarYearly && lunarAnchor
+    ? {
+        freq: 'lunar_yearly',
+        interval: 1,
+        lunarMonth: lunarAnchor.month,
+        lunarDay: lunarAnchor.day,
+        lunarLeap: lunarAnchor.leap,
+        ...(hasEndDate ? { endDate } : {}),
+      }
+    : {
+        freq,
+        interval,
+        ...(freq === 'weekly' ? { daysOfWeek } : {}),
+        ...(freq === 'monthly' ? { dayOfMonth } : {}),
+        ...(hasEndDate ? { endDate } : {}),
+      }
 
   const toggleDow = (dow: number) => {
     setDaysOfWeek((prev) => {
@@ -87,6 +117,7 @@ export function RecurrenceCustomModal({ initial, startDate, onSave, onBack }: Pr
   }
 
   const handleSave = () => {
+    if (lunarRangeError) return
     onSave(currentRule)
   }
 
@@ -114,7 +145,8 @@ export function RecurrenceCustomModal({ initial, startDate, onSave, onBack }: Pr
         <h2 className="text-base font-bold text-stone-800 dark:text-stone-100">반복</h2>
         <button
           onClick={handleSave}
-          className="text-sm font-semibold text-accent-400"
+          disabled={lunarRangeError}
+          className="text-sm font-semibold text-accent-400 disabled:text-stone-300 dark:disabled:text-stone-600"
         >
           완료
         </button>
@@ -134,7 +166,7 @@ export function RecurrenceCustomModal({ initial, startDate, onSave, onBack }: Pr
               {FREQ_OPTIONS.map((opt) => (
                 <button
                   key={opt.value}
-                  onClick={() => { setFreq(opt.value); setEndDate((prev) => clampEndDate(opt.value, startDate, prev)); setShowFreqPicker(false) }}
+                  onClick={() => { setFreq(opt.value); if (opt.value !== 'yearly') setLunar(false); setEndDate((prev) => clampEndDate(opt.value, startDate, prev)); setShowFreqPicker(false) }}
                   className={`w-full flex items-center justify-between px-4 py-3 text-sm ${
                     freq === opt.value
                       ? 'text-accent-400 font-semibold'
@@ -151,6 +183,7 @@ export function RecurrenceCustomModal({ initial, startDate, onSave, onBack }: Pr
               ))}
             </div>
           )}
+          {!isLunarYearly && (
           <div className="flex items-center justify-between px-4 py-3.5 text-sm">
             <span className="text-stone-700 dark:text-stone-300">반복 간격</span>
             <div className="flex items-center gap-2">
@@ -184,7 +217,51 @@ export function RecurrenceCustomModal({ initial, startDate, onSave, onBack }: Pr
               </button>
             </div>
           </div>
+          )}
+          {freq === 'yearly' && (
+            <div className="flex items-center justify-between px-4 py-3.5 text-sm">
+              <span className="text-stone-700 dark:text-stone-300">날짜 기준</span>
+              <div className="flex rounded-full bg-stone-200 p-0.5 dark:bg-stone-700" role="group" aria-label="날짜 기준">
+                <button
+                  type="button"
+                  aria-pressed={!lunar}
+                  onClick={() => setLunar(false)}
+                  className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${!lunar ? 'bg-accent-400 text-white' : 'text-stone-500 dark:text-stone-400'}`}
+                >
+                  양력
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={lunar}
+                  onClick={() => setLunar(true)}
+                  className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${lunar ? 'bg-accent-400 text-white' : 'text-stone-500 dark:text-stone-400'}`}
+                >
+                  음력
+                </button>
+              </div>
+            </div>
+          )}
         </div>
+
+        {isLunarYearly && (
+          <div className="rounded-xl bg-stone-50 px-4 py-4 text-center dark:bg-stone-800">
+            {lunarAnchor ? (
+              <>
+                <p className="text-lg font-bold text-stone-800 dark:text-stone-100">
+                  음력 {lunarAnchor.leap ? '윤' : ''}{lunarAnchor.month}월 {lunarAnchor.day}일
+                </p>
+                <p className="mt-1 text-xs leading-relaxed text-stone-400">
+                  시작일 기준이며, 매년 음력 {lunarAnchor.leap ? '윤' : ''}{lunarAnchor.month}월 {lunarAnchor.day}일에 해당하는 양력 날짜로 생성됩니다
+                </p>
+              </>
+            ) : null}
+            {lunarRangeError && (
+              <p role="alert" className="mt-1 text-sm font-medium text-red-500">
+                시작일이 음력 변환 범위(2050년)를 넘어 음력 반복을 설정할 수 없어요.
+              </p>
+            )}
+          </div>
+        )}
 
         {freq === 'weekly' && (
           <div>

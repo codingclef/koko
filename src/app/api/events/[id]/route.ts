@@ -7,13 +7,50 @@ import { isRecurrenceEndDateValid, VALID_SCOPES } from '@/types/recurrence'
 import { ALLOWED_LABEL_COLORS } from '@/lib/label-colors'
 import { REMINDER_TIME_ZONE } from '@/lib/reminders'
 import { isReminderOffsetList } from '@/lib/event-reminder-options'
+import { deriveLunarAnchor, generateLunarOccurrenceDates, LunarRangeError, type LunarAnchor } from '@/lib/lunar-recurrence'
 
 interface RecurrenceInput {
-  freq: 'daily' | 'weekly' | 'monthly' | 'yearly'
+  freq: RecurrenceFreq
   interval: number
   daysOfWeek?: number[]
   dayOfMonth?: number | null
+  lunarMonth?: number | null
+  lunarDay?: number | null
+  lunarLeap?: boolean | null
   endDate?: string | null
+}
+
+interface StoredRecurrenceRule {
+  freq: RecurrenceFreq
+  interval: number
+  end_date: string | null
+  lunar_month: number | null
+  lunar_day: number | null
+  lunar_leap: boolean | null
+}
+
+async function getStoredRecurrenceRule(eventId: string): Promise<StoredRecurrenceRule | null> {
+  const { data: event, error: eventError } = await supabaseAdmin
+    .from('events')
+    .select('series_id')
+    .eq('id', eventId)
+    .maybeSingle()
+  if (eventError) throw eventError
+  if (!event?.series_id) return null
+  const { data: series, error: seriesError } = await supabaseAdmin
+    .from('recurrence_series')
+    .select('rule_id')
+    .eq('id', event.series_id)
+    .maybeSingle()
+  if (seriesError) throw seriesError
+  if (!series?.rule_id) return null
+  const { data: rule, error: ruleError } = await supabaseAdmin
+    .from('recurrence_rules')
+    .select('freq, interval, end_date, lunar_month, lunar_day, lunar_leap')
+    .eq('id', series.rule_id)
+    .maybeSingle()
+  if (ruleError) throw ruleError
+  return (rule as StoredRecurrenceRule | null) ?? null
 }
 
 interface UpdateEventRequest {
@@ -108,10 +145,13 @@ function getRegularConversionError(body: UpdateEventRequest, offsets: number[] |
   ) {
     return 'Invalid local event date'
   }
-  if (!['daily', 'weekly', 'monthly', 'yearly'].includes(recurrence.freq)) {
+  if (!['daily', 'weekly', 'monthly', 'yearly', 'lunar_yearly'].includes(recurrence.freq)) {
     return 'Invalid recurrence frequency'
   }
   if (!Number.isInteger(recurrence.interval) || recurrence.interval < 1) {
+    return 'Invalid recurrence interval'
+  }
+  if (recurrence.freq === 'lunar_yearly' && recurrence.interval !== 1) {
     return 'Invalid recurrence interval'
   }
 
@@ -210,9 +250,49 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       return NextResponse.json({ error: validationError }, { status: 400 })
     }
 
-    const { data: result, error } = await supabaseAdmin.rpc(
-      'convert_event_to_recurring_series_authorized',
-      {
+    let rpcName: 'convert_event_to_recurring_series_authorized' | 'convert_lunar_event_to_recurring_series_authorized' = 'convert_event_to_recurring_series_authorized'
+    let rpcArgs: Record<string, unknown> = {
+      p_actor_user_id:    actorUserId,
+      p_event_id:         eventId,
+      p_calendar_id:      body.calendarId ?? null,
+      p_title:            body.title!,
+      p_description:      body.description ?? null,
+      p_start_at:         body.startAt!,
+      p_end_at:           body.endAt!,
+      p_local_start_date: body.localStartDate!,
+      p_local_end_date:   body.localEndDate!,
+      p_is_all_day:       body.isAllDay!,
+      ...reminderArgs,
+      p_reminder_minutes: offsets!,
+      p_freq:             body.recurrence.freq,
+      p_interval:         body.recurrence.interval,
+      p_days_of_week:     body.recurrence.daysOfWeek ?? [],
+      p_day_of_month:     body.recurrence.dayOfMonth ?? null,
+      p_end_date:         body.recurrence.endDate ?? null,
+      p_label_color:      body.labelColor ?? null,
+      p_today:            getTodayInReminderTimeZone(),
+    }
+    if (body.recurrence.freq === 'lunar_yearly') {
+      let anchor: LunarAnchor
+      let occurrenceDates: string[]
+      try {
+        anchor = deriveLunarAnchor(body.localStartDate!)
+        if ((body.recurrence.lunarMonth != null && body.recurrence.lunarMonth !== anchor.month)
+            || (body.recurrence.lunarDay != null && body.recurrence.lunarDay !== anchor.day)
+            || (body.recurrence.lunarLeap != null && body.recurrence.lunarLeap !== anchor.leap)) {
+          return NextResponse.json({ error: 'Invalid lunar anchor' }, { status: 400 })
+        }
+        occurrenceDates = generateLunarOccurrenceDates({
+          anchor, startDate: body.localStartDate!, endDate: body.recurrence.endDate ?? null,
+        })
+      } catch (e) {
+        if (e instanceof LunarRangeError) {
+          return NextResponse.json({ error: e.message, code: e.code }, { status: 400 })
+        }
+        throw e
+      }
+      rpcName = 'convert_lunar_event_to_recurring_series_authorized'
+      rpcArgs = {
         p_actor_user_id:    actorUserId,
         p_event_id:         eventId,
         p_calendar_id:      body.calendarId ?? null,
@@ -225,15 +305,16 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
         p_is_all_day:       body.isAllDay!,
         ...reminderArgs,
         p_reminder_minutes: offsets!,
-        p_freq:             body.recurrence.freq,
-        p_interval:         body.recurrence.interval,
-        p_days_of_week:     body.recurrence.daysOfWeek ?? [],
-        p_day_of_month:     body.recurrence.dayOfMonth ?? null,
+        p_lunar_month:      anchor.month,
+        p_lunar_day:        anchor.day,
+        p_lunar_leap:       anchor.leap,
         p_end_date:         body.recurrence.endDate ?? null,
+        p_occurrence_dates: occurrenceDates,
         p_label_color:      body.labelColor ?? null,
         p_today:            getTodayInReminderTimeZone(),
       }
-    )
+    }
+    const { data: result, error } = await supabaseAdmin.rpc(rpcName, rpcArgs as never)
 
     if (error) {
       if (error.message === 'not_found') return NextResponse.json({ error: 'Event not found' }, { status: 404 })
@@ -277,6 +358,26 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
         return NextResponse.json({ error: 'localStartDate required for following split' }, { status: 400 })
       }
 
+      let storedRule: StoredRecurrenceRule | null
+      try {
+        storedRule = await getStoredRecurrenceRule(eventId)
+      } catch {
+        return NextResponse.json({ error: 'Failed to load recurrence rule' }, { status: 500 })
+      }
+      const requestedFreq = body.recurrence?.freq ?? null
+      // Lunar series: date move without a rule change away from lunar is blocked.
+      if (storedRule?.freq === 'lunar_yearly'
+          && (requestedFreq === null || requestedFreq === 'lunar_yearly')
+          && body.localStartDate !== anchorOccurrenceDate) {
+        return NextResponse.json(
+          { error: '음력 반복 일정은 이후 일정 날짜를 이동할 수 없어요.' },
+          { status: 400 }
+        )
+      }
+      if (requestedFreq === 'lunar_yearly' && body.recurrence!.interval !== 1) {
+        return NextResponse.json({ error: 'Invalid recurrence interval' }, { status: 400 })
+      }
+
       // Cap validation needs the effective frequency; without freq the DB keeps
       // the existing rule's frequency, which the API cannot see (known hole).
       if (body.recurrence?.endDate
@@ -297,7 +398,9 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
         return NextResponse.json({ error: 'Invalid recurrence end date' }, { status: 400 })
       }
 
-      const { data: result, error } = await supabaseAdmin.rpc('split_recurring_series_following_authorized', {
+      const effectiveFreq = requestedFreq ?? storedRule?.freq ?? null
+      let splitRpcName: 'split_recurring_series_following_authorized' | 'split_lunar_recurring_series_following_authorized' = 'split_recurring_series_following_authorized'
+      let splitRpcArgs: Record<string, unknown> = {
         p_actor_user_id:          actorUserId,
         p_event_id:               eventId,
         p_anchor_occurrence_date: anchorOccurrenceDate,
@@ -320,7 +423,82 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
         p_day_of_month:           body.recurrence?.dayOfMonth ?? null,
         p_end_date:               body.recurrence?.endDate ?? null,
         p_should_update_end_date: Boolean(body.recurrence),
-      })
+      }
+      if (effectiveFreq === 'lunar_yearly') {
+        let anchor: LunarAnchor
+        let occurrenceDates: string[]
+        const effectiveEndDate = body.recurrence
+          ? (body.recurrence.endDate ?? null)
+          : (storedRule?.end_date ?? null)
+        try {
+          if (storedRule?.freq === 'lunar_yearly' && requestedFreq !== null
+              && storedRule.lunar_month != null && storedRule.lunar_day != null
+              && storedRule.lunar_leap != null
+              && body.localStartDate === anchorOccurrenceDate) {
+            // Rule edit on a lunar series: keep the stored anchor, only the
+            // lunar year comes from the anchor occurrence.
+            anchor = {
+              ...deriveLunarAnchor(anchorOccurrenceDate),
+              month: storedRule.lunar_month,
+              day: storedRule.lunar_day,
+              leap: storedRule.lunar_leap,
+            }
+          } else if (storedRule?.freq === 'lunar_yearly' && requestedFreq === null
+              && storedRule.lunar_month != null && storedRule.lunar_day != null
+              && storedRule.lunar_leap != null) {
+            anchor = {
+              ...deriveLunarAnchor(anchorOccurrenceDate),
+              month: storedRule.lunar_month,
+              day: storedRule.lunar_day,
+              leap: storedRule.lunar_leap,
+            }
+          } else {
+            // Solar -> lunar conversion (or no stored rule): derive from start.
+            anchor = deriveLunarAnchor(body.localStartDate)
+            if (body.recurrence
+                && ((body.recurrence.lunarMonth != null && body.recurrence.lunarMonth !== anchor.month)
+                  || (body.recurrence.lunarDay != null && body.recurrence.lunarDay !== anchor.day)
+                  || (body.recurrence.lunarLeap != null && body.recurrence.lunarLeap !== anchor.leap))) {
+              return NextResponse.json({ error: 'Invalid lunar anchor' }, { status: 400 })
+            }
+          }
+          occurrenceDates = generateLunarOccurrenceDates({
+            anchor, startDate: body.localStartDate, endDate: effectiveEndDate,
+          })
+        } catch (e) {
+          if (e instanceof LunarRangeError) {
+            return NextResponse.json({ error: e.message, code: e.code }, { status: 400 })
+          }
+          throw e
+        }
+        splitRpcName = 'split_lunar_recurring_series_following_authorized'
+        splitRpcArgs = {
+          p_actor_user_id:          actorUserId,
+          p_event_id:               eventId,
+          p_anchor_occurrence_date: anchorOccurrenceDate,
+          p_local_start_date:       body.localStartDate,
+          p_title:                  body.title ?? null,
+          p_description:            body.description ?? null,
+          p_has_description:        'description' in body,
+          p_start_at:               body.startAt,
+          p_end_at:                 body.endAt ?? null,
+          p_has_end_at:             'endAt' in body,
+          p_is_all_day:             body.isAllDay ?? null,
+          p_calendar_id:            body.calendarId ?? null,
+          p_has_calendar_id:        'calendarId' in body,
+          ...reminderArgs,
+          p_label_color:            body.labelColor ?? null,
+          p_has_label_color:        'labelColor' in body,
+          p_lunar_month:            anchor.month,
+          p_lunar_day:              anchor.day,
+          p_lunar_leap:             anchor.leap,
+          p_end_date:               body.recurrence?.endDate ?? null,
+          p_occurrence_dates:       occurrenceDates,
+          p_should_update_end_date: Boolean(body.recurrence),
+        }
+      }
+
+      const { data: result, error } = await supabaseAdmin.rpc(splitRpcName, splitRpcArgs as never)
 
       if (error) {
         if (error.message === 'invalid_reminder_offsets') return NextResponse.json({ error: 'Invalid reminder offsets' }, { status: 400 })
