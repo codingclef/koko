@@ -5,7 +5,8 @@ import { sendEventNotification } from '@/lib/push-utils'
 import { ALLOWED_LABEL_COLORS } from '@/lib/label-colors'
 import { isAllowedReminderOffset, isReminderOffsetList } from '@/lib/event-reminder-options'
 import { REMINDER_TIME_ZONE } from '@/lib/reminders'
-import { isRecurrenceEndDateValid } from '@/types/recurrence'
+import { isRecurrenceEndDateValid, type RecurrenceFreq } from '@/types/recurrence'
+import { deriveLunarAnchor, generateLunarOccurrenceDates, LunarRangeError } from '@/lib/lunar-recurrence'
 
 function getDateInReminderTimeZone(date: Date): string {
   const parts = new Intl.DateTimeFormat('en-US', {
@@ -27,10 +28,13 @@ function isDateString(value: unknown): value is string {
 }
 
 interface RecurrenceInput {
-  freq: 'daily' | 'weekly' | 'monthly' | 'yearly'
+  freq: RecurrenceFreq
   interval: number
   daysOfWeek?: number[]
   dayOfMonth?: number | null
+  lunarMonth?: number | null
+  lunarDay?: number | null
+  lunarLeap?: boolean | null
   endDate?: string | null
 }
 
@@ -72,7 +76,7 @@ export async function POST(req: NextRequest) {
 
   // ── Recurring event ──────────────────────────────────────
   if (recurrence) {
-    if (!['daily', 'weekly', 'monthly', 'yearly'].includes(recurrence.freq)) {
+    if (!['daily', 'weekly', 'monthly', 'yearly', 'lunar_yearly'].includes(recurrence.freq)) {
       return NextResponse.json({ error: 'Invalid recurrence frequency' }, { status: 400 })
     }
     if (recurrence.endDate) {
@@ -86,6 +90,81 @@ export async function POST(req: NextRequest) {
           )) {
         return NextResponse.json({ error: 'Invalid recurrence end date' }, { status: 400 })
       }
+    }
+
+    if (recurrence.freq === 'lunar_yearly') {
+      if (recurrence.interval !== 1) {
+        return NextResponse.json({ error: 'Invalid recurrence interval' }, { status: 400 })
+      }
+      const startDate = new Date(startAt)
+      if (Number.isNaN(startDate.getTime())) {
+        return NextResponse.json({ error: 'Invalid event range' }, { status: 400 })
+      }
+      const localStartDate = getDateInReminderTimeZone(startDate)
+      let anchor
+      let occurrenceDates: string[]
+      try {
+        anchor = deriveLunarAnchor(localStartDate)
+        if ((recurrence.lunarMonth != null && recurrence.lunarMonth !== anchor.month)
+            || (recurrence.lunarDay != null && recurrence.lunarDay !== anchor.day)
+            || (recurrence.lunarLeap != null && recurrence.lunarLeap !== anchor.leap)) {
+          return NextResponse.json({ error: 'Invalid lunar anchor' }, { status: 400 })
+        }
+        occurrenceDates = generateLunarOccurrenceDates({
+          anchor, startDate: localStartDate, endDate: recurrence.endDate ?? null,
+        })
+      } catch (e) {
+        if (e instanceof LunarRangeError) {
+          return NextResponse.json({ error: e.message, code: e.code }, { status: 400 })
+        }
+        throw e
+      }
+      const { data, error } = await supabaseAdmin.rpc('create_lunar_recurring_series_authorized', {
+        p_actor_user_id:    actorUserId,
+        p_calendar_id:      calendarId,
+        p_title:            title,
+        p_description:      description,
+        p_start_at:         startAt,
+        p_end_at:           endAt,
+        p_is_all_day:       isAllDay,
+        p_reminder_minutes: reminderOffsets,
+        p_lunar_month:      anchor.month,
+        p_lunar_day:        anchor.day,
+        p_lunar_leap:       anchor.leap,
+        p_end_date:         recurrence.endDate ?? null,
+        p_occurrence_dates: occurrenceDates,
+        p_label_color:      labelColor ?? null,
+      })
+      if (error) {
+        if (error.message === 'no_family')  return NextResponse.json({ error: 'Family not found' }, { status: 403 })
+        if (error.message === 'forbidden')  return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+        if (error.message.startsWith('invalid_')) return NextResponse.json({ error: 'Invalid lunar recurrence request' }, { status: 400 })
+        return NextResponse.json({ error: 'Failed to create recurring events' }, { status: 500 })
+      }
+      const lunarResult = data as { series_id: string; event_count: number }[] | null
+      if (!lunarResult?.length) {
+        return NextResponse.json({ error: 'Failed to create recurring events' }, { status: 500 })
+      }
+      after(async () => {
+        const { data: firstEvent } = await supabaseAdmin
+          .from('events')
+          .select('family_id, calendar_id')
+          .eq('series_id', lunarResult[0].series_id)
+          .order('series_occurrence_date', { ascending: true })
+          .limit(1)
+          .single()
+        if (firstEvent) {
+          await sendEventNotification({
+            familyId: firstEvent.family_id,
+            calendarId: firstEvent.calendar_id,
+            actorUserId,
+            action: 'created',
+            eventTitle: title,
+            eventStartAt: startAt,
+          })
+        }
+      })
+      return NextResponse.json({ seriesId: lunarResult[0].series_id, eventCount: lunarResult[0].event_count }, { status: 201 })
     }
 
     const { data, error } = await supabaseAdmin.rpc('create_recurring_series_authorized', {

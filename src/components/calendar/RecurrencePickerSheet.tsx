@@ -29,6 +29,9 @@ function isSameRule(a: RecurrenceRule | null, b: RecurrenceRule | null): boolean
     a.interval === b.interval &&
     (a.daysOfWeek ?? []).join(',') === (b.daysOfWeek ?? []).join(',') &&
     (a.dayOfMonth ?? null) === (b.dayOfMonth ?? null) &&
+    (a.lunarMonth ?? null) === (b.lunarMonth ?? null) &&
+    (a.lunarDay ?? null) === (b.lunarDay ?? null) &&
+    (a.lunarLeap ?? null) === (b.lunarLeap ?? null) &&
     (a.endDate ?? null) === (b.endDate ?? null)
   )
 }
@@ -94,7 +97,7 @@ export function RecurrencePickerSheet({ value, onSelect, onCustomize, customRule
         </div>
 
         <p className="mx-5 mb-5 text-xs text-stone-400">
-          종료일을 따로 설정하지 않으면 매년 반복은 시작일 기준 20년, 그 외 반복은 1년 동안 반복 일정을 생성해요.
+          종료일을 따로 설정하지 않으면 매년 반복(음력 포함)은 시작일 기준 20년, 그 외 반복은 1년 동안 반복 일정을 생성해요.
         </p>
       </div>
     </div>

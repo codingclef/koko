@@ -1,11 +1,14 @@
-export type RecurrenceFreq = 'daily' | 'weekly' | 'monthly' | 'yearly'
+export type RecurrenceFreq = 'daily' | 'weekly' | 'monthly' | 'yearly' | 'lunar_yearly'
 
 export interface RecurrenceRule {
   freq: RecurrenceFreq
   interval: number
   daysOfWeek?: number[]   // 0=Sun … 6=Sat, weekly only
   dayOfMonth?: number     // 1-31, monthly only
-  endDate?: string        // YYYY-MM-DD
+  lunarMonth?: number     // 1-12, lunar_yearly only
+  lunarDay?: number       // 1-30, lunar_yearly only
+  lunarLeap?: boolean     // leap month anchor, lunar_yearly only
+  endDate?: string        // YYYY-MM-DD (solar)
 }
 
 export type RecurrenceScope = 'single' | 'following' | 'all'
@@ -16,6 +19,7 @@ const FREQ_LABEL: Record<RecurrenceFreq, string> = {
   weekly: '매주',
   monthly: '매월',
   yearly: '매년',
+  lunar_yearly: '매년',
 }
 
 export const DOW_KR = ['일', '월', '화', '수', '목', '금', '토']
@@ -29,6 +33,7 @@ export function getRecurrenceIntervalUnit(freq: RecurrenceFreq): string {
     case 'monthly':
       return '개월'
     case 'yearly':
+    case 'lunar_yearly':
       return '년'
   }
 }
@@ -40,6 +45,9 @@ export function buildRecurrenceLabel(rule: RecurrenceRule): string {
   if (rule.freq === 'weekly' && rule.daysOfWeek && rule.daysOfWeek.length > 0) {
     const days = [...rule.daysOfWeek].sort().map((d) => DOW_KR[d]).join(', ')
     return interval ? `${interval}주마다 ${days}요일` : `매주 ${days}요일`
+  }
+  if (rule.freq === 'lunar_yearly' && rule.lunarMonth && rule.lunarDay) {
+    return `매년 음력 ${rule.lunarLeap ? '윤' : ''}${rule.lunarMonth}월 ${rule.lunarDay}일`
   }
   if (rule.freq === 'monthly' && rule.dayOfMonth) {
     return interval ? `${interval}개월마다 ${rule.dayOfMonth}일` : `매월 ${rule.dayOfMonth}일`
@@ -56,11 +64,11 @@ export function formatRecurrenceDate(date: string): string {
 }
 
 export function getRecurrenceEndCapYears(freq: RecurrenceFreq): number {
-  return freq === 'yearly' ? 20 : 2
+  return freq === 'yearly' || freq === 'lunar_yearly' ? 20 : 2
 }
 
 export function getRecurrenceDefaultGenerationYears(freq: RecurrenceFreq): number {
-  return freq === 'yearly' ? 20 : 1
+  return freq === 'yearly' || freq === 'lunar_yearly' ? 20 : 1
 }
 
 // Feb 29 clamps to Feb 28 in non-leap years, matching PostgreSQL year intervals.
