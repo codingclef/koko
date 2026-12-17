@@ -108,14 +108,17 @@ jest.mock('@/components/reminders/ReminderListCard', () => ({
   ReminderListCard: ({
     list,
     onOpen,
+    onDelete,
     previewItems,
   }: {
     list: { id: string; name: string }
     onOpen: (listId: string) => void
+    onDelete: (listId: string) => void
     previewItems: { id: string; name: string }[]
   }) => (
     <div>
       <button onClick={() => onOpen(list.id)}>{list.name}</button>
+      <button onClick={() => onDelete(list.id)}>delete:{list.name}</button>
       {previewItems.map((item) => <span key={item.id}>{item.name}</span>)}
     </div>
   ),
@@ -387,6 +390,34 @@ describe('ReminderTab', () => {
     expect(screen.queryByText('이전 목록')).not.toBeInTheDocument()
     await screen.findByText('목록을 불러오지 못했어요')
     expect(screen.queryByText('이전 목록')).not.toBeInTheDocument()
+  })
+
+  it.each(['success', 'zero', 'error', 'hidden'])('삭제 목록 성공 알림은 실제 행이 확인된 현재 열린 화면에서만 표시한다 (%s)', async (outcome) => {
+    const user = userEvent.setup()
+    const props = { user: { id: 'user-1' } as User, familyId: 'fam-1', isInitializing: false }
+    mockGetReminderListsWithPreviews.mockResolvedValueOnce([{
+      id: 'list-1', family_id: 'fam-1', created_by: 'user-1', name: '장보기',
+      reminder_group_id: null, type: 'strikethrough', sort_order: 0,
+      created_at: '2026-01-01T00:00:00Z', previewItems: [],
+    }])
+    let finish!: (value: boolean) => void
+    let fail!: (error: Error) => void
+    mockDeleteReminderList.mockReturnValueOnce(new Promise((resolve, reject) => { finish = resolve; fail = reject }))
+    const { rerender } = render(<ReminderTab {...props} />)
+    await user.click(await screen.findByRole('button', { name: 'delete:장보기' }))
+    expect(mockDeleteReminderList).toHaveBeenCalledWith('fam-1', 'list-1')
+    expect(screen.queryByText('목록을 삭제했어요')).not.toBeInTheDocument()
+    if (outcome === 'hidden') {
+      rerender(<ReminderTab {...props} isActive={false} />)
+      rerender(<ReminderTab {...props} isActive />)
+    }
+    await act(async () => {
+      if (outcome === 'error') fail(new Error('fixture failure'))
+      else finish(outcome !== 'zero')
+    })
+    if (outcome === 'success') expect(screen.getByRole('status')).toHaveTextContent('목록을 삭제했어요')
+    else expect(screen.queryByText('목록을 삭제했어요')).not.toBeInTheDocument()
+    if (outcome === 'error') expect(screen.getByText('목록을 삭제하지 못했어요')).toBeInTheDocument()
   })
 
   it('목록 카드 열기 시 canonical reminder detail URL로 push한다', async () => {
