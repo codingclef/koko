@@ -8,6 +8,13 @@ jest.mock('@/lib/calendar', () => ({
 jest.mock('@/lib/supabase', () => ({
   supabase: {},
 }))
+const offerAvailable = jest.fn().mockReturnValue(true)
+const dismissOffer = jest.fn()
+jest.mock('@/lib/push', () => ({
+  canOfferEventAlarmPush: () => offerAvailable(),
+  dismissEventAlarmPushOffer: () => dismissOffer(),
+}))
+
 jest.mock('@/components/calendar/TimeWheelPicker', () => ({
   TimeWheelPicker: ({
     hours,
@@ -1410,5 +1417,56 @@ describe('라벨 색상', () => {
     expect(defaultProps.onSave).toHaveBeenCalledWith(
       expect.objectContaining({ labelColor: null })
     )
+  })
+})
+
+
+describe('inline alarm permission offer', () => {
+  const enable = jest.fn().mockResolvedValue(undefined)
+  const props = { ...defaultProps, userId: 'actor-a', familyId: 'family-a',
+    initialDate: new Date('2026-04-22T10:00:00+09:00'), onEnableEventAlarmPush: enable }
+  beforeEach(() => {
+    jest.clearAllMocks()
+    jest.useFakeTimers().setSystemTime(new Date('2026-04-20T00:00:00+09:00'))
+    offerAvailable.mockReturnValue(true)
+  })
+  afterEach(() => jest.useRealTimers())
+
+  it('shows only after an explicit eligible add and enables only on the approved button', () => {
+    render(<EventFormModal {...props} />)
+    expect(screen.queryByRole('group', { name: '알림을 받아볼까요?' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '1일 전 추가' }))
+    expect(screen.getByRole('group', { name: '알림을 받아볼까요?' })).toBeInTheDocument()
+    expect(enable).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '알림 허용' }))
+    expect(enable).toHaveBeenCalledWith('actor-a', 'family-a')
+    expect(defaultProps.onSave).not.toHaveBeenCalled()
+  })
+
+  it('Later does not remove the alarm or couple permission to Save', async () => {
+    render(<EventFormModal {...props} />)
+    fireEvent.change(screen.getByPlaceholderText('제목'), { target: { value: '주말 산책' } })
+    fireEvent.click(screen.getByRole('button', { name: '1일 전 추가' }))
+    fireEvent.click(screen.getByRole('button', { name: '나중에' }))
+    expect(dismissOffer).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('group', { name: '알림을 받아볼까요?' })).not.toBeInTheDocument()
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: '저장' })))
+    expect(defaultProps.onSave).toHaveBeenCalledWith(expect.objectContaining({ reminderMinutes: [1440] }))
+    expect(enable).not.toHaveBeenCalled()
+  })
+
+  it('removing a new alarm removes its offer', () => {
+    render(<EventFormModal {...props} />)
+    fireEvent.click(screen.getByRole('button', { name: '1일 전 추가' }))
+    expect(screen.getByRole('button', { name: '알림 허용' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '1일 전 삭제' }))
+    expect(screen.queryByRole('button', { name: '알림 허용' })).not.toBeInTheDocument()
+  })
+
+  it('keeps loaded and already elapsed alarms quiet', () => {
+    render(<EventFormModal {...props} initialDate={new Date('2026-04-21T10:00:00+09:00')} initialReminderMinutes={[1440]} />)
+    expect(screen.queryByRole('button', { name: '알림 허용' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '2일 전 추가' }))
+    expect(screen.queryByRole('button', { name: '알림 허용' })).not.toBeInTheDocument()
   })
 })

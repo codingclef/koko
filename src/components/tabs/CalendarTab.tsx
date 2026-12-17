@@ -1,12 +1,13 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import dynamic from 'next/dynamic'
 import { useSwipe } from '@/hooks/useSwipe'
 import { CalendarX2, ChevronDown, ChevronLeft, ChevronRight, List, Plus } from 'lucide-react'
 import { useHolidays } from '@/hooks/useHolidays'
 import { useModalFocus } from '@/hooks/useModalFocus'
 import type { UserPreferences } from '@/lib/preferences'
+import { registerEventAlarmPush } from '@/lib/push'
 import type { AuthState } from '@/types/tabs'
 import {
   getEventsByRange,
@@ -227,6 +228,7 @@ export function CalendarTab({
   const familyEventGenerationRef = useRef(new Map<string, number>())
   const currentFamilyIdRef = useRef<string | null>(familyId ?? null)
   const currentUserIdRef = useRef<string | null>(user?.id ?? null)
+  const eventAlarmScopeRef = useRef<{ userId: string; familyId: string; controller: AbortController } | null>(null)
   const calendarLabelPreferencesUserIdRef = useRef<string | null>(null)
   const calendarLabelPreferencesRequestRef = useRef<{
     userId: string
@@ -243,6 +245,23 @@ export function CalendarTab({
   )
   currentFamilyIdRef.current = familyId ?? null
   currentUserIdRef.current = user?.id ?? null
+
+  // The calendar's scope outlives one edit form, but not an identity/family change.
+  useLayoutEffect(() => {
+    if (!user?.id || !familyId) return
+    const controller = new AbortController()
+    eventAlarmScopeRef.current = { userId: user.id, familyId, controller }
+    return () => {
+      controller.abort()
+      eventAlarmScopeRef.current = null
+    }
+  }, [user?.id, familyId])
+
+  const enableEventAlarmPush = async (expectedUserId: string, expectedFamilyId: string) => {
+    const scope = eventAlarmScopeRef.current
+    if (!scope || scope.userId !== expectedUserId || scope.familyId !== expectedFamilyId) return
+    await registerEventAlarmPush(expectedUserId, scope.controller.signal)
+  }
 
   useEffect(() => {
     calendarLabelPreferencesUserIdRef.current = null
@@ -1370,6 +1389,7 @@ export function CalendarTab({
           defaultLabelColorsByCalendar={calendarLabelColors}
           familyId={familyId}
           userId={user?.id}
+          onEnableEventAlarmPush={enableEventAlarmPush}
           calendars={calendars}
           onClose={() => setEditingEvent(null)}
           onSave={handleEventSave}
@@ -1433,6 +1453,7 @@ function EventFormModalWithReminders({
   defaultLabelColorsByCalendar,
   familyId,
   userId,
+  onEnableEventAlarmPush,
   calendars,
   onClose,
   onSave,
@@ -1443,6 +1464,7 @@ function EventFormModalWithReminders({
   defaultLabelColorsByCalendar?: Record<string, string | null>
   familyId?: string | null
   userId?: string | null
+  onEnableEventAlarmPush: (expectedUserId: string, expectedFamilyId: string) => Promise<void>
   calendars: Calendar[]
   onClose: () => void
   onSave: (params: {
@@ -1517,6 +1539,7 @@ function EventFormModalWithReminders({
       defaultLabelColorsByCalendar={defaultLabelColorsByCalendar}
       familyId={familyId}
       userId={userId}
+      onEnableEventAlarmPush={onEnableEventAlarmPush}
       calendars={calendars}
       onClose={onClose}
       onSave={onSave}

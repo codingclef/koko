@@ -260,7 +260,7 @@ export function SettingsTab({ onFamilyJoined, preferences, updatePreferences, us
     if (!user) return
     setEnablingNotif(true)
     try {
-      const status = await registerPushSubscription()
+      const status = await registerPushSubscription(user.id)
       setNotifPermission(Notification.permission)
       setNotifConnection(status)
     } catch (error) {
@@ -272,10 +272,11 @@ export function SettingsTab({ onFamilyJoined, preferences, updatePreferences, us
   }
 
   const handleRepairNotifications = async () => {
+    if (!user) return
     setRepairingNotif(true)
     setNotifConnection('checking')
     try {
-      const status = await repairPushSubscription()
+      const status = await repairPushSubscription(user.id)
       setNotifConnection(status)
     } catch (error) {
       console.error('[SettingsTab] repairPushSubscription failed:', error)
