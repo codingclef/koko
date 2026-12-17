@@ -1,7 +1,8 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { Bell, Pencil, Trash2, X, Calendar as CalendarIcon, Clock, RefreshCw } from 'lucide-react'
+import { useModalFocus } from '@/hooks/useModalFocus'
 import { getRecurrenceRule, getReminders, type Calendar, type CalendarEvent, type EventReminder } from '@/lib/calendar'
 import { formatReminderOffset } from '@/lib/event-reminder-options'
 import { getReminderTriggerAt, REMINDER_DATE_FORMAT } from '@/lib/reminders'
@@ -24,7 +25,7 @@ interface Props {
   calendars: Calendar[]
   onClose: () => void
   onEdit: () => void
-  onDelete: () => Promise<void>
+  onDelete: () => Promise<void | false>
 }
 
 export function EventDetailSheet({ event, calendars, onClose, onEdit, onDelete }: Props) {
@@ -33,6 +34,26 @@ export function EventDetailSheet({ event, calendars, onClose, onEdit, onDelete }
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [deleteError, setDeleteError] = useState<string | null>(null)
+  const titleId = useId()
+  const cancelDeleteRef = useRef<HTMLButtonElement>(null)
+  const deleteButtonRef = useRef<HTMLButtonElement>(null)
+  const confirmedRef = useRef(false)
+  const requestClose = () => {
+    if (deleting) return
+    if (confirmDelete) {
+      setConfirmDelete(false)
+      setDeleteError(null)
+    } else {
+      onClose()
+    }
+  }
+  const dialogRef = useModalFocus(requestClose)
+
+  useLayoutEffect(() => {
+    if (confirmDelete) cancelDeleteRef.current?.focus()
+    else if (confirmedRef.current) deleteButtonRef.current?.focus()
+    confirmedRef.current = confirmDelete
+  }, [confirmDelete])
 
   const cal = event.calendar_id ? calendars.find((c) => c.id === event.calendar_id) : null
 
@@ -55,8 +76,11 @@ export function EventDetailSheet({ event, calendars, onClose, onEdit, onDelete }
     setDeleting(true)
     setDeleteError(null)
     try {
-      await onDelete()
-      onClose()
+      if (await onDelete() === false) {
+        setConfirmDelete(false)
+      } else {
+        onClose()
+      }
     } catch (e) {
       console.error('[EventDetailSheet] delete failed:', e)
       setDeleteError('삭제에 실패했습니다. 다시 시도해주세요.')
@@ -66,9 +90,14 @@ export function EventDetailSheet({ event, calendars, onClose, onEdit, onDelete }
   }
 
   return (
-    <div className="fixed inset-0 z-[60] flex flex-col justify-end" onClick={onClose}>
+    <div className="fixed inset-0 z-[60] flex flex-col justify-end bg-stone-950/30 [&[inert]]:opacity-0" onClick={requestClose}>
       <div
-        className="w-full max-w-lg mx-auto bg-white dark:bg-stone-900 rounded-t-2xl max-h-[70vh] flex flex-col pb-safe"
+        ref={dialogRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        className="w-full max-w-lg mx-auto bg-white dark:bg-stone-900 rounded-t-2xl max-h-[70dvh] flex flex-col pb-safe outline-none"
         onClick={(e) => e.stopPropagation()}
       >
         {/* 핸들 */}
@@ -77,7 +106,7 @@ export function EventDetailSheet({ event, calendars, onClose, onEdit, onDelete }
         </div>
 
         {/* 헤더 */}
-        <div className="flex items-start justify-between px-5 py-3">
+        <div className="flex items-center justify-between gap-2 px-5 py-2">
           <div className="flex items-center gap-2 flex-1 min-w-0">
             {(event.label_color || cal) && (
               <span
@@ -85,31 +114,26 @@ export function EventDetailSheet({ event, calendars, onClose, onEdit, onDelete }
                 style={{ backgroundColor: (event.label_color ?? cal?.color) ? toDisplayColor(event.label_color ?? cal!.color) : undefined }}
               />
             )}
-            <h3 className="font-bold text-lg text-stone-800 dark:text-stone-100 truncate">
+            <h3 id={titleId} className="font-bold text-lg text-stone-800 dark:text-stone-100 line-clamp-2 break-words">
               {event.title}
             </h3>
           </div>
-          <div className="flex items-center gap-1 shrink-0 ml-2">
-            <button onClick={onEdit} className="p-2 text-stone-400 hover:text-stone-600">
-              <Pencil size={16} />
-            </button>
-            <button onClick={onClose} className="p-2 text-stone-400 hover:text-stone-600">
-              <X size={18} />
-            </button>
-          </div>
+          <button type="button" aria-label="일정 상세 닫기" onClick={requestClose} disabled={deleting} className="grid size-11 shrink-0 place-items-center rounded-xl text-stone-600 hover:bg-stone-100 dark:text-stone-400 dark:hover:bg-stone-800">
+            <X size={18} />
+          </button>
         </div>
 
         {/* 내용 */}
-        <div className="overflow-y-auto flex-1 px-5 pb-2 space-y-3">
+        <div className="overflow-y-auto flex-1 px-5 pb-4 space-y-3">
           {/* 날짜/시간 */}
           <div className="flex items-start gap-3">
-            <Clock size={16} className="text-stone-400 mt-0.5 shrink-0" />
+            <Clock size={16} className="text-stone-600 dark:text-stone-400 mt-0.5 shrink-0" />
             <div>
               <p className="text-sm text-stone-700 dark:text-stone-200">
                 {formatDatetime(event.start_at, event.is_all_day)}
               </p>
               {event.end_at && (
-                <p className="text-sm text-stone-500">
+                <p className="text-sm text-stone-600 dark:text-stone-400">
                   ~ {formatDatetime(event.end_at, event.is_all_day)}
                 </p>
               )}
@@ -119,18 +143,18 @@ export function EventDetailSheet({ event, calendars, onClose, onEdit, onDelete }
           {/* 캘린더 */}
           {cal && (
             <div className="flex items-center gap-3">
-              <CalendarIcon size={16} className="text-stone-400 shrink-0" />
+              <CalendarIcon size={16} className="text-stone-600 dark:text-stone-400 shrink-0" />
               <span className="text-sm text-stone-600 dark:text-stone-300">{cal.name}</span>
             </div>
           )}
 
           {recurrenceRule && (
             <div className="flex items-start gap-3">
-              <RefreshCw size={16} className="text-stone-400 mt-0.5 shrink-0" />
+              <RefreshCw size={16} className="text-stone-600 dark:text-stone-400 mt-0.5 shrink-0" />
               <div className="space-y-1">
                 <p className="text-sm font-medium text-stone-700 dark:text-stone-200">반복 일정</p>
                 <p className="text-sm text-stone-600 dark:text-stone-300">{buildRecurrenceLabel(recurrenceRule)}</p>
-                <p className="text-xs text-stone-400 dark:text-stone-500">
+                <p className="text-xs text-stone-600 dark:text-stone-400">
                   {buildRecurrenceEndLabel(recurrenceRule)}
                 </p>
               </div>
@@ -147,7 +171,7 @@ export function EventDetailSheet({ event, calendars, onClose, onEdit, onDelete }
           {/* 알림 */}
           {reminders.length > 0 && (
             <div className="flex items-start gap-3">
-              <Bell size={16} className="text-stone-400 mt-0.5 shrink-0" />
+              <Bell size={16} className="text-stone-600 dark:text-stone-400 mt-0.5 shrink-0" />
               <div className="flex flex-wrap gap-1.5">
                 {reminders.map((r) => (
                   <span
@@ -167,35 +191,51 @@ export function EventDetailSheet({ event, calendars, onClose, onEdit, onDelete }
           )}
         </div>
 
-        {/* 삭제 버튼 */}
+        {/* 편집 및 삭제 */}
         <div className="px-5 py-3 border-t border-stone-100 dark:border-stone-800">
           {deleteError && (
-            <p className="text-xs text-red-500 mb-3 text-center">{deleteError}</p>
+            <p role="alert" className="text-sm text-red-700 dark:text-red-300 mb-3 text-center">{deleteError}</p>
           )}
           {confirmDelete ? (
             <div className="flex gap-2">
               <button
-                onClick={() => setConfirmDelete(false)}
-                className="flex-1 py-2.5 rounded-xl border border-stone-200 dark:border-stone-700 text-stone-600 dark:text-stone-300 text-sm font-medium"
+                ref={cancelDeleteRef}
+                type="button"
+                onClick={requestClose}
+                disabled={deleting}
+                className="min-h-11 flex-1 rounded-xl border border-stone-200 dark:border-stone-700 text-stone-700 dark:text-stone-300 text-sm font-medium"
               >
                 취소
               </button>
               <button
+                type="button"
                 onClick={handleDelete}
                 disabled={deleting}
-                className="flex-1 py-2.5 rounded-xl bg-red-500 text-white text-sm font-semibold"
+                className="min-h-11 flex-1 rounded-xl bg-red-700 text-white dark:bg-red-300 dark:text-red-950 text-sm font-semibold disabled:opacity-50"
               >
-                삭제 확인
+                {deleting ? '삭제 중…' : '삭제 확인'}
               </button>
             </div>
           ) : (
-            <button
-              onClick={() => setConfirmDelete(true)}
-              className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl border border-red-200 dark:border-red-900 text-red-500 text-sm font-medium"
-            >
-              <Trash2 size={15} />
-              일정 삭제
-            </button>
+            <div className="flex items-center justify-between gap-2">
+              <button
+                ref={deleteButtonRef}
+                type="button"
+                onClick={() => setConfirmDelete(true)}
+                className="flex min-h-11 items-center justify-center gap-1.5 rounded-xl px-2 text-sm font-medium text-red-700 hover:bg-red-50 dark:text-red-300 dark:hover:bg-red-950/50"
+              >
+                <Trash2 size={15} />
+                일정 삭제
+              </button>
+              <button
+                type="button"
+                onClick={onEdit}
+                className="flex min-h-11 items-center justify-center gap-1.5 rounded-xl bg-accent-700 px-4 text-sm font-semibold text-white hover:brightness-90 dark:bg-accent-300 dark:text-stone-950 dark:hover:brightness-110"
+              >
+                <Pencil size={15} />
+                일정 수정
+              </button>
+            </div>
           )}
         </div>
       </div>

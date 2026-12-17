@@ -492,14 +492,16 @@ function ReminderListView({
       <div className="flex items-center justify-between mb-6">
         <div>
           <h1 className="text-2xl font-bold text-stone-800 dark:text-stone-100">리마인더</h1>
-          <p className="text-sm text-stone-400 dark:text-stone-500 mt-0.5">
-            {loading ? '목록을 불러오는 중이에요' : lists.length > 0 ? `${lists.length}개의 목록` : '리마인더를 만들어보세요'}
-          </p>
+          {(loading || lists.length > 0) && (
+            <p className="mt-0.5 text-sm text-stone-600 dark:text-stone-400">
+              {loading ? '목록을 불러오는 중이에요' : `${lists.length}개의 목록`}
+            </p>
+          )}
         </div>
         <div className="flex items-center gap-2">
           <button
             onClick={onGroupManageClick}
-            className="relative w-11 h-11 flex items-center justify-center rounded-full border border-stone-200 text-stone-400 transition-colors hover:bg-stone-50 hover:text-stone-600 dark:border-stone-700 dark:text-stone-500 dark:hover:bg-stone-900 dark:hover:text-stone-300"
+            className="relative w-11 h-11 flex items-center justify-center rounded-full text-stone-600 transition-colors hover:bg-stone-100 hover:text-stone-800 dark:text-stone-400 dark:hover:bg-stone-900 dark:hover:text-stone-200"
             aria-label="리마인더 그룹 관리"
           >
             <ListFilter size={19} />
@@ -510,7 +512,7 @@ function ReminderListView({
           <button
             onClick={onCreateClick}
             disabled={loading}
-            className="w-11 h-11 flex items-center justify-center rounded-full bg-accent-400 hover:bg-accent-500 text-white shadow-sm transition-colors"
+            className="w-11 h-11 flex items-center justify-center rounded-full bg-accent-700 text-white transition-colors dark:bg-accent-300 dark:text-stone-950"
             aria-label="새 리마인더 추가"
           >
             <Plus size={20} />
@@ -523,10 +525,11 @@ function ReminderListView({
           <div className="flex min-w-max gap-2">
             <button
               type="button"
+              aria-pressed={activeGroupId === 'all'}
               onClick={() => onGroupFilterChange('all')}
               className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors ${
                 activeGroupId === 'all'
-                  ? 'border-accent-300 bg-accent-50 text-accent-600 dark:border-accent-700 dark:bg-accent-950/30 dark:text-accent-400'
+                  ? 'border-accent-600 bg-accent-50 text-accent-700 dark:border-accent-400 dark:bg-accent-950/60 dark:text-accent-300'
                   : 'border-stone-200 text-stone-500 hover:border-stone-300 dark:border-stone-700 dark:text-stone-400'
               }`}
             >
@@ -534,10 +537,11 @@ function ReminderListView({
             </button>
             <button
               type="button"
+              aria-pressed={activeGroupId === 'family'}
               onClick={() => onGroupFilterChange('family')}
               className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors ${
                 activeGroupId === 'family'
-                  ? 'border-accent-300 bg-accent-50 text-accent-600 dark:border-accent-700 dark:bg-accent-950/30 dark:text-accent-400'
+                  ? 'border-accent-600 bg-accent-50 text-accent-700 dark:border-accent-400 dark:bg-accent-950/60 dark:text-accent-300'
                   : 'border-stone-200 text-stone-500 hover:border-stone-300 dark:border-stone-700 dark:text-stone-400'
               }`}
             >
@@ -550,17 +554,17 @@ function ReminderListView({
                 <button
                   key={group.id}
                   type="button"
+                  aria-pressed={selected}
                   onClick={() => onGroupFilterChange(group.id)}
                   className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors ${
                     selected
-                      ? 'border-transparent text-white'
+                      ? 'border-accent-600 bg-accent-50 text-accent-700 dark:border-accent-400 dark:bg-accent-950/60 dark:text-accent-300'
                       : 'border-stone-200 text-stone-500 hover:border-stone-300 dark:border-stone-700 dark:text-stone-400'
                   }`}
-                  style={selected ? { backgroundColor: displayColor } : undefined}
                 >
                   <span
                     className="h-2 w-2 rounded-full"
-                    style={{ backgroundColor: selected ? 'rgba(255,255,255,0.75)' : displayColor }}
+                    style={{ backgroundColor: displayColor }}
                   />
                   {group.name}
                 </button>
@@ -583,20 +587,20 @@ function ReminderListView({
       ) : fetchError ? (
         <div className="flex flex-col items-center justify-center py-24 text-center">
           <AlertTriangle size={40} className="text-stone-300 dark:text-stone-600 mb-4" />
-          <p className="text-stone-500 dark:text-stone-400 font-medium">목록을 불러오지 못했어요</p>
-          <p className="text-sm text-stone-400 dark:text-stone-500 mt-1">잠시 후 다시 시도해주세요</p>
+          <p className="text-stone-800 dark:text-stone-100 font-medium">목록을 불러오지 못했어요</p>
+          <p className="text-sm text-stone-600 dark:text-stone-400 mt-1">잠시 후 다시 시도해주세요</p>
         </div>
       ) : lists.length === 0 ? (
         <div className="flex flex-col items-center justify-center py-24 text-center">
           <ListChecks size={40} className="text-stone-300 dark:text-stone-600 mb-4" />
-          <p className="text-stone-500 dark:text-stone-400 font-medium">아직 리마인더가 없어요</p>
-          <p className="text-sm text-stone-400 dark:text-stone-500 mt-1">위의 + 버튼을 눌러보세요</p>
+          <p className="text-stone-800 dark:text-stone-100 font-medium">아직 리마인더가 없어요</p>
+          <p className="text-sm text-stone-600 dark:text-stone-400 mt-1">오른쪽 위 + 버튼으로 목록을 만들어보세요.</p>
         </div>
       ) : visibleLists.length === 0 ? (
         <div className="flex flex-col items-center justify-center py-24 text-center">
           <ListChecks size={40} className="text-stone-300 dark:text-stone-600 mb-4" />
-          <p className="text-stone-500 dark:text-stone-400 font-medium">이 그룹에는 리마인더가 없어요</p>
-          <p className="text-sm text-stone-400 dark:text-stone-500 mt-1">새 리마인더를 추가해보세요</p>
+          <p className="text-stone-800 dark:text-stone-100 font-medium">이 그룹에는 리마인더가 없어요</p>
+          <p className="text-sm text-stone-600 dark:text-stone-400 mt-1">새 리마인더를 추가해보세요</p>
         </div>
       ) : (
         <DndContext sensors={sensors} onDragEnd={onDragEnd}>

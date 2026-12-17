@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useRef, useEffect, useLayoutEffect } from 'react'
+import { useModalFocus } from '@/hooks/useModalFocus'
 import { X, Bell, RefreshCw, Check, Tag, CalendarDays, Clock3, ChevronRight, AlignLeft, Trash2 } from 'lucide-react'
 import {
   getEventSuggestions,
@@ -205,6 +206,7 @@ export function EventFormModal({
   const [saveError, setSaveError] = useState<string | null>(null)
   const [dateError, setDateError] = useState<string | null>(null)
   const [showConversionConfirm, setShowConversionConfirm] = useState(false)
+  const [showDiscardConfirm, setShowDiscardConfirm] = useState(false)
   const [suggestions, setSuggestions] = useState<EventSuggestion[]>([])
   const [suggestionsOpen, setSuggestionsOpen] = useState(false)
   const [isComposingTitle, setIsComposingTitle] = useState(false)
@@ -222,6 +224,11 @@ export function EventFormModal({
     isFollowingSeriesEdit ? initialRecurrence : null
   )
   const [recurrenceModal, setRecurrenceModal] = useState<'picker' | 'custom' | null>(null)
+  // Compare the editable values, not the raw event (which can omit an end time).
+  const [original] = useState(() => ({
+    title, description, calendarId, startDate, endDate, startTime, endTime,
+    isAllDay, recurrence, reminderMinutes,
+  }))
   const isAllSeriesEdit = Boolean(initial?.series_id && recurrenceScope === 'all')
   const isLunarFollowingEdit = isFollowingSeriesEdit
     && initialRecurrence?.freq === 'lunar_yearly'
@@ -245,13 +252,6 @@ export function EventFormModal({
   const labelColorTouchedRef = useRef(false)
   const suggestionRequestSeqRef = useRef(0)
   const selectedSuggestionTitleRef = useRef<string | null>(null)
-
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      titleInputRef.current?.focus({ preventScroll: true })
-    }, 300)
-    return () => clearTimeout(timer)
-  }, [])
 
   useEffect(() => {
     if (initial || labelColorTouchedRef.current) return
@@ -305,10 +305,52 @@ export function EventFormModal({
     setTimeout(() => setEndShake(false), 400)
   }
 
-  const handleClose = () => {
+  const closeForm = () => {
+    if (isClosing || saving) return
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      onClose()
+      return
+    }
     setIsClosing(true)
-    setTimeout(() => onClose(), 280)
   }
+
+  useEffect(() => {
+    if (!isClosing) return
+    const timer = setTimeout(onClose, 280)
+    return () => clearTimeout(timer)
+  }, [isClosing, onClose])
+
+  const handleClose = () => {
+    if (saving || isClosing) return
+    // Preferences can arrive after the form opens. A newly loaded default is not an edit.
+    const originalColor = initial ? initial.label_color : resolveDefaultLabelColor(
+      original.calendarId, defaultLabelColorsByCalendar, defaultLabelColor
+    )
+    const changed =
+      title.trim() !== original.title.trim() ||
+      description.trim() !== original.description.trim() ||
+      calendarId !== original.calendarId || labelColor !== originalColor ||
+      startDate !== original.startDate || endDate !== original.endDate ||
+      isAllDay !== original.isAllDay ||
+      (!isAllDay && (startTime !== original.startTime || endTime !== original.endTime)) ||
+      !isSameRecurrenceRule(recurrence, original.recurrence) ||
+      reminderMinutes.size !== original.reminderMinutes.size ||
+      [...reminderMinutes].some((offset) => !original.reminderMinutes.has(offset))
+
+    if (changed) setShowDiscardConfirm(true)
+    else closeForm()
+  }
+
+  const formRef = useModalFocus(() => {
+    if (labelPickerOpen) setLabelPickerOpen(false)
+    else if (activeTimePicker) setActiveTimePicker(null)
+    else handleClose()
+  })
+  const recurrenceRef = useModalFocus(() => {
+    setRecurrenceModal(recurrenceModal === 'custom' ? 'picker' : null)
+  }, recurrenceModal !== null)
+  const conversionRef = useModalFocus(() => setShowConversionConfirm(false), showConversionConfirm)
+  const discardRef = useModalFocus(() => setShowDiscardConfirm(false), showDiscardConfirm)
 
   const toggleAllDay = (val: boolean) => {
     setIsAllDay(val)
@@ -514,6 +556,7 @@ export function EventFormModal({
   }
 
   const handleSave = async () => {
+    if (isClosing || saving) return
     if (dateError || regularConversionError) return
     if (!checkRemindersBeforeSave()) return
     if (isRegularEventEdit && recurrence) {
@@ -524,45 +567,58 @@ export function EventFormModal({
   }
 
   const timeBtnCls = (active: boolean) =>
-    `min-w-[4.25rem] rounded-xl px-3 py-1.5 text-sm font-semibold text-center transition-colors shrink-0 sm:min-w-20 sm:rounded-2xl sm:px-4 sm:py-2.5 ${
+    `min-h-10 min-w-14 rounded-xl px-2 text-sm font-semibold tabular-nums transition-colors shrink-0 sm:min-w-20 sm:min-h-11 sm:px-4 ${
       active
-        ? 'bg-accent-400 text-white'
-        : 'bg-stone-100 dark:bg-stone-800/95 text-stone-700 dark:text-stone-100'
+        ? 'bg-accent-50 text-accent-700 ring-1 ring-inset ring-accent-500 dark:bg-accent-950/60 dark:text-accent-300'
+        : 'bg-stone-200/65 dark:bg-stone-800 text-stone-800 dark:text-stone-100'
     }`
 
-  const dateBtnCls = 'relative overflow-hidden min-w-0 rounded-xl bg-stone-100 px-3 py-1.5 text-center text-sm font-semibold text-stone-700 dark:bg-stone-800/95 dark:text-stone-100 sm:rounded-2xl sm:px-4 sm:py-2.5'
+  const dateBtnCls = 'relative grid min-h-10 min-w-0 place-items-center overflow-hidden rounded-xl bg-stone-200/65 px-1 text-center text-[clamp(0.75rem,3.7vw,0.875rem)] font-semibold text-stone-800 focus-within:ring-2 focus-within:ring-accent-700 dark:bg-stone-800 dark:text-stone-100 dark:focus-within:ring-accent-300 sm:min-h-11 sm:px-4'
+  const reminderBtnCls = 'min-h-11 rounded-xl border border-stone-300 px-2 text-xs font-semibold text-stone-700 disabled:opacity-50 dark:border-stone-700 dark:text-stone-200 sm:px-3'
   const reminderPresets = isAllDay ? [1440, 2880, 10080] : [10, 60, 1440]
   const reminderStartAt = startDate
     ? (isAllDay ? buildAllDayISO(startDate) : buildISO(startDate, startTime))
     : null
 
   return (
-    <div className={`fixed inset-0 z-[70] bg-stone-950/40 dark:bg-black flex items-end sm:items-center justify-center sm:p-6 ${isClosing ? 'modal-slide-down' : 'modal-slide-up'}`}>
+    <div className={`fixed inset-0 z-[70] bg-stone-950/35 dark:bg-black/60 flex items-end sm:items-center justify-center sm:p-6 motion-reduce:animate-none ${isClosing ? 'modal-slide-down pointer-events-none' : 'modal-slide-up'}`}>
       <div
-        className="flex h-dvh w-full flex-col overflow-hidden rounded-t-[1.75rem] bg-stone-50 shadow-2xl dark:bg-[#090909] sm:h-[min(960px,calc(100dvh-24px))] sm:w-[min(1200px,calc(100vw-32px))] sm:max-w-none sm:rounded-[2rem]"
+        ref={formRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label={initial ? '일정 수정' : '일정 추가'}
+        tabIndex={-1}
+        className="flex h-dvh w-full flex-col overflow-hidden rounded-t-[1.75rem] bg-stone-50 shadow-2xl outline-none dark:bg-[#11100f] sm:h-[min(900px,calc(100dvh-48px))] sm:max-w-[640px] sm:rounded-3xl"
         style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
       >
       <div className="mx-auto mt-2 h-1 w-12 shrink-0 rounded-full bg-stone-300/60 dark:bg-stone-700/70" />
 
       {/* 헤더 */}
-      <div className="flex items-center justify-between px-4 pb-4 pt-3 shrink-0 sm:px-5 sm:pb-4 sm:pt-5">
+      <div className="flex shrink-0 items-center justify-between px-4 py-2 sm:px-6 sm:py-3">
         <button
           onClick={handleClose}
-          className="flex h-10 w-10 items-center justify-center rounded-full text-accent-500 transition-colors hover:bg-stone-100 dark:text-accent-300 dark:hover:bg-stone-900 sm:h-11 sm:w-11"
+          disabled={saving || isClosing}
+          className="-ml-2 grid size-11 place-items-center rounded-full text-stone-600 transition-colors hover:bg-stone-200 dark:text-stone-300 dark:hover:bg-stone-800"
           aria-label="닫기"
         >
           <X size={26} strokeWidth={1.8} />
         </button>
         <button
           onClick={handleSave}
-          disabled={!title.trim() || !startDate || saving || Boolean(dateError || regularConversionError)}
-          className="rounded-full border border-stone-200 bg-stone-50 px-7 py-2 text-sm font-bold text-stone-800 transition-colors hover:bg-stone-100 disabled:opacity-40 dark:border-stone-800 dark:bg-stone-950 dark:text-stone-100 dark:hover:bg-stone-900 sm:px-8 sm:py-2.5"
+          disabled={!title.trim() || !startDate || saving || isClosing || Boolean(dateError || regularConversionError)}
+          className="min-h-11 rounded-full bg-accent-700 px-6 text-sm font-bold text-white transition-colors enabled:hover:bg-accent-950 disabled:bg-stone-200 disabled:text-stone-600 dark:bg-accent-300 dark:text-stone-950 dark:enabled:hover:bg-accent-200 dark:disabled:bg-stone-800 dark:disabled:text-stone-400"
         >
-          저장
+          {saving ? '저장 중…' : '저장'}
         </button>
       </div>
 
-      <div className="flex-1 overflow-y-auto pb-8 sm:pb-10">
+      {(dateError ?? regularConversionError ?? saveError) && (
+        <p role="alert" className="mx-5 mb-3 shrink-0 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700 dark:bg-red-950/30 dark:text-red-300">
+          {dateError ?? regularConversionError ?? saveError}
+        </p>
+      )}
+
+      <div className="flex-1 overflow-y-auto overscroll-contain pb-[max(2rem,env(safe-area-inset-bottom))]">
         {/* 제목 */}
         <div
           className="relative px-5 pb-4 sm:px-8 sm:pb-5"
@@ -575,6 +631,8 @@ export function EventFormModal({
         >
           <input
             ref={titleInputRef}
+            data-autofocus
+            aria-label="제목"
             type="text"
             value={title}
             onChange={(event) => handleTitleChange(event.target.value)}
@@ -587,14 +645,17 @@ export function EventFormModal({
               setIsComposingTitle(false)
             }}
             onKeyDown={(event) => {
-              if (event.key === 'Escape') setSuggestionsOpen(false)
+              if (event.key === 'Escape' && suggestionsOpen && suggestions.length > 0) {
+                event.stopPropagation()
+                setSuggestionsOpen(false)
+              }
             }}
             role="combobox"
             aria-autocomplete="list"
             aria-expanded={suggestionsOpen && suggestions.length > 0}
             aria-controls="event-title-suggestions"
             placeholder="제목"
-            className="w-full bg-transparent text-[1.625rem] font-extrabold leading-tight tracking-normal text-stone-900 placeholder:text-stone-400 focus:outline-none dark:text-stone-100 dark:placeholder:text-stone-600 sm:text-[2rem]"
+            className="w-full bg-transparent text-[1.625rem] font-extrabold leading-tight tracking-normal text-stone-900 placeholder:text-stone-500 focus:outline-none dark:text-stone-100 dark:placeholder:text-stone-400 sm:text-[2rem]"
           />
           {suggestionsOpen && suggestions.length > 0 && (
             <div
@@ -618,7 +679,7 @@ export function EventFormModal({
                   <span className="min-w-0 truncate text-base font-semibold text-stone-900 dark:text-stone-100">
                     {suggestion.title}
                   </span>
-                  <span className="shrink-0 text-xs font-medium text-stone-400">
+                  <span className="shrink-0 text-xs font-medium text-stone-600 dark:text-stone-400">
                     {suggestion.is_all_day
                       ? '종일'
                       : formatLocalTime(new Date(suggestion.start_at))}
@@ -632,60 +693,57 @@ export function EventFormModal({
           )}
         </div>
 
-        {(dateError ?? regularConversionError ?? saveError) && (
-          <p className="mx-6 mb-3 rounded-2xl bg-red-50 px-4 py-3 text-sm text-red-500 dark:bg-red-950/30 dark:text-red-300">{dateError ?? regularConversionError ?? saveError}</p>
-        )}
-
         <div className="border-y border-stone-200/70 dark:border-stone-900">
           {/* 캘린더 선택 */}
-          <div className="grid min-h-14 grid-cols-[3.25rem_1fr] items-center border-b border-stone-200/70 dark:border-stone-900 sm:min-h-[4.75rem] sm:grid-cols-[4.5rem_1fr]">
-            <div className="flex justify-center text-accent-500 dark:text-accent-300">
+          <div className="grid min-h-14 grid-cols-[3.25rem_1fr] items-center border-b border-stone-200/70 dark:border-stone-900 sm:min-h-16 sm:grid-cols-[4.5rem_1fr]">
+            <div className="flex justify-center text-stone-600 dark:text-stone-400">
               <CalendarDays size={22} strokeWidth={1.8} />
             </div>
-            <div className="min-w-0 pr-4 sm:pr-5">
+            <div className="min-w-0 pr-4 sm:pr-6">
               {calendars.length > 0 ? (
-                <div className="flex flex-wrap gap-2 py-2 sm:py-3">
+                <div className="flex flex-wrap gap-1 py-2 sm:gap-2">
                   {calendars.map((cal) => {
                     const active = calendarId === cal.id
                     return (
                       <button
                         key={cal.id}
                         onClick={() => setCalendarId(cal.id)}
-                        className="flex items-center gap-2 rounded-xl px-3 py-1.5 text-sm font-semibold transition-all sm:rounded-2xl sm:px-3.5 sm:py-2 sm:text-base"
-                        style={
-                          active
-                            ? { backgroundColor: cal.color, color: '#fff' }
-                            : { backgroundColor: 'transparent', color: cal.color }
-                        }
+                        aria-pressed={active}
+                        className={`flex min-h-10 min-w-0 max-w-full items-center gap-1.5 rounded-xl border px-2 text-sm font-semibold transition-colors sm:min-h-11 sm:px-3 ${active
+                          ? 'border-accent-500 bg-accent-50 text-accent-700 dark:bg-accent-950/60 dark:text-accent-300'
+                          : 'border-transparent text-stone-600 dark:text-stone-300'
+                        }`}
                       >
                         <span
-                          className="h-2.5 w-2.5 rounded-full"
-                          style={{ backgroundColor: active ? '#fff' : cal.color }}
+                          className="size-2.5 shrink-0 rounded-full"
+                          style={{ backgroundColor: toDisplayColor(cal.color) }}
                         />
-                        {cal.name}
+                        <span className="truncate">{cal.name}</span>
+                        {active && <Check aria-hidden size={14} className="shrink-0" />}
                       </button>
                     )
                   })}
                 </div>
               ) : (
-                <span className="text-base font-semibold text-stone-500 dark:text-stone-400 sm:text-lg">캘린더 없음</span>
+                <span className="text-base font-semibold text-stone-600 dark:text-stone-400 sm:text-lg">캘린더 없음</span>
               )}
             </div>
           </div>
 
           {/* 종일 토글 */}
-          <div className="grid min-h-14 grid-cols-[3.25rem_1fr_auto] items-center border-b border-stone-200/70 dark:border-stone-900 sm:min-h-[4.75rem] sm:grid-cols-[4.5rem_1fr_auto]">
-            <div className="flex justify-center text-accent-500 dark:text-accent-300">
+          <div className="grid min-h-14 grid-cols-[3.25rem_1fr_auto] items-center border-b border-stone-200/70 dark:border-stone-900 sm:min-h-16 sm:grid-cols-[4.5rem_1fr_auto]">
+            <div className="flex justify-center text-stone-600 dark:text-stone-400">
               <Clock3 size={22} strokeWidth={1.8} />
             </div>
-            <span className="text-base font-semibold text-stone-900 dark:text-stone-100 sm:text-xl">종일</span>
+            <span className="text-base font-semibold text-stone-900 dark:text-stone-100 sm:text-lg">종일</span>
             <button
               onClick={() => toggleAllDay(!isAllDay)}
-              className={`relative mr-4 h-7 w-14 rounded-full transition-colors sm:mr-5 sm:h-8 sm:w-[4.25rem] ${isAllDay ? 'bg-accent-400' : 'bg-stone-300 dark:bg-stone-700'}`}
+              aria-pressed={isAllDay}
+              className={`relative mr-4 h-7 w-14 rounded-full transition-colors after:absolute after:-inset-y-2 after:inset-x-0 sm:mr-6 ${isAllDay ? 'bg-accent-700 dark:bg-accent-300' : 'bg-stone-500'}`}
               aria-label="종일"
             >
               <span
-                className={`absolute left-1 top-1 h-5 w-5 rounded-full bg-white shadow transition-transform sm:h-6 sm:w-6 ${isAllDay ? 'translate-x-7 sm:translate-x-9' : 'translate-x-0'}`}
+                className={`absolute left-1 top-1 size-5 rounded-full bg-white shadow motion-safe:transition-transform ${isAllDay ? 'translate-x-7 dark:bg-stone-950' : 'translate-x-0'}`}
               />
             </button>
           </div>
@@ -693,19 +751,19 @@ export function EventFormModal({
           {/* 날짜/시간 */}
           <div className="grid grid-cols-[3.25rem_1fr] border-b border-stone-200/70 dark:border-stone-900 sm:grid-cols-[4.5rem_1fr]">
             <div />
-            <div className="py-3 pr-4 sm:py-5 sm:pr-5">
+            <div className="py-3 pr-4 sm:py-4 sm:pr-6">
               {isAllSeriesEdit && (
                 <p className="mb-3 rounded-2xl bg-stone-100 px-4 py-3 text-sm text-stone-500 dark:bg-stone-900 dark:text-stone-400">
                   전체 반복 일정에서는 제목, 시간, 알림 등 공통 정보만 변경할 수 있어요.
                 </p>
               )}
 
-              <div className="grid grid-cols-[3.25rem_minmax(0,1fr)] items-center gap-y-2.5 sm:grid-cols-[4.5rem_minmax(0,1fr)] sm:gap-y-5">
+              <div className="grid grid-cols-[2.5rem_minmax(0,1fr)] items-center gap-y-2.5 sm:grid-cols-[4.5rem_minmax(0,1fr)] sm:gap-y-3">
                 <span className="text-base font-medium text-stone-800 dark:text-stone-100 sm:text-lg">시작</span>
                 <div className={`flex justify-end gap-2 ${isAllDay ? '' : 'min-w-0'}`}>
                   <EventDatePicker
                     field="start"
-                    className={`${isAllDay ? 'w-full max-w-[18rem]' : 'flex-1'} ${dateBtnCls}`}
+                    className={`${isAllDay ? 'w-full max-w-[18rem]' : 'flex-1 max-w-[18rem]'} ${dateBtnCls}`}
                     value={startDate}
                     disabled={!canEditStartDate}
                     min={followingAnchorDate ?? undefined}
@@ -714,6 +772,7 @@ export function EventFormModal({
                   {!isAllDay && (
                     <button
                       onClick={() => toggleTimePicker('start')}
+                      aria-expanded={activeTimePicker === 'start'}
                       className={timeBtnCls(activeTimePicker === 'start')}
                     >
                       {startTime}
@@ -735,7 +794,7 @@ export function EventFormModal({
                 <div className={`flex justify-end gap-2 ${endShake ? 'shake' : ''}`}>
                   <EventDatePicker
                     field="end"
-                    className={`${isAllDay ? 'w-full max-w-[18rem]' : 'flex-1'} ${dateBtnCls}`}
+                    className={`${isAllDay ? 'w-full max-w-[18rem]' : 'flex-1 max-w-[18rem]'} ${dateBtnCls}`}
                     value={endDate}
                     disabled={!canEditEndDate}
                     onChange={handleEndDateChange}
@@ -743,6 +802,7 @@ export function EventFormModal({
                   {!isAllDay && (
                     <button
                       onClick={() => toggleTimePicker('end')}
+                      aria-expanded={activeTimePicker === 'end'}
                       className={timeBtnCls(activeTimePicker === 'end')}
                     >
                       {endTime}
@@ -767,28 +827,30 @@ export function EventFormModal({
           <button
             type="button"
             onClick={() => setLabelPickerOpen((v) => !v)}
-            className="grid min-h-14 w-full grid-cols-[3.25rem_1fr_auto] items-center border-b border-stone-200/70 text-left dark:border-stone-900 sm:min-h-[4.75rem] sm:grid-cols-[4.5rem_1fr_auto]"
+            aria-expanded={labelPickerOpen}
+            className="grid min-h-14 w-full grid-cols-[3.25rem_1fr_auto] items-center border-b border-stone-200/70 text-left dark:border-stone-900 sm:min-h-16 sm:grid-cols-[4.5rem_1fr_auto]"
           >
-            <div className="flex justify-center text-accent-500 dark:text-accent-300">
+            <div className="flex justify-center text-stone-600 dark:text-stone-400">
               <Tag size={22} strokeWidth={1.8} />
             </div>
-            <span className="text-base font-semibold text-stone-900 dark:text-stone-100 sm:text-xl">라벨</span>
-            <div className="mr-4 flex items-center gap-2 text-right sm:mr-5">
+            <span className="text-base font-semibold text-stone-900 dark:text-stone-100 sm:text-lg">라벨</span>
+            <div className="mr-4 flex items-center gap-2 text-right sm:mr-6">
               {labelColor ? (
                 <>
                   <span
                     className="h-5 w-5 rounded-full shrink-0 sm:h-6 sm:w-6"
                     style={{ backgroundColor: toDisplayColor(labelColor) }}
                   />
-                  <span className="text-sm font-semibold text-stone-500 dark:text-stone-400">
+                  <span className="text-sm font-semibold text-stone-600 dark:text-stone-400">
                     {LABEL_COLOR_NAMES[labelColor] ?? labelColor}
                   </span>
                 </>
               ) : (
-                <span className="text-sm font-semibold text-stone-400">
+                <span className="text-sm font-semibold text-stone-600 dark:text-stone-400">
                   캘린더 색상 사용
                 </span>
               )}
+              <ChevronRight aria-hidden size={18} className={`text-stone-600 dark:text-stone-400 ${labelPickerOpen ? 'rotate-90' : ''}`} />
             </div>
           </button>
 
@@ -802,14 +864,15 @@ export function EventFormModal({
                     setLabelColor(null)
                     setLabelPickerOpen(false)
                   }}
-                  className={`w-9 h-9 rounded-full border-2 flex items-center justify-center transition-all ${
+                  className={`w-9 h-9 rounded-full border-2 flex items-center justify-center transition-colors ${
                     labelColor === null
                       ? 'border-stone-400 dark:border-stone-300'
                       : 'border-stone-200 dark:border-stone-700'
                   } bg-gradient-to-br from-stone-200 to-stone-400 dark:from-stone-600 dark:to-stone-800`}
                   title="캘린더 색상 사용"
+                  aria-pressed={labelColor === null}
                 >
-                  {labelColor === null && <Check size={12} className="text-white" strokeWidth={3} />}
+                  {labelColor === null && <Check size={16} className="text-stone-950 dark:text-white" strokeWidth={2.5} />}
                 </button>
 
                 {LABEL_COLORS.map((color) => (
@@ -821,15 +884,16 @@ export function EventFormModal({
                       setLabelColor(color)
                       setLabelPickerOpen(false)
                     }}
-                    className={`w-9 h-9 rounded-full border-2 flex items-center justify-center transition-all ${
+                    className={`w-9 h-9 rounded-full border-2 flex items-center justify-center transition-colors ${
                       labelColor === color
                         ? 'border-stone-800 dark:border-white scale-110'
                         : 'border-transparent'
                     }`}
                     style={{ backgroundColor: toDisplayColor(color) }}
                     title={LABEL_COLOR_NAMES[color]}
+                    aria-pressed={labelColor === color}
                   >
-                    {labelColor === color && <Check size={12} className="text-white" strokeWidth={3} />}
+                    {labelColor === color && <Check size={16} className="text-stone-950" strokeWidth={2.5} />}
                   </button>
                 ))}
               </div>
@@ -838,12 +902,12 @@ export function EventFormModal({
 
           {/* 알림 */}
           <div ref={reminderSectionRef} className="grid grid-cols-[3.25rem_1fr] border-b border-stone-200/70 dark:border-stone-900 sm:grid-cols-[4.5rem_1fr]">
-            <div className="flex justify-center pt-4 text-accent-500 dark:text-accent-300 sm:pt-6">
+            <div className="flex justify-center pt-4 text-stone-600 dark:text-stone-400 sm:pt-4">
               <Bell size={22} strokeWidth={1.8} />
             </div>
-            <div className="py-3 pr-4 sm:py-5 sm:pr-5">
+            <div className="py-3 pr-4 sm:py-4 sm:pr-6">
               <div className="mb-2 flex items-center justify-between gap-3 sm:mb-3">
-                <span className="text-base font-semibold text-stone-900 dark:text-stone-100 sm:text-xl">알람</span>
+                <span className="text-base font-semibold text-stone-900 dark:text-stone-100 sm:text-lg">알람</span>
               </div>
               <div className="flex flex-wrap gap-1.5 sm:gap-2">
                 {reminderPresets.map((offset) => (
@@ -853,7 +917,7 @@ export function EventFormModal({
                     aria-label={`${formatReminderOffset(offset)} 추가`}
                     disabled={reminderMinutes.has(offset) || editingReminder !== undefined}
                     onClick={() => addReminder(offset)}
-                    className="min-h-11 rounded-xl bg-stone-200 px-3 text-xs font-semibold text-stone-700 disabled:opacity-50 dark:bg-stone-800 dark:text-stone-200"
+                    className={reminderBtnCls}
                   >
                     {formatReminderOffset(offset)}
                   </button>
@@ -863,7 +927,7 @@ export function EventFormModal({
                   aria-expanded={editingReminder === null}
                   disabled={editingReminder !== undefined}
                   onClick={() => { setEditingReminder(null); setReminderError(null) }}
-                  className="min-h-11 rounded-xl bg-accent-50 px-3 text-xs font-semibold text-accent-700 disabled:opacity-50 dark:bg-accent-950 dark:text-accent-200"
+                  className={reminderBtnCls}
                 >
                   직접 설정
                 </button>
@@ -928,17 +992,18 @@ export function EventFormModal({
 
           {/* 메모 */}
           <div className="grid grid-cols-[3.25rem_1fr] border-b border-stone-200/70 dark:border-stone-900 sm:grid-cols-[4.5rem_1fr]">
-            <div className="flex justify-center pt-4 text-accent-500 dark:text-accent-300 sm:pt-6">
+            <div className="flex justify-center pt-4 text-stone-600 dark:text-stone-400 sm:pt-4">
               <AlignLeft size={22} strokeWidth={1.8} />
             </div>
-            <div className="py-3 pr-4 sm:py-5 sm:pr-5">
+            <div className="py-3 pr-4 sm:py-4 sm:pr-6">
               <textarea
                 ref={descriptionTextareaRef}
+                aria-label="메모 (선택)"
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
                 placeholder="메모 (선택)"
                 rows={2}
-                className="w-full resize-none rounded-xl bg-stone-100 px-3 py-2.5 text-base text-stone-800 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-accent-400 dark:bg-stone-900 dark:text-stone-100 sm:rounded-2xl sm:px-4 sm:py-3"
+                className="w-full resize-none rounded-xl bg-stone-200/65 px-3 py-2.5 text-base text-stone-800 placeholder:text-stone-600 focus:outline-none focus:ring-2 focus:ring-accent-700 dark:bg-stone-800 dark:text-stone-100 dark:placeholder:text-stone-400 dark:focus:ring-accent-300 sm:px-4 sm:py-3"
               />
             </div>
           </div>
@@ -948,13 +1013,13 @@ export function EventFormModal({
             <button
               type="button"
               onClick={() => setRecurrenceModal('picker')}
-              className="grid min-h-14 w-full grid-cols-[3.25rem_1fr_auto] items-center text-left sm:min-h-[4.75rem] sm:grid-cols-[4.5rem_1fr_auto]"
+              className="grid min-h-14 w-full grid-cols-[3.25rem_1fr_auto] items-center text-left sm:min-h-16 sm:grid-cols-[4.5rem_1fr_auto]"
             >
-              <div className="flex justify-center text-accent-500 dark:text-accent-300">
+              <div className="flex justify-center text-stone-600 dark:text-stone-400">
                 <RefreshCw size={22} strokeWidth={1.8} />
               </div>
-              <span className="text-base font-semibold text-stone-900 dark:text-stone-100 sm:text-xl">반복</span>
-              <div className="mr-4 flex items-center gap-1 text-sm font-semibold text-stone-400 sm:mr-5">
+              <span className="text-base font-semibold text-stone-900 dark:text-stone-100 sm:text-lg">반복</span>
+              <div className="mr-4 flex items-center gap-1 text-sm font-semibold text-stone-600 dark:text-stone-400 sm:mr-6">
                 <span>{recurrence ? buildRecurrenceLabel(recurrence) : '안 함'}</span>
                 <ChevronRight size={18} />
               </div>
@@ -963,28 +1028,38 @@ export function EventFormModal({
         </div>
       </div>
 
-      {recurrenceModal === 'picker' && (
-        <RecurrencePickerSheet
-          value={recurrence}
-          customRule={customRule}
-          onSelect={(rule) => { setRecurrence(rule); setRecurrenceModal(null) }}
-          onCustomize={() => setRecurrenceModal('custom')}
-          onClose={() => setRecurrenceModal(null)}
-          allowNone={isNewEvent || isRegularEventEdit}
-        />
-      )}
-
-      {recurrenceModal === 'custom' && (
-        <RecurrenceCustomModal
-          initial={customRule ?? recurrence}
-          startDate={startDate}
-          onSave={(rule) => { setCustomRule(rule); setRecurrence(rule); setRecurrenceModal(null) }}
-          onBack={() => setRecurrenceModal('picker')}
-        />
+      {recurrenceModal && (
+        <div
+          ref={recurrenceRef}
+          role="dialog"
+          aria-modal="true"
+          aria-label={recurrenceModal === 'picker' ? '반복 선택' : '반복 사용자화'}
+          tabIndex={-1}
+        >
+          {recurrenceModal === 'picker' ? (
+            <RecurrencePickerSheet
+              value={recurrence}
+              customRule={customRule}
+              onSelect={(rule) => { setRecurrence(rule); setRecurrenceModal(null) }}
+              onCustomize={() => setRecurrenceModal('custom')}
+              onClose={() => setRecurrenceModal(null)}
+              allowNone={isNewEvent || isRegularEventEdit}
+            />
+          ) : (
+            <RecurrenceCustomModal
+              initial={customRule ?? recurrence}
+              startDate={startDate}
+              onSave={(rule) => { setCustomRule(rule); setRecurrence(rule); setRecurrenceModal(null) }}
+              onBack={() => setRecurrenceModal('picker')}
+            />
+          )}
+        </div>
       )}
 
       {showConversionConfirm && (
         <div
+          ref={conversionRef}
+          tabIndex={-1}
           className="fixed inset-0 z-[100] flex items-center justify-center bg-black/55 px-5"
           role="dialog"
           aria-modal="true"
@@ -995,12 +1070,13 @@ export function EventFormModal({
             <h2 id="recurrence-conversion-title" className="text-lg font-bold text-stone-900 dark:text-stone-100">
               반복 일정으로 전환할까요?
             </h2>
-            <p className="mt-2 text-sm leading-6 text-stone-500 dark:text-stone-400">
+            <p className="mt-2 text-sm leading-6 text-stone-600 dark:text-stone-400">
               현재 일정이 반복 일정의 첫 일정이 됩니다. 반복 해제는 아직 지원하지 않아요.
             </p>
             <div className="mt-5 flex justify-end gap-2">
               <button
                 type="button"
+                data-autofocus
                 onClick={() => setShowConversionConfirm(false)}
                 disabled={saving}
                 className="rounded-xl px-4 py-2 text-sm font-semibold text-stone-500 transition-colors hover:bg-stone-100 disabled:opacity-50 dark:text-stone-400 dark:hover:bg-stone-800"
@@ -1014,9 +1090,46 @@ export function EventFormModal({
                   void persistEvent()
                 }}
                 disabled={saving}
-                className="rounded-xl bg-accent-400 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-accent-500 disabled:opacity-50"
+                className="min-h-11 rounded-xl bg-accent-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50 dark:bg-accent-300 dark:text-stone-950"
               >
                 반복으로 전환
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {showDiscardConfirm && (
+        <div
+          ref={discardRef}
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="event-discard-title"
+          aria-describedby="event-discard-description"
+          tabIndex={-1}
+          className="fixed inset-0 z-[100] grid place-items-center bg-stone-950/35 px-5 dark:bg-black/60"
+        >
+          <div className="w-full max-w-sm rounded-3xl bg-white p-5 shadow-xl dark:bg-stone-900">
+            <h2 id="event-discard-title" className="text-lg font-bold text-stone-900 dark:text-stone-100">
+              {initial ? '수정 사항을 버릴까요?' : '작성을 취소할까요?'}
+            </h2>
+            <p id="event-discard-description" className="mt-2 text-sm text-stone-600 dark:text-stone-300">
+              {initial ? '변경한 내용은 저장되지 않아요.' : '입력한 내용은 저장되지 않아요.'}
+            </p>
+            <div className="mt-6 grid grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => { setShowDiscardConfirm(false); closeForm() }}
+                className="min-h-11 rounded-xl text-sm font-semibold text-red-700 hover:bg-red-50 dark:text-red-300 dark:hover:bg-red-950/40"
+              >
+                {initial ? '수정 취소' : '작성 취소'}
+              </button>
+              <button
+                type="button"
+                data-autofocus
+                onClick={() => setShowDiscardConfirm(false)}
+                className="min-h-11 rounded-xl bg-accent-700 text-sm font-semibold text-white dark:bg-accent-300 dark:text-stone-950"
+              >
+                {initial ? '계속 수정' : '계속 작성'}
               </button>
             </div>
           </div>

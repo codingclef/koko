@@ -52,3 +52,14 @@ const COLOR_DISPLAY_MAP: Record<string, string> = {
 export function toDisplayColor(color: string): string {
   return COLOR_DISPLAY_MAP[color] ?? color
 }
+
+/** Contrasting ink for the stored hex palette, including legacy custom colors. */
+export function getSolidLabelInk(background: string): string {
+  if (!/^#[\da-f]{6}$/i.test(background)) return '#000000'
+  const linear = [1, 3, 5].map((i) => {
+    const channel = parseInt(background.slice(i, i + 2), 16) / 255
+    return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4
+  })
+  const luminance = linear[0] * 0.2126 + linear[1] * 0.7152 + linear[2] * 0.0722
+  return (luminance + 0.05) / 0.05 >= 1.05 / (luminance + 0.05) ? '#000000' : '#ffffff'
+}

@@ -10,6 +10,7 @@
   --app-viewport-height: 100dvh;
   --ios-header-gap: 0px;
   --ios-overlay-top: 0px;
+  --calendar-ink: #000000;
 
   /* Default theme: tangerine (orange) */
   --accent-50: #fff7ed;
@@ -59,6 +60,7 @@
   --foreground: #f5f4f2;
   --surface-overlay: rgba(255, 255, 255, 0.1);
   --surface-ring: rgba(255, 255, 255, 0.1);
+  --calendar-ink: #ffffff;
 }
 
 /* Theme: sage (teal) */
@@ -228,6 +230,21 @@ h1, h2, h3, h4, h5, h6 {
 
 .splash-logo-fade-in {
   animation: splash-logo-fade-in 0.36s ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .calendar-slide-from-right,
+  .calendar-slide-from-left,
+  .modal-slide-up,
+  .modal-slide-down,
+  .shake {
+    animation: none;
+  }
+}
+
+.calendar-tinted-label {
+  color: var(--calendar-ink);
+  color: color-mix(in srgb, var(--calendar-label-color) 40%, var(--calendar-ink));
 }
 
 .no-scrollbar::-webkit-scrollbar {

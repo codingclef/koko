@@ -714,7 +714,7 @@ export function ReminderDetailView({
           <div className="flex items-center gap-3 px-4 py-5 border-b border-stone-100 dark:border-stone-800">
             <button
               onClick={onClose}
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-stone-400 transition-colors hover:bg-stone-100 hover:text-stone-700 dark:hover:bg-stone-800 dark:hover:text-stone-200"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-stone-600 dark:text-stone-400 transition-colors hover:bg-stone-100 hover:text-stone-700 dark:hover:bg-stone-800 dark:hover:text-stone-200"
               aria-label="목록으로 돌아가기"
             >
               <ArrowLeft size={20} />
@@ -723,7 +723,7 @@ export function ReminderDetailView({
               <h2 className="text-xl font-bold text-stone-800 dark:text-stone-100">
                 {list?.name ?? '리마인더'}
               </h2>
-              <p className="text-xs text-stone-400 dark:text-stone-500 mt-0.5">
+              <p className="text-xs text-stone-600 dark:text-stone-400 mt-0.5">
                 {uncheckedItems.length > 0
                   ? `${uncheckedItems.length}개 남음`
                   : items.length > 0
@@ -736,7 +736,7 @@ export function ReminderDetailView({
                 type="button"
                 onClick={handleOpenClearConfirm}
                 disabled={itemWritePending}
-                className="h-10 shrink-0 rounded-xl border border-red-200 px-3 text-sm font-semibold text-red-500 transition-colors hover:bg-red-50 disabled:opacity-50 dark:border-red-900/60 dark:hover:bg-red-950/30"
+                className="h-10 shrink-0 rounded-xl border border-red-200 px-3 text-sm font-semibold text-red-700 dark:text-red-400 transition-colors hover:bg-red-50 disabled:opacity-50 dark:border-red-900/60 dark:hover:bg-red-950/30"
                 aria-label="아이템 비우기"
               >
                 비우기
@@ -752,7 +752,7 @@ export function ReminderDetailView({
               />
               <label
                 htmlFor="reminder-list-group"
-                className="shrink-0 text-xs font-semibold text-stone-400 dark:text-stone-500"
+                className="shrink-0 text-xs font-semibold text-stone-600 dark:text-stone-400"
               >
                 그룹
               </label>
@@ -790,7 +790,7 @@ export function ReminderDetailView({
               <div className="flex flex-col items-center justify-center py-24 text-center">
                 <div className="text-5xl mb-4">📝</div>
                 <p className="text-stone-500 dark:text-stone-400 font-medium">아직 아이템이 없어요</p>
-                <p className="text-sm text-stone-400 dark:text-stone-500 mt-1">오른쪽 아래에서 추가해보세요</p>
+                <p className="text-sm text-stone-600 dark:text-stone-400 mt-1">오른쪽 아래에서 추가해보세요</p>
               </div>
             )}
 
@@ -845,7 +845,7 @@ export function ReminderDetailView({
             {list?.type === 'strikethrough' && checkedItems.length > 0 && (
               <>
                 <div className="px-4 py-2 mt-2">
-                  <p className="text-xs font-semibold text-stone-400 dark:text-stone-500 uppercase tracking-wide">
+                  <p className="text-xs font-semibold text-stone-600 dark:text-stone-400 uppercase tracking-wide">
                     완료 ({checkedItems.length})
                   </p>
                 </div>
@@ -885,7 +885,7 @@ export function ReminderDetailView({
               type="button"
               onClick={handleOpenBottomAdd}
               disabled={clearingItems}
-              className="absolute right-4 bottom-4 z-30 flex h-11 w-11 items-center justify-center rounded-full bg-accent-400 text-white shadow-lg transition-colors hover:bg-accent-500 focus:outline-none focus:ring-2 focus:ring-accent-300"
+              className="absolute right-4 bottom-4 z-30 flex h-11 w-11 items-center justify-center rounded-full bg-accent-700 text-white shadow-lg transition-colors dark:bg-accent-300 dark:text-stone-950 focus:outline-none focus:ring-2 focus:ring-accent-300"
               aria-label="아이템 추가"
               data-testid="floating-add-item-button"
             >
@@ -998,14 +998,14 @@ function DetailStateShell({
         </button>
         <div>
           <h2 className="text-xl font-bold text-stone-800 dark:text-stone-100">리마인더</h2>
-          <p className="text-xs text-stone-400 dark:text-stone-500 mt-0.5">{title}</p>
+          <p className="text-xs text-stone-600 dark:text-stone-400 mt-0.5">{title}</p>
         </div>
       </div>
 
       <div className="flex-1 min-h-0 flex flex-col items-center justify-center px-6 text-center">
         <ListChecks size={48} className="mb-4 text-stone-300 dark:text-stone-600" />
         <p className="text-stone-600 dark:text-stone-300 font-medium">{title}</p>
-        <p className="text-sm text-stone-400 dark:text-stone-500 mt-2">{description}</p>
+        <p className="text-sm text-stone-600 dark:text-stone-400 mt-2">{description}</p>
         <div className="mt-6 flex gap-2">
           <button
             onClick={onAction}

@@ -171,6 +171,13 @@ describe('ReminderTab', () => {
     consoleErrorSpy.mockRestore()
   })
 
+  it('빈 목록 안내를 한 곳에서 표시하고 추가 버튼 위치를 알려준다', async () => {
+    render(<ReminderTab user={{ id: 'user-1' } as User} familyId="fam-1" isInitializing={false} />)
+    expect(await screen.findByText('아직 리마인더가 없어요')).toBeInTheDocument()
+    expect(screen.getByText('오른쪽 위 + 버튼으로 목록을 만들어보세요.')).toBeInTheDocument()
+    expect(screen.queryByText('리마인더를 만들어보세요')).not.toBeInTheDocument()
+  })
+
   it('refreshOnSubscribed: false를 전달하지 않는다', async () => {
     render(
       <ReminderTab user={{ id: 'user-1' } as User} familyId="fam-1" isInitializing={false} />

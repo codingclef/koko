@@ -3,8 +3,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import dynamic from 'next/dynamic'
 import { useSwipe } from '@/hooks/useSwipe'
-import { ChevronDown, ChevronLeft, ChevronRight, Plus } from 'lucide-react'
+import { CalendarX2, ChevronDown, ChevronLeft, ChevronRight, List, Plus } from 'lucide-react'
 import { useHolidays } from '@/hooks/useHolidays'
+import { useModalFocus } from '@/hooks/useModalFocus'
 import type { UserPreferences } from '@/lib/preferences'
 import type { AuthState } from '@/types/tabs'
 import {
@@ -1029,6 +1030,7 @@ export function CalendarTab({
       }
 
       broadcast()
+      if (editingEvent?.event) setSelectedEvent(null)
       void reconcileEventsAfterSave({
         targetFamilyId: requestFamilyId,
         targetYear: requestYear,
@@ -1137,7 +1139,7 @@ export function CalendarTab({
     // Series event: show scope picker if no scope provided
     if (targetEvent.series_id && !scope) {
       setSeriesScopeTarget({ event: targetEvent, mode: 'delete' })
-      return
+      return false as const
     }
 
     try {
@@ -1149,19 +1151,19 @@ export function CalendarTab({
 
       await deleteWithAuth(url)
       setSelectedEvent(null)
-      await refreshEvents()
       broadcast()
     } catch (e) {
       console.error('[CalendarTab] handleEventDelete failed:', e)
-      setMutationError('일정을 삭제하지 못했어요')
-      await refreshEvents()
       throw e
     }
+    void refreshEvents().catch((error) => {
+      console.error('[CalendarTab] refresh after delete failed:', error)
+      setEventSyncWarning('일정은 삭제됐지만 최신 목록을 확인하지 못했어요')
+    })
   }
 
   const handleSeriesScopeSelect = async (scope: RecurrenceScope) => {
     const target = seriesScopeTarget
-    setSeriesScopeTarget(null)
     if (!target) return
 
     if (target.mode === 'delete') {
@@ -1169,8 +1171,8 @@ export function CalendarTab({
     } else {
       // mode === 'edit': open edit form with scope context
       setEditingEvent({ event: { ...target.event, _seriesScope: scope } as CalendarEvent & { _seriesScope: RecurrenceScope } })
-      setSelectedEvent(null)
     }
+    setSeriesScopeTarget(null)
   }
 
   const openEditEvent = async () => {
@@ -1179,12 +1181,10 @@ export function CalendarTab({
     // Series event: show scope picker first
     if (selectedEvent.series_id) {
       setSeriesScopeTarget({ event: selectedEvent, mode: 'edit' })
-      setSelectedEvent(null)
       return
     }
 
     setEditingEvent({ event: selectedEvent })
-    setSelectedEvent(null)
   }
 
   const openNewEvent = (date: Date) => {
@@ -1225,12 +1225,11 @@ export function CalendarTab({
         </div>
 
         <div className="flex-1 flex flex-col items-center justify-center px-6 text-center">
-          <div className="text-5xl mb-4">📡</div>
-          <p className="text-stone-600 dark:text-stone-300 font-medium">캘린더를 불러오지 못했어요</p>
-          <p className="text-sm text-stone-400 dark:text-stone-500 mt-2">잠시 후 다시 시도해주세요</p>
+          <CalendarX2 size={24} aria-hidden="true" className="mb-3 text-stone-600 dark:text-stone-400" />
+          <p role="alert" className="text-stone-800 dark:text-stone-200 font-semibold">캘린더를 불러오지 못했어요.</p>
           <button
             onClick={handleRetry}
-            className="mt-6 px-4 py-2.5 rounded-xl bg-accent-400 hover:bg-accent-500 text-white font-semibold text-sm transition-colors"
+            className="mt-4 min-h-11 px-4 rounded-xl bg-accent-700 text-white dark:bg-accent-300 dark:text-stone-950 font-semibold text-sm"
           >
             다시 시도
           </button>
@@ -1244,36 +1243,49 @@ export function CalendarTab({
       ref={containerRef}
       className="relative w-full flex-1 min-h-0 flex flex-col bg-white dark:bg-stone-950 overflow-hidden"
       style={{ touchAction: isModalOpen ? 'auto' : 'none' }}
-      onTouchStart={onTouchStart}
+      onTouchStart={(event) => { if (!isModalOpen) onTouchStart(event) }}
       onTouchEnd={(event) => {
-        if (!eventDragGestureRef.current) onTouchEnd(event)
+        if (!isModalOpen && !eventDragGestureRef.current) onTouchEnd(event)
       }}
     >
       {/* 헤더 */}
       <div
         data-testid="calendar-tab-header"
-        className="px-4 pt-1.5 pb-1.5 shrink-0"
+        className="px-3 pt-1.5 pb-1 shrink-0"
         style={{ marginTop: 'var(--ios-header-gap)' }}
       >
-        <div className="flex items-center justify-between mb-1">
-          <button onClick={prevMonth} className="p-2 text-stone-400 hover:text-stone-600">
-            <span className="sr-only">이전 달</span>
-            <ChevronLeft size={20} />
-          </button>
+        <div className="mb-1 flex items-center justify-between gap-1">
+          <div className="flex min-w-0 items-center">
+            <button type="button" onClick={prevMonth} aria-label="이전 달" className="grid size-11 shrink-0 place-items-center rounded-xl text-stone-600 hover:bg-stone-100 dark:text-stone-400 dark:hover:bg-stone-800">
+              <ChevronLeft size={20} />
+            </button>
+            <button
+              type="button"
+              ref={yearMonthButtonRef}
+              onClick={() => setShowYearMonthPicker((v) => !v)}
+              aria-haspopup="dialog"
+              aria-expanded={showYearMonthPicker}
+              className="flex min-h-11 items-center gap-0.5 whitespace-nowrap rounded-xl text-lg font-bold text-stone-800 dark:text-stone-100"
+            >
+              {year}년 {month + 1}월
+              <ChevronDown
+                size={15}
+                className={`motion-safe:transition-transform ${showYearMonthPicker ? 'rotate-180' : ''}`}
+              />
+            </button>
+            <button type="button" onClick={nextMonth} aria-label="다음 달" className="grid size-11 shrink-0 place-items-center rounded-xl text-stone-600 hover:bg-stone-100 dark:text-stone-400 dark:hover:bg-stone-800">
+              <ChevronRight size={20} />
+            </button>
+          </div>
           <button
-            ref={yearMonthButtonRef}
-            onClick={() => setShowYearMonthPicker((v) => !v)}
-            className="flex items-center gap-1 text-lg font-bold text-stone-800 dark:text-stone-100"
+            type="button"
+            aria-label="일정 추가"
+            onClick={() => openNewEvent(selectedDate ?? today)}
+            disabled={!calendarContextReady}
+            className="flex min-h-11 shrink-0 items-center justify-center gap-1 rounded-full bg-accent-700 px-3 text-xs font-semibold text-white hover:brightness-90 disabled:opacity-50 dark:bg-accent-300 dark:text-stone-950 dark:hover:brightness-110"
           >
-            {year}년 {month + 1}월
-            <ChevronDown
-              size={16}
-              className={`transition-transform duration-200 ${showYearMonthPicker ? 'rotate-180' : ''}`}
-            />
-          </button>
-          <button onClick={nextMonth} className="p-2 text-stone-400 hover:text-stone-600">
-            <span className="sr-only">다음 달</span>
-            <ChevronRight size={20} />
+            <Plus size={16} />
+            일정
           </button>
         </div>
 
@@ -1291,37 +1303,30 @@ export function CalendarTab({
           <button
             onClick={() => void openCalendarList()}
             disabled={!calendarContextReady}
-            className="shrink-0 p-1.5 text-stone-400 hover:text-stone-600 disabled:cursor-default disabled:opacity-40 dark:hover:text-stone-300"
+            className="grid h-8 w-9 shrink-0 place-items-center rounded-lg text-stone-600 hover:bg-stone-100 disabled:cursor-default disabled:opacity-40 dark:text-stone-400 dark:hover:bg-stone-800"
             aria-label="캘린더 리스트"
           >
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <line x1="8" y1="6" x2="21" y2="6" />
-              <line x1="8" y1="12" x2="21" y2="12" />
-              <line x1="8" y1="18" x2="21" y2="18" />
-              <line x1="3" y1="6" x2="3.01" y2="6" />
-              <line x1="3" y1="12" x2="3.01" y2="12" />
-              <line x1="3" y1="18" x2="3.01" y2="18" />
-            </svg>
+            <List size={18} aria-hidden="true" />
           </button>
         </div>
 
         {mutationError && (
-          <div className="mt-3 rounded-xl border border-red-100 bg-red-50 px-4 py-3 text-sm text-red-500 dark:border-red-900/40 dark:bg-red-950/30 dark:text-red-400">
+          <div role="alert" className="mt-2 rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950/50 dark:text-red-300">
             {mutationError}
           </div>
         )}
 
         {eventSyncWarning && (
-          <div className="mt-3 rounded-xl border border-amber-100 bg-amber-50 px-4 py-3 text-sm text-amber-600 dark:border-amber-900/40 dark:bg-amber-950/30 dark:text-amber-400">
+          <div role="status" className="mt-2 rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:bg-amber-950/50 dark:text-amber-200">
             {eventSyncWarning}
             <button onClick={() => void handleRetry()} className="ml-2 font-semibold underline underline-offset-2">
-              다시 시도
+              목록 새로고침
             </button>
           </div>
         )}
 
         {!eventsLoading && Boolean(eventsError) && (
-          <div className="mt-3 rounded-xl border border-amber-100 bg-amber-50 px-4 py-3 text-sm text-amber-600 dark:border-amber-900/40 dark:bg-amber-950/30 dark:text-amber-400">
+          <div role="alert" className="mt-2 rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:bg-amber-950/50 dark:text-amber-200">
             이번 달 일정을 불러오지 못했어요.
             <button onClick={() => void handleRetry()} className="ml-2 font-semibold underline underline-offset-2">
               다시 시도
@@ -1348,6 +1353,9 @@ export function CalendarTab({
               prev?.toDateString() === date.toDateString() ? null : date
             )
           }}
+          onSelectEvent={(event) => {
+            if (calendarContextReady && !eventDragGestureRef.current) setSelectedEvent(event)
+          }}
           onMoveEvent={handleEventMove}
           movingEventId={movingEventId}
           onEventDragStateChange={handleEventDragStateChange}
@@ -1356,16 +1364,7 @@ export function CalendarTab({
         />
       </div>
 
-      <button
-        aria-label="일정 추가"
-        onClick={() => openNewEvent(selectedDate ?? today)}
-        disabled={!calendarContextReady}
-        className="absolute right-4 bottom-2 w-11 h-11 rounded-full bg-accent-400 hover:bg-accent-500 disabled:cursor-default disabled:bg-stone-300 disabled:shadow-none dark:disabled:bg-stone-700 text-white shadow-lg flex items-center justify-center transition-colors z-30"
-      >
-        <Plus size={18} />
-      </button>
-
-      {selectedDate && !selectedEvent && !editingEvent && !calendarForm && (
+      {selectedDate && !calendarForm && (
         <DayEventsSheet
           date={selectedDate}
           events={filteredEvents}
@@ -1376,7 +1375,7 @@ export function CalendarTab({
         />
       )}
 
-      {selectedEvent && !editingEvent && (
+      {selectedEvent && (
         <EventDetailSheet
           event={selectedEvent}
           calendars={calendars}
@@ -1490,6 +1489,7 @@ function EventFormModalWithReminders({
   const [reminderMinutes, setReminderMinutes] = useState<number[] | null>(event ? null : [])
   const [reminderLoadFailed, setReminderLoadFailed] = useState(false)
   const [reminderLoadAttempt, setReminderLoadAttempt] = useState(0)
+  const reminderErrorDialogRef = useModalFocus(onClose, reminderLoadFailed)
   const recurrenceScope = (event as (CalendarEvent & { _seriesScope?: RecurrenceScope }) | undefined)?._seriesScope
   const shouldLoadRecurrence = Boolean(event?.series_id && recurrenceScope === 'following')
   const [initialRecurrence, setInitialRecurrence] = useState<RecurrenceRule | null | undefined>(
@@ -1516,11 +1516,11 @@ function EventFormModalWithReminders({
   if (reminderLoadFailed) {
     return (
       <div className="fixed inset-0 z-[70] grid place-items-center bg-stone-950/50 p-4">
-        <div role="alert" className="rounded-2xl bg-stone-50 p-5 text-stone-900 dark:bg-stone-900 dark:text-stone-100">
-          <p>기존 알람을 불러오지 못했어요.</p>
+        <div ref={reminderErrorDialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="알람을 불러오지 못했어요" className="rounded-2xl bg-stone-50 p-5 text-stone-900 dark:bg-stone-900 dark:text-stone-100">
+          <p role="alert">기존 알람을 불러오지 못했어요.</p>
           <div className="mt-3 flex justify-end gap-3">
             <button type="button" onClick={onClose} className="min-h-11 px-3">닫기</button>
-            <button type="button" className="min-h-11 rounded-xl bg-accent-600 px-3 text-white" onClick={() => {
+            <button type="button" className="min-h-11 rounded-xl bg-accent-700 px-3 text-white dark:bg-accent-300 dark:text-stone-950" onClick={() => {
               setReminderLoadFailed(false)
               setReminderLoadAttempt((attempt) => attempt + 1)
             }}>다시 시도</button>

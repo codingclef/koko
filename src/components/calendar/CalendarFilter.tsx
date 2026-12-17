@@ -1,9 +1,9 @@
 'use client'
 
-import { useRef } from 'react'
+import { useEffect, useRef } from 'react'
 import { Plus } from 'lucide-react'
 import type { Calendar } from '@/lib/calendar'
-import { toDisplayColor } from '@/lib/label-colors'
+import { getSolidLabelInk, toDisplayColor } from '@/lib/label-colors'
 
 const LONG_PRESS_MS = 500
 
@@ -29,8 +29,10 @@ export function CalendarFilter({ calendars, loading = false, activeIds, onToggle
   }
 
   const cancelPress = () => {
-    if (timerRef.current) clearTimeout(timerRef.current)
+    if (timerRef.current !== null) clearTimeout(timerRef.current)
+    timerRef.current = null
   }
+  useEffect(() => cancelPress, [])
 
   const handleClick = (cal: Calendar) => {
     if (didLongPressRef.current) return
@@ -59,9 +61,13 @@ export function CalendarFilter({ calendars, loading = false, activeIds, onToggle
     <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
       {calendars.map((cal) => {
         const active = activeIds.size === 0 || activeIds.has(cal.id)
+        const color = toDisplayColor(cal.color)
+        const ink = getSolidLabelInk(color)
         return (
           <button
             key={cal.id}
+            type="button"
+            aria-pressed={active}
             onMouseDown={() => startPress(cal)}
             onMouseUp={cancelPress}
             onMouseLeave={cancelPress}
@@ -69,24 +75,26 @@ export function CalendarFilter({ calendars, loading = false, activeIds, onToggle
             onTouchEnd={cancelPress}
             onTouchCancel={cancelPress}
             onClick={() => handleClick(cal)}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-all border ${
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-colors border -outline-offset-2 ${
               active
-                ? 'text-white border-transparent'
-                : 'bg-transparent text-stone-500 dark:text-stone-400 border-stone-200 dark:border-stone-700'
+                ? 'border-transparent'
+                : 'bg-transparent text-stone-600 dark:text-stone-400 border-stone-200 dark:border-stone-700'
             }`}
-            style={active ? { backgroundColor: toDisplayColor(cal.color), borderColor: toDisplayColor(cal.color) } : {}}
+            style={active ? { backgroundColor: color, color: ink } : undefined}
           >
             <span
               className="w-2 h-2 rounded-full shrink-0"
-              style={{ backgroundColor: active ? 'rgba(255,255,255,0.7)' : toDisplayColor(cal.color) }}
+              style={{ backgroundColor: active ? ink : color, opacity: active ? 0.65 : 1 }}
             />
             {cal.name}
           </button>
         )
       })}
       <button
+        type="button"
+        aria-label="캘린더 추가"
         onClick={onAdd}
-        className="flex items-center justify-center w-7 h-7 rounded-full border border-dashed border-stone-300 dark:border-stone-600 text-stone-400 shrink-0"
+        className="flex items-center justify-center w-8 h-8 rounded-full border border-dashed border-stone-300 dark:border-stone-600 text-stone-600 dark:text-stone-400 shrink-0 -outline-offset-2"
       >
         <Plus size={14} />
       </button>
