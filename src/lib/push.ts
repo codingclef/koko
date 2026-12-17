@@ -1,4 +1,6 @@
 import { postJsonWithAuth } from '@/lib/api-client'
+import { isDeviceLogoutPending } from '@/lib/device-logout-state'
+import { resumeDevicePush } from '@/lib/device-push-privacy'
 
 export type PushConnectionStatus =
   | 'unsupported'
@@ -36,18 +38,25 @@ async function getReadyRegistration(): Promise<ServiceWorkerRegistration> {
 async function createPushSubscription(
   registration: ServiceWorkerRegistration
 ): Promise<PushSubscription> {
-  return await registration.pushManager.subscribe({
+  if (isDeviceLogoutPending()) throw new Error('Device sign-out is pending')
+  const subscription = await registration.pushManager.subscribe({
     userVisibleOnly: true,
     applicationServerKey: urlBase64ToUint8Array(
       process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY!
     ),
   })
+  if (isDeviceLogoutPending()) {
+    await subscription.unsubscribe()
+    throw new Error('Device sign-out is pending')
+  }
+  return subscription
 }
 
 async function persistPushSubscription(
   subscription: PushSubscription,
   previousEndpoint?: string
 ): Promise<void> {
+  if (isDeviceLogoutPending()) throw new Error('Device sign-out is pending')
   const json = subscription.toJSON() as {
     endpoint?: string
     keys?: { p256dh?: string; auth?: string }
@@ -63,6 +72,7 @@ async function persistPushSubscription(
     auth: json.keys.auth,
     ...(previousEndpoint && previousEndpoint !== json.endpoint ? { previousEndpoint } : {}),
   })
+  await resumeDevicePush()
 }
 
 async function ensurePushSubscription(): Promise<PushConnectionStatus> {
@@ -93,6 +103,7 @@ async function createAndPersistReplacement(
 }
 
 function ensurePushSubscriptionShared(): Promise<PushConnectionStatus> {
+  if (isDeviceLogoutPending()) return Promise.resolve('blocked')
   if (syncInFlight) return syncInFlight
 
   syncInFlight = ensurePushSubscription().finally(() => {
@@ -112,6 +123,7 @@ export async function syncPushSubscriptionIfGranted(): Promise<PushConnectionSta
 }
 
 export async function registerPushSubscription(): Promise<PushConnectionStatus> {
+  if (isDeviceLogoutPending()) return 'blocked'
   const unsupported = getUnsupportedStatus()
   if (unsupported) return unsupported
 
@@ -127,6 +139,7 @@ export async function registerPushSubscription(): Promise<PushConnectionStatus> 
 }
 
 export async function repairPushSubscription(): Promise<PushConnectionStatus> {
+  if (isDeviceLogoutPending()) return 'blocked'
   const unsupported = getUnsupportedStatus()
   if (unsupported) return unsupported
 

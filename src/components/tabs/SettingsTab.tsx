@@ -1,7 +1,6 @@
 'use client'
 
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { useRouter } from 'next/navigation'
 import { useTheme } from 'next-themes'
 import {
   LogOut, Share2, Check, UsersRound, Pencil, X,
@@ -10,7 +9,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { useModalFocus } from '@/hooks/useModalFocus'
-import { supabase } from '@/lib/supabase'
+import { setDeviceLogoutPending } from '@/lib/device-logout-state'
 import {
   getFamilyInfo,
   getFamilyMembers,
@@ -100,7 +99,6 @@ function LinkRow({ label, icon, value, onClick, target, dot }: {
 }
 
 export function SettingsTab({ onFamilyJoined, preferences, updatePreferences, user, familyId, appRole, isInitializing }: Props) {
-  const router = useRouter()
   const { theme = 'system', setTheme } = useTheme()
   const logoutTitleId = useId()
 
@@ -403,10 +401,9 @@ export function SettingsTab({ onFamilyJoined, preferences, updatePreferences, us
     }
   }
 
-  const handleLogout = async () => {
+  const handleLogout = () => {
     setShowLogoutConfirm(false)
-    await supabase.auth.signOut()
-    router.replace('/login')
+    setDeviceLogoutPending(true)
   }
 
   if (isInitializing) {
@@ -762,7 +759,7 @@ export function SettingsTab({ onFamilyJoined, preferences, updatePreferences, us
           <div className="absolute inset-0 bg-black/40" onClick={closeLogout} />
           <div className="relative bg-stone-50 dark:bg-stone-900 rounded-2xl w-full sm:max-w-xs p-6 shadow-xl">
             <p id={logoutTitleId} className="font-semibold text-stone-800 dark:text-stone-100 mb-1">로그아웃</p>
-            <p className="text-sm text-stone-600 dark:text-stone-400 mb-6">정말 로그아웃 하시겠어요?</p>
+            <p className="text-sm text-stone-600 dark:text-stone-400 mb-6">이 기기에서 로그아웃할까요? 다른 기기의 로그인과 알림은 그대로 유지돼요.</p>
             <div className="flex gap-3">
               <button
                 data-autofocus

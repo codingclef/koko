@@ -14,6 +14,7 @@ describe('push service worker', () => {
   const showNotification = jest.fn().mockResolvedValue(undefined)
   const skipWaiting = jest.fn().mockResolvedValue(undefined)
   const claim = jest.fn().mockResolvedValue(undefined)
+  const matchPrivacy = jest.fn()
 
   beforeAll(() => {
     const source = readFileSync(join(process.cwd(), 'public/sw.js'), 'utf8')
@@ -31,11 +32,12 @@ describe('push service worker', () => {
       openWindow: jest.fn().mockResolvedValue(undefined),
     }
 
-    new Function('self', 'clients', source)(workerSelf, workerClients)
+    new Function('self', 'clients', 'caches', source)(workerSelf, workerClients, { match: matchPrivacy })
   })
 
   beforeEach(() => {
     jest.clearAllMocks()
+    matchPrivacy.mockReset().mockResolvedValue(undefined)
   })
 
   it('새 서비스 워커를 즉시 활성화한다', async () => {
@@ -63,6 +65,17 @@ describe('push service worker', () => {
       '새 일정',
       expect.not.objectContaining({ tag: expect.anything() })
     )
+  })
+
+  it('로그아웃이 보인 기기에는 알림 내용을 표시하지 않는다', async () => {
+    matchPrivacy.mockResolvedValueOnce(new Response('1'))
+    let pushWork: Promise<unknown> = Promise.resolve()
+    listeners.push({
+      data: { json: () => ({ title: '테스트 일정' }) },
+      waitUntil: (promise) => { pushWork = promise },
+    })
+    await pushWork
+    expect(showNotification).not.toHaveBeenCalled()
   })
 
   it('명시한 tag는 일일 요약처럼 교체가 필요한 알림에 유지한다', async () => {
