@@ -910,24 +910,32 @@ describe('칩 variant', () => {
     expect(timedChip.style.getPropertyValue('--calendar-label-color')).toBe('#e79f75')
   })
 
-  it('같은 날의 종일·시간 일정 칩만 가운데 정렬한다', () => {
+  it('같은 날의 종일·시간 일정 칩을 가운데 정렬한다', () => {
     const allDay = makeEvent({ id: 'a1', title: '휴가', is_all_day: true })
     const timed = makeEvent({ id: 'a2', title: 'ランチ', is_all_day: false })
-    const holidays = [{ date: '2025-06-06', localName: '현충일', countryCode: 'KR' }]
-    render(<CalendarGrid {...defaultProps} events={[allDay, timed]} holidays={holidays} />)
+    render(<CalendarGrid {...defaultProps} events={[allDay, timed]} />)
     for (const title of ['휴가', 'ランチ']) {
       const chip = screen.getByRole('button', { name: title })
       expect(chip).toHaveClass('text-center', 'text-[10px]', 'text-clip', 'whitespace-nowrap')
       expect(chip).toHaveAttribute('title', title)
     }
-    expect(screen.getByText('현충일')).not.toHaveClass('text-center')
   })
 
-  it('공휴일 칩은 red 대비 색상을 사용한다', () => {
-    const holidays = [{ date: '2025-06-06', localName: '현충일', countryCode: 'KR' }]
+  it('같은 날 여러 공휴일 칩을 기존 색상·크기와 말줄임표를 유지하며 가운데 정렬한다', () => {
+    const holidays = [
+      { date: '2025-06-06', localName: '현충일', countryCode: 'KR' },
+      { date: '2025-06-06', localName: '振替休日（スポーツの日）', countryCode: 'JP' },
+    ]
     render(<CalendarGrid {...defaultProps} holidays={holidays} />)
-    const chip = screen.getByText('현충일')
-    expect(chip).toHaveClass('bg-red-200', 'text-red-950', 'dark:bg-red-900', 'dark:text-red-100')
+    for (const { localName } of holidays) {
+      const chip = screen.getByText(localName)
+      expect(chip).toHaveClass(
+        'text-center', 'truncate', 'h-[17px]', 'text-[11px]',
+        'bg-red-200', 'text-red-950', 'dark:bg-red-900', 'dark:text-red-100'
+      )
+      expect(screen.queryByRole('button', { name: localName })).not.toBeInTheDocument()
+    }
+    expect(screen.getByText(holidays[0].localName).nextElementSibling).toHaveTextContent(holidays[1].localName)
   })
 
   it('긴 제목의 timed 칩은 10px 한 줄로 표시하고 넘친 부분만 자른다', () => {
