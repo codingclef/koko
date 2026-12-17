@@ -18,19 +18,37 @@ export const LABEL_COLORS = [
   '#6b7280', // gray
 ]
 
-export const LABEL_COLOR_NAMES: Record<string, string> = {
-  '#f97316': '주황색',
-  '#3b82f6': '파란색',
-  '#22c55e': '초록색',
-  '#a855f7': '보라색',
-  '#ec4899': '분홍색',
-  '#14b8a6': '청록색',
-  '#ef4444': '빨간색',
-  '#eab308': '노란색',
-  '#10b981': '에메랄드',
-  '#06b6d4': '하늘색',
-  '#f59e0b': '호박색',
-  '#6b7280': '회색',
+// Event-label storage keys stay unchanged. This palette affects only explicit
+// labels, not calendars or reminder groups that use some of the same keys.
+const EVENT_LABEL_PALETTE: Record<string, { name: string; color: string }> = {
+  '#f97316': { name: '살구색', color: '#e79f75' },
+  '#3b82f6': { name: '연한 파랑', color: '#789be5' },
+  '#22c55e': { name: '연두색', color: '#a2c46b' },
+  '#a855f7': { name: '라벤더', color: '#b491de' },
+  '#ec4899': { name: '장밋빛 분홍', color: '#e88cae' },
+  '#14b8a6': { name: '연한 청록', color: '#53a8b3' },
+  '#ef4444': { name: '산호색', color: '#e9796b' },
+  '#eab308': { name: '레몬색', color: '#edd26f' },
+  '#10b981': { name: '비취색', color: '#50b58b' },
+  '#06b6d4': { name: '연한 하늘색', color: '#7dc7ed' },
+  '#f59e0b': { name: '꿀색', color: '#d19a3f' },
+  '#6b7280': { name: '연한 회청색', color: '#949ca9' },
+}
+
+export const LABEL_COLOR_NAMES: Record<string, string> = Object.fromEntries(
+  Object.entries(EVENT_LABEL_PALETTE).map(([key, { name }]) => [key, name])
+)
+
+export function toEventLabelDisplayColor(color: string): string {
+  return EVENT_LABEL_PALETTE[color]?.color ?? color
+}
+
+export function resolveEventDisplayColor(
+  labelColor: string | null,
+  calendarColor?: string | null,
+): string | undefined {
+  if (labelColor) return toEventLabelDisplayColor(labelColor)
+  return calendarColor ? toDisplayColor(calendarColor) : undefined
 }
 
 // Stored hex values are identifiers; display uses desaturated variants for calm UI.

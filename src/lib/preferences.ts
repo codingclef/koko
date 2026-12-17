@@ -8,6 +8,8 @@ export const APP_THEMES = [
   { key: 'rose',      label: '로즈',     color: '#fb7185' },
   { key: 'violet',    label: '바이올렛', color: '#a78bfa' },
   { key: 'denim',     label: '데님',     color: '#818cf8' },
+  { key: 'celadon',   label: '청자',     color: '#73bba3' },
+  { key: 'mulberry',  label: '오디',     color: '#cf82ad' },
 ] as const
 
 export type AppTheme = typeof APP_THEMES[number]['key']

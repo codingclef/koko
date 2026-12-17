@@ -34,7 +34,7 @@ import {
   splitSegmentsByHolidayOffsets,
   type CalendarDayCell as DayCell,
 } from '@/lib/calendar-grid'
-import { getSolidLabelInk, toDisplayColor } from '@/lib/label-colors'
+import { getSolidLabelInk, resolveEventDisplayColor } from '@/lib/label-colors'
 import type { Holiday } from '@/types/holidays'
 
 const DOW = ['일', '월', '화', '수', '목', '금', '토']
@@ -265,9 +265,8 @@ export function CalendarGrid({
   }, [singleDayEvents])
 
   const getEventColor = (event: CalendarEvent): string => {
-    if (event.label_color) return toDisplayColor(event.label_color)
     const calColor = event.calendar_id ? calendarMap.get(event.calendar_id)?.color : null
-    return calColor ? toDisplayColor(calColor) : '#94a3b8'
+    return resolveEventDisplayColor(event.label_color, calColor) ?? '#94a3b8'
   }
 
   const lunarDateMap = useMemo(() => {

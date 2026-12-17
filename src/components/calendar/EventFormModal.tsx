@@ -1,17 +1,15 @@
 'use client'
 
-import { useState, useRef, useEffect, useLayoutEffect } from 'react'
+import { useState, useId, useRef, useEffect, useLayoutEffect } from 'react'
 import { useModalFocus } from '@/hooks/useModalFocus'
 import { X, Bell, RefreshCw, Check, Tag, CalendarDays, Clock3, ChevronRight, AlignLeft, Trash2 } from 'lucide-react'
 import {
   getEventSuggestions,
-  LABEL_COLORS,
-  LABEL_COLOR_NAMES,
   type Calendar,
   type CalendarEvent,
   type EventSuggestion,
 } from '@/lib/calendar'
-import { toDisplayColor } from '@/lib/label-colors'
+import { LABEL_COLORS, LABEL_COLOR_NAMES, toDisplayColor, toEventLabelDisplayColor } from '@/lib/label-colors'
 import { EventDatePicker } from './EventDatePicker'
 import { TimeWheelPicker } from './TimeWheelPicker'
 import { EventReminderPicker } from './EventReminderPicker'
@@ -202,6 +200,8 @@ export function EventFormModal({
         )
   )
   const [labelPickerOpen, setLabelPickerOpen] = useState(false)
+  const labelPickerId = useId()
+  const labelPickerTrigger = useRef<HTMLButtonElement>(null)
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
   const [dateError, setDateError] = useState<string | null>(null)
@@ -341,8 +341,18 @@ export function EventFormModal({
     else closeForm()
   }
 
+  const closeLabelPicker = () => {
+    setLabelPickerOpen(false)
+    labelPickerTrigger.current?.focus({ preventScroll: true })
+  }
+  const selectLabelColor = (color: string | null) => {
+    labelColorTouchedRef.current = true
+    setLabelColor(color)
+    closeLabelPicker()
+  }
+
   const formRef = useModalFocus(() => {
-    if (labelPickerOpen) setLabelPickerOpen(false)
+    if (labelPickerOpen) closeLabelPicker()
     else if (activeTimePicker) setActiveTimePicker(null)
     else handleClose()
   })
@@ -826,8 +836,10 @@ export function EventFormModal({
           {/* 라벨 색상 */}
           <button
             type="button"
+            ref={labelPickerTrigger}
             onClick={() => setLabelPickerOpen((v) => !v)}
             aria-expanded={labelPickerOpen}
+            aria-controls={labelPickerOpen ? labelPickerId : undefined}
             className="grid min-h-14 w-full grid-cols-[3.25rem_1fr_auto] items-center border-b border-stone-200/70 text-left dark:border-stone-900 sm:min-h-16 sm:grid-cols-[4.5rem_1fr_auto]"
           >
             <div className="flex justify-center text-stone-600 dark:text-stone-400">
@@ -839,7 +851,7 @@ export function EventFormModal({
                 <>
                   <span
                     className="h-5 w-5 rounded-full shrink-0 sm:h-6 sm:w-6"
-                    style={{ backgroundColor: toDisplayColor(labelColor) }}
+                    style={{ backgroundColor: toEventLabelDisplayColor(labelColor) }}
                   />
                   <span className="text-sm font-semibold text-stone-600 dark:text-stone-400">
                     {LABEL_COLOR_NAMES[labelColor] ?? labelColor}
@@ -855,45 +867,38 @@ export function EventFormModal({
           </button>
 
           {labelPickerOpen && (
-            <div className="border-b border-stone-200/70 px-6 py-4 dark:border-stone-900">
-              <div className="flex flex-wrap gap-3 pl-[3.25rem]">
-                <button
-                  type="button"
-                  onClick={() => {
-                    labelColorTouchedRef.current = true
-                    setLabelColor(null)
-                    setLabelPickerOpen(false)
-                  }}
-                  className={`w-9 h-9 rounded-full border-2 flex items-center justify-center transition-colors ${
-                    labelColor === null
-                      ? 'border-stone-400 dark:border-stone-300'
-                      : 'border-stone-200 dark:border-stone-700'
-                  } bg-gradient-to-br from-stone-200 to-stone-400 dark:from-stone-600 dark:to-stone-800`}
-                  title="캘린더 색상 사용"
-                  aria-pressed={labelColor === null}
-                >
-                  {labelColor === null && <Check size={16} className="text-stone-950 dark:text-white" strokeWidth={2.5} />}
-                </button>
+            <div id={labelPickerId} className="border-b border-stone-200/70 px-6 py-4 dark:border-stone-900">
+              <button
+                type="button"
+                onClick={() => selectLabelColor(null)}
+                className="flex min-h-11 items-center gap-2 rounded-md text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-700 dark:focus-visible:outline-accent-300"
+                title="캘린더 색상 사용"
+                aria-pressed={labelColor === null}
+              >
+                <span aria-hidden="true" className={`flex size-5 shrink-0 items-center justify-center rounded-full border-2 bg-gradient-to-br from-stone-200 to-stone-400 dark:from-stone-600 dark:to-stone-800 ${
+                  labelColor === null ? 'border-stone-600 dark:border-stone-300' : 'border-stone-200 dark:border-stone-700'
+                }`}>
+                  {labelColor === null && <Check size={12} className="text-stone-950 dark:text-white" strokeWidth={2.5} />}
+                </span>
+                캘린더 색상 사용
+              </button>
 
+              <div role="group" aria-label="라벨 색상" className="mt-2 grid grid-cols-4 min-[320px]:grid-cols-6">
                 {LABEL_COLORS.map((color) => (
                   <button
                     key={color}
                     type="button"
-                    onClick={() => {
-                      labelColorTouchedRef.current = true
-                      setLabelColor(color)
-                      setLabelPickerOpen(false)
-                    }}
-                    className={`w-9 h-9 rounded-full border-2 flex items-center justify-center transition-colors ${
-                      labelColor === color
-                        ? 'border-stone-800 dark:border-white scale-110'
-                        : 'border-transparent'
-                    }`}
-                    style={{ backgroundColor: toDisplayColor(color) }}
+                    onClick={() => selectLabelColor(color)}
+                    className="grid min-h-11 w-full place-items-center rounded-md focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent-700 dark:focus-visible:outline-accent-300"
                     title={LABEL_COLOR_NAMES[color]}
+                    aria-label={LABEL_COLOR_NAMES[color]}
                     aria-pressed={labelColor === color}
                   >
-                    {labelColor === color && <Check size={16} className="text-stone-950" strokeWidth={2.5} />}
+                    <span aria-hidden="true" className={`flex size-8 items-center justify-center rounded-full border-2 ${
+                      labelColor === color ? 'scale-110 border-stone-800 dark:border-white' : 'border-transparent'
+                    }`} style={{ backgroundColor: toEventLabelDisplayColor(color) }}>
+                      {labelColor === color && <Check size={16} className="text-stone-950" strokeWidth={2.5} />}
+                    </span>
                   </button>
                 ))}
               </div>
