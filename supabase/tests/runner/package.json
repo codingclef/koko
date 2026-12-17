@@ -1,0 +1,10 @@
+{
+  "name": "koko-db-fixtures",
+  "private": true,
+  "scripts": {
+    "test": "node reminder-group-access.mjs"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "0.4.2"
+  }
+}
