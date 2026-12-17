@@ -285,6 +285,10 @@ h1, h2, h3, h4, h5, h6 {
   --event-label-ink: var(--event-label-dark-ink);
 }
 
+.event-label-swatch-bordered {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--event-label-ink) 45%, transparent);
+}
+
 .no-scrollbar::-webkit-scrollbar {
   display: none;
 }

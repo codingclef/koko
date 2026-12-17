@@ -9,7 +9,7 @@ import {
   type CalendarEvent,
   type EventSuggestion,
 } from '@/lib/calendar'
-import { getVividEventLabelStyle, LABEL_COLORS, LABEL_COLOR_NAMES, toDisplayColor, toEventLabelDisplayColor } from '@/lib/label-colors'
+import { getVividEventLabelStyle, LABEL_COLORS, LABEL_COLOR_NAMES, toDisplayColor, toEventLabelDisplayColor, VIVID_LABEL_COLORS } from '@/lib/label-colors'
 import { EventDatePicker } from './EventDatePicker'
 import { TimeWheelPicker } from './TimeWheelPicker'
 import { EventReminderPicker } from './EventReminderPicker'
@@ -909,6 +909,33 @@ export function EventFormModal({
                       labelColor === color ? 'scale-110 border-stone-800 dark:border-white' : 'border-transparent'
                     }`} style={{ backgroundColor: toEventLabelDisplayColor(color) }}>
                       {labelColor === color && <Check size={16} className="text-stone-950" strokeWidth={2.5} />}
+                    </span>
+                  </button>
+                ))}
+              </div>
+
+              <p id={`${labelPickerId}-vivid`} className="mb-1 mt-4 border-t border-stone-200/70 pt-3 text-xs font-semibold text-stone-600 dark:border-stone-800 dark:text-stone-400">
+                선명한 색
+              </p>
+              <div role="group" aria-labelledby={`${labelPickerId}-vivid`} className="grid grid-cols-3 min-[320px]:grid-cols-6">
+                {VIVID_LABEL_COLORS.map((color) => (
+                  <button
+                    key={color}
+                    type="button"
+                    onClick={() => selectLabelColor(color)}
+                    className="flex min-h-14 min-w-0 flex-col items-center justify-center gap-1 rounded-md focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent-700 dark:focus-visible:outline-accent-300"
+                    title={LABEL_COLOR_NAMES[color]}
+                    aria-pressed={labelColor === color}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={`event-label-tone event-label-swatch-bordered flex size-8 items-center justify-center rounded-full ${labelColor === color ? 'outline-2 outline-offset-2 outline-stone-950 dark:outline-white' : ''}`}
+                      style={getVividEventLabelStyle(color)}
+                    >
+                      {labelColor === color && <Check size={16} strokeWidth={2.5} />}
+                    </span>
+                    <span className="whitespace-nowrap text-[11px] font-medium leading-4 text-stone-900 dark:text-stone-100">
+                      {LABEL_COLOR_NAMES[color]}
                     </span>
                   </button>
                 ))}

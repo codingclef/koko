@@ -1364,7 +1364,7 @@ describe('라벨 색상', () => {
     )
   })
 
-  it('새 색을 고르는 영역 없이 기존에 저장한 선명한 기본값을 그대로 저장한다', async () => {
+  it('선명한 6색을 따로 표시하고 캘린더 기본값 및 새 라벨을 보존한다', async () => {
     render(
       <EventFormModal
         {...defaultProps}
@@ -1375,12 +1375,15 @@ describe('라벨 색상', () => {
     const toggle = screen.getByRole('button', { name: /^라벨/ })
     expect(toggle).toHaveTextContent('코발트')
     fireEvent.click(toggle)
-    expect(screen.getByRole('group', { name: '기본색' })).toBeInTheDocument()
-    expect(screen.queryByRole('group', { name: '선명한 색' })).not.toBeInTheDocument()
-    fireEvent.click(toggle)
-    fireEvent.change(screen.getByPlaceholderText('제목'), { target: { value: '기존 라벨' } })
+    const vivid = screen.getByRole('group', { name: '선명한 색' })
+    expect(within(vivid).getAllByRole('button')).toHaveLength(6)
+    expect(within(vivid).getByRole('button', { name: '코발트' })).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(within(vivid).getByRole('button', { name: '핫핑크' }))
+    expect(toggle).toHaveTextContent('핫핑크')
+    expect(toggle).toHaveFocus()
+    fireEvent.change(screen.getByPlaceholderText('제목'), { target: { value: '새 라벨' } })
     await act(async () => { fireEvent.click(screen.getByText('저장')) })
-    expect(defaultProps.onSave).toHaveBeenCalledWith(expect.objectContaining({ labelColor: '#a4c7ff' }))
+    expect(defaultProps.onSave).toHaveBeenCalledWith(expect.objectContaining({ labelColor: '#ffaccf' }))
   })
 
   it('저장 시 onSave에 labelColor가 포함된다', async () => {
