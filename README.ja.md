@@ -97,17 +97,17 @@ supabase/
 
 ## 主要ファイル
 
-- [`src/components/TabsShell.tsx`](/Users/codingclef/workspace_codex/koko/src/components/TabsShell.tsx): keep-alive アプリシェル
-- [`src/components/tabs/CalendarTab.tsx`](/Users/codingclef/workspace_codex/koko/src/components/tabs/CalendarTab.tsx): カレンダー実行コンテナ
-- [`src/components/tabs/ReminderTab.tsx`](/Users/codingclef/workspace_codex/koko/src/components/tabs/ReminderTab.tsx): 買い物一覧コンテナ
-- [`src/components/tabs/SettingsTab.tsx`](/Users/codingclef/workspace_codex/koko/src/components/tabs/SettingsTab.tsx): 設定と家族アクション
-- [`src/hooks/useRealtimeSync.ts`](/Users/codingclef/workspace_codex/koko/src/hooks/useRealtimeSync.ts): 共通broadcast購読パターン
-- [`src/app/api/family/me/route.ts`](/Users/codingclef/workspace_codex/koko/src/app/api/family/me/route.ts): 現在の家族とアプリロール取得
-- [`src/app/api/family/create/route.ts`](/Users/codingclef/workspace_codex/koko/src/app/api/family/create/route.ts): 明示的な家族作成
-- [`src/app/api/family/join/route.ts`](/Users/codingclef/workspace_codex/koko/src/app/api/family/join/route.ts): 招待コードによる家族参加
-- [`src/app/api/cron/send-reminders/route.ts`](/Users/codingclef/workspace_codex/koko/src/app/api/cron/send-reminders/route.ts): 定期リマインダー送信
-- [`src/app/api/cron/daily-digest/route.ts`](/Users/codingclef/workspace_codex/koko/src/app/api/cron/daily-digest/route.ts): 日次予定ダイジェスト送信
-- [`src/app/api/cron/cleanup-reminders/route.ts`](/Users/codingclef/workspace_codex/koko/src/app/api/cron/cleanup-reminders/route.ts): 送信済みリマインダー削除
+- [`src/components/TabsShell.tsx`](src/components/TabsShell.tsx): keep-alive アプリシェル
+- [`src/components/tabs/CalendarTab.tsx`](src/components/tabs/CalendarTab.tsx): カレンダー実行コンテナ
+- [`src/components/tabs/ReminderTab.tsx`](src/components/tabs/ReminderTab.tsx): 買い物一覧コンテナ
+- [`src/components/tabs/SettingsTab.tsx`](src/components/tabs/SettingsTab.tsx): 設定と家族アクション
+- [`src/hooks/useRealtimeSync.ts`](src/hooks/useRealtimeSync.ts): 共通broadcast購読パターン
+- [`src/app/api/family/me/route.ts`](src/app/api/family/me/route.ts): 現在の家族とアプリロール取得
+- [`src/app/api/family/create/route.ts`](src/app/api/family/create/route.ts): 明示的な家族作成
+- [`src/app/api/family/join/route.ts`](src/app/api/family/join/route.ts): 招待コードによる家族参加
+- [`src/app/api/cron/send-reminders/route.ts`](src/app/api/cron/send-reminders/route.ts): 定期リマインダー送信
+- [`src/app/api/cron/daily-digest/route.ts`](src/app/api/cron/daily-digest/route.ts): 日次予定ダイジェスト送信
+- [`src/app/api/cron/cleanup-reminders/route.ts`](src/app/api/cron/cleanup-reminders/route.ts): 送信済みリマインダー削除
 
 ## 環境変数
 

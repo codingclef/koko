@@ -97,17 +97,17 @@ Start with these repo docs when changing the project:
 
 ## Key Directories
 
-- [`src/components/TabsShell.tsx`](/Users/codingclef/workspace_codex/koko/src/components/TabsShell.tsx): keep-alive app shell
-- [`src/components/tabs/CalendarTab.tsx`](/Users/codingclef/workspace_codex/koko/src/components/tabs/CalendarTab.tsx): calendar runtime container
-- [`src/components/tabs/ReminderTab.tsx`](/Users/codingclef/workspace_codex/koko/src/components/tabs/ReminderTab.tsx): reminder overview container
-- [`src/components/tabs/SettingsTab.tsx`](/Users/codingclef/workspace_codex/koko/src/components/tabs/SettingsTab.tsx): settings and family actions
-- [`src/hooks/useRealtimeSync.ts`](/Users/codingclef/workspace_codex/koko/src/hooks/useRealtimeSync.ts): shared broadcast subscription pattern
-- [`src/app/api/family/me/route.ts`](/Users/codingclef/workspace_codex/koko/src/app/api/family/me/route.ts): current family and app role lookup
-- [`src/app/api/family/create/route.ts`](/Users/codingclef/workspace_codex/koko/src/app/api/family/create/route.ts): explicit family creation
-- [`src/app/api/family/join/route.ts`](/Users/codingclef/workspace_codex/koko/src/app/api/family/join/route.ts): invite-based family join
-- [`src/app/api/cron/send-reminders/route.ts`](/Users/codingclef/workspace_codex/koko/src/app/api/cron/send-reminders/route.ts): scheduled reminder delivery
-- [`src/app/api/cron/daily-digest/route.ts`](/Users/codingclef/workspace_codex/koko/src/app/api/cron/daily-digest/route.ts): daily schedule digest delivery
-- [`src/app/api/cron/cleanup-reminders/route.ts`](/Users/codingclef/workspace_codex/koko/src/app/api/cron/cleanup-reminders/route.ts): sent reminder cleanup
+- [`src/components/TabsShell.tsx`](src/components/TabsShell.tsx): keep-alive app shell
+- [`src/components/tabs/CalendarTab.tsx`](src/components/tabs/CalendarTab.tsx): calendar runtime container
+- [`src/components/tabs/ReminderTab.tsx`](src/components/tabs/ReminderTab.tsx): reminder overview container
+- [`src/components/tabs/SettingsTab.tsx`](src/components/tabs/SettingsTab.tsx): settings and family actions
+- [`src/hooks/useRealtimeSync.ts`](src/hooks/useRealtimeSync.ts): shared broadcast subscription pattern
+- [`src/app/api/family/me/route.ts`](src/app/api/family/me/route.ts): current family and app role lookup
+- [`src/app/api/family/create/route.ts`](src/app/api/family/create/route.ts): explicit family creation
+- [`src/app/api/family/join/route.ts`](src/app/api/family/join/route.ts): invite-based family join
+- [`src/app/api/cron/send-reminders/route.ts`](src/app/api/cron/send-reminders/route.ts): scheduled reminder delivery
+- [`src/app/api/cron/daily-digest/route.ts`](src/app/api/cron/daily-digest/route.ts): daily schedule digest delivery
+- [`src/app/api/cron/cleanup-reminders/route.ts`](src/app/api/cron/cleanup-reminders/route.ts): sent reminder cleanup
 
 ## Environment Variables
 
