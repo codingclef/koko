@@ -143,7 +143,7 @@ function DraggableEventChip({
       title={event.title}
       data-event-id={event.id}
       data-draggable={!disabled}
-      className={`relative z-10 block h-[17px] w-full select-none truncate rounded-sm px-0.5 text-left text-[11px] font-medium leading-[17px] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent-700 dark:focus-visible:outline-accent-300${event.is_all_day ? '' : ' calendar-tinted-label'}${isDragging ? ' opacity-30' : ''}`}
+      className={`relative z-10 block h-[17px] w-full select-none overflow-hidden text-clip whitespace-nowrap rounded-sm px-0.5 text-left text-[10px] font-medium leading-[17px] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent-700 dark:focus-visible:outline-accent-300${event.is_all_day ? '' : ' calendar-tinted-label'}${isDragging ? ' opacity-30' : ''}`}
       style={{ ...getChipStyle(event.is_all_day, color), WebkitTouchCallout: 'none' }}
       onContextMenu={(event) => {
         if (!disabled) event.preventDefault()
@@ -632,7 +632,7 @@ export function CalendarGrid({
                           segmentStart={row[seg.colStart].date}
                           segmentDayCount={seg.colSpan}
                           disabled={Boolean(seg.event.series_id) || Boolean(movingEventId)}
-                          className="w-full h-full flex items-center justify-center gap-0.5 text-[11px] font-medium overflow-hidden whitespace-nowrap pointer-events-auto focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-stone-950 dark:focus-visible:outline-white"
+                          className="w-full h-full flex items-center justify-center gap-0.5 text-[10px] font-medium overflow-hidden whitespace-nowrap pointer-events-auto focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-stone-950 dark:focus-visible:outline-white"
                           style={{
                             ...getChipStyle(true, color),
                             borderRadius,
@@ -642,7 +642,7 @@ export function CalendarGrid({
                           onClick={() => handleChipClick(seg.event, dateOnly(new Date(seg.event.start_at)))}
                         >
                           {seg.showLeadingContinuation && <span aria-hidden="true" className="shrink-0 opacity-70">‹</span>}
-                          <span className="min-w-0 truncate">{seg.event.title}</span>
+                          <span className="min-w-0 overflow-hidden text-clip whitespace-nowrap">{seg.event.title}</span>
                           {seg.showTrailingContinuation && <span aria-hidden="true" className="shrink-0 opacity-70">›</span>}
                         </DraggableMultiDaySegment>
                       </div>

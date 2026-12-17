@@ -917,13 +917,24 @@ describe('칩 variant', () => {
     expect(chip).toHaveClass('bg-red-200', 'text-red-950', 'dark:bg-red-900', 'dark:text-red-100')
   })
 
-  it('긴 제목의 timed 칩은 말줄임으로 표시한다', () => {
+  it('긴 제목의 timed 칩은 10px 한 줄로 표시하고 넘친 부분만 자른다', () => {
     const event = makeEvent({ is_all_day: false, title: '제목이매우긴시간지정일정입니다넘치면어떻게되나요' })
     render(<CalendarGrid {...defaultProps} events={[event]} />)
     const chip = screen.getByText('제목이매우긴시간지정일정입니다넘치면어떻게되나요')
-    expect(chip).toHaveClass('truncate')
+    expect(chip).toHaveClass('text-[10px]', 'text-clip', 'whitespace-nowrap', 'overflow-hidden')
+    expect(chip).not.toHaveClass('truncate')
     expect(chip).toHaveAttribute('title', chip.textContent)
   })
+  it('여러 날 일정 제목도 10px 한 줄 자르기를 사용하며 접근 가능한 원문은 유지한다', () => {
+    const title = '家族旅行 오사카 family trip'
+    const event = makeEvent({ is_all_day: true, start_at: '2025-06-10T00:00:00+09:00', end_at: '2025-06-12T00:00:00+09:00', title })
+    render(<CalendarGrid {...defaultProps} events={[event]} />)
+    const chip = screen.getByRole('button', { name: title })
+    expect(chip).toHaveClass('text-[10px]')
+    expect(chip).toHaveAttribute('data-multi-day', 'true')
+    expect(screen.getByText(title)).toHaveClass('text-clip', 'overflow-hidden', 'whitespace-nowrap')
+  })
+
 })
 
 // ── 공휴일·이벤트 칩 간격 ────────────────────────────────────

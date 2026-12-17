@@ -1,13 +1,13 @@
 import { render, screen, fireEvent, act, within } from '@testing-library/react'
 import { SettingsTab } from '@/components/tabs/SettingsTab'
-import { getFamilyInfo, getFamilyMembers } from '@/lib/family'
+import { getFamilyInfo, getFamilyMembers, updateMyDisplayName, updateFamilyName } from '@/lib/family'
 import {
   registerPushSubscription,
   repairPushSubscription,
   syncPushSubscriptionIfGranted,
 } from '@/lib/push'
 import { supabase } from '@/lib/supabase'
-import { DEFAULT_THEME } from '@/lib/preferences'
+import { DEFAULT_THEME, type UserPreferences } from '@/lib/preferences'
 import { useTheme } from 'next-themes'
 import type { User } from '@supabase/supabase-js'
 import packageInfo from '../../../package.json'
@@ -22,6 +22,7 @@ jest.mock('@/lib/family', () => ({
   getFamilyMembers: jest.fn().mockResolvedValue([]),
   getMyFamilyMember: jest.fn().mockResolvedValue({ display_name: '테스트' }),
   updateMyDisplayName: jest.fn(),
+  updateFamilyName: jest.fn(),
 }))
 jest.mock('@/lib/push', () => ({
   registerPushSubscription: jest.fn().mockResolvedValue('connected'),
@@ -54,10 +55,9 @@ beforeEach(() => {
   })
 })
 
-// 앱 서브뷰로 이동하는 헬퍼
-async function navigateToApp() {
+async function navigateToSettingsDetail(name: RegExp) {
   await act(async () => { render(<SettingsTab {...defaultProps} />) })
-  await act(async () => { fireEvent.click(screen.getByRole('button', { name: /앱/ })) })
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name })) })
 }
 
 // 계정 서브뷰로 이동하는 헬퍼
@@ -82,10 +82,11 @@ describe('SettingsTab 메인 화면', () => {
 
   it('4개 카테고리 메뉴가 표시된다', async () => {
     await act(async () => { render(<SettingsTab {...defaultProps} />) })
-    expect(screen.getByText('계정')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /계정/ })).toBeInTheDocument()
     expect(screen.getByText('가족')).toBeInTheDocument()
     expect(screen.getByText('캘린더')).toBeInTheDocument()
-    expect(screen.getByText('앱')).toBeInTheDocument()
+    expect(screen.getByText('알림')).toBeInTheDocument()
+    expect(screen.getByText('화면 및 테마')).toBeInTheDocument()
   })
 
   it('상단 사용자 요약에 이메일이 표시된다', async () => {
@@ -96,16 +97,16 @@ describe('SettingsTab 메인 화면', () => {
   it('가족 메뉴에 가족 이름 서브타이틀이 표시된다', async () => {
     await act(async () => { render(<SettingsTab {...defaultProps} />) })
     await act(async () => {})
-    expect(screen.getByText('우리 가족')).toBeInTheDocument()
+    expect(screen.getByText(/^우리 가족/)).toBeInTheDocument()
   })
 
   it('계정과 환경 설정 메뉴를 명확한 그룹과 아이콘으로 구분한다', async () => {
     await act(async () => { render(<SettingsTab {...defaultProps} />) })
 
-    expect(screen.getByRole('heading', { name: '나와 가족' })).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: '화면 및 알림' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: '캘린더' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: '앱 환경' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /계정/ }).querySelector('svg')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /캘린더/ }).querySelector('svg')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /공휴일/ }).querySelector('svg')).toBeInTheDocument()
   })
 
   it('캘린더와 앱 메뉴에 현재 설정 요약을 표시한다', async () => {
@@ -126,8 +127,9 @@ describe('SettingsTab 메인 화면', () => {
       )
     })
 
-    expect(screen.getByText('휴일 2개 국가 · 음력 표시')).toBeInTheDocument()
-    expect(screen.getByText('알림 및 테마 · 탠저린')).toBeInTheDocument()
+    expect(screen.getByText('한국 · 일본')).toBeInTheDocument()
+    expect(screen.getByRole('switch', { name: '음력 표시' })).toBeChecked()
+    expect(screen.getByText('시스템 · 탠저린')).toBeInTheDocument()
   })
 
   it('메인 뷰는 max-w 제약 없이 풀 너비 컨테이너를 사용한다', async () => {
@@ -162,7 +164,7 @@ describe('SettingsTab 앱 서브뷰 — 알림', () => {
       value: { permission: 'default', requestPermission: jest.fn().mockResolvedValue('granted') },
       configurable: true,
     })
-    await navigateToApp()
+    await navigateToSettingsDetail(/^알림 /)
     expect(screen.getByText('알림 허용하기')).toBeInTheDocument()
     const container = screen.getByTestId('settings-subview-container')
     expect(container).toBeInTheDocument()
@@ -171,12 +173,12 @@ describe('SettingsTab 앱 서브뷰 — 알림', () => {
   })
 
   it('현재 앱 버전을 표시한다', async () => {
-    await navigateToApp()
-    expect(screen.getByText(`버전 ${packageInfo.version}`)).toBeInTheDocument()
+    await act(async () => { render(<SettingsTab {...defaultProps} />) })
+    expect(screen.getByText(`Koko ${packageInfo.version}`)).toBeInTheDocument()
   })
 
   it('화면 테마를 시스템, 밝게, 어둡게 중에서 선택한다', async () => {
-    await navigateToApp()
+    await navigateToSettingsDetail(/^화면 및 테마 /)
 
     expect(screen.getByRole('button', { name: '시스템' })).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByRole('button', { name: '밝게' })).toHaveAttribute('aria-pressed', 'false')
@@ -186,7 +188,7 @@ describe('SettingsTab 앱 서브뷰 — 알림', () => {
   })
 
   it('테마 색상 6개 중 현재 선택을 표시하고 변경한 키를 저장한다', async () => {
-    await navigateToApp()
+    await navigateToSettingsDetail(/^화면 및 테마 /)
     const colors = within(screen.getByRole('group', { name: '테마 색상' }))
     expect(colors.getAllByRole('button')).toHaveLength(6)
     expect(colors.getByRole('button', { pressed: true })).toHaveAccessibleName('탠저린')
@@ -200,8 +202,8 @@ describe('SettingsTab 앱 서브뷰 — 알림', () => {
       value: { permission: 'granted' },
       configurable: true,
     })
-    await navigateToApp()
-    expect(await screen.findByText('알림이 연결되어 있습니다')).toBeInTheDocument()
+    await navigateToSettingsDetail(/^알림 /)
+    expect(await screen.findByText('연결됨')).toBeInTheDocument()
     expect(syncPushSubscriptionIfGranted).toHaveBeenCalledTimes(1)
     expect(screen.getByRole('button', { name: '알림 다시 연결' })).toBeInTheDocument()
   })
@@ -211,8 +213,8 @@ describe('SettingsTab 앱 서브뷰 — 알림', () => {
       value: { permission: 'denied' },
       configurable: true,
     })
-    await navigateToApp()
-    expect(screen.getByText('알림이 차단되어 있습니다')).toBeInTheDocument()
+    await navigateToSettingsDetail(/^알림 /)
+    expect(screen.getByText('알림이 차단되어 있어요. 기기 또는 브라우저 설정에서 알림 권한을 변경해 주세요.')).toBeInTheDocument()
   })
 
   it('"알림 허용하기" 버튼 클릭 시 registerPushSubscription이 호출된다', async () => {
@@ -220,7 +222,7 @@ describe('SettingsTab 앱 서브뷰 — 알림', () => {
       value: { permission: 'default', requestPermission: jest.fn().mockResolvedValue('granted') },
       configurable: true,
     })
-    await navigateToApp()
+    await navigateToSettingsDetail(/^알림 /)
     await act(async () => { fireEvent.click(screen.getByText('알림 허용하기')) })
     expect(registerPushSubscription).toHaveBeenCalled()
   })
@@ -230,15 +232,15 @@ describe('SettingsTab 앱 서브뷰 — 알림', () => {
       value: { permission: 'granted' },
       configurable: true,
     })
-    await navigateToApp()
-    await screen.findByText('알림이 연결되어 있습니다')
+    await navigateToSettingsDetail(/^알림 /)
+    await screen.findByText('연결됨')
 
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: '알림 다시 연결' }))
     })
 
     expect(repairPushSubscription).toHaveBeenCalledTimes(1)
-    expect(screen.getByText('알림이 연결되어 있습니다')).toBeInTheDocument()
+    expect(screen.getByText('연결됨')).toBeInTheDocument()
   })
 
   it('구독 복구 실패 시 연결 오류 상태를 유지한다', async () => {
@@ -248,22 +250,23 @@ describe('SettingsTab 앱 서브뷰 — 알림', () => {
     })
     ;(repairPushSubscription as jest.Mock).mockRejectedValueOnce(new Error('repair failed'))
     const error = jest.spyOn(console, 'error').mockImplementation(() => {})
-    await navigateToApp()
-    await screen.findByText('알림이 연결되어 있습니다')
+    await navigateToSettingsDetail(/^알림 /)
+    await screen.findByText('연결됨')
 
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: '알림 다시 연결' }))
     })
 
-    expect(screen.getByText('알림 연결을 확인하지 못했습니다')).toBeInTheDocument()
+    expect(screen.getByText('알림 연결을 확인하지 못했어요.')).toBeInTheDocument()
     expect(error).toHaveBeenCalled()
   })
 
-  it('Notification 미지원 환경에서는 알림 섹션이 표시되지 않는다', async () => {
+  it('Notification 미지원 환경에서는 지원 안내를 표시하며 허용 버튼을 노출하지 않는다', async () => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     delete (window as any).Notification
-    await navigateToApp()
-    expect(screen.queryByText('알림')).not.toBeInTheDocument()
+    await navigateToSettingsDetail(/^알림 /)
+    expect(screen.getByText('지원 안 됨')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '알림 허용하기' })).not.toBeInTheDocument()
   })
 })
 
@@ -308,6 +311,7 @@ describe('SettingsTab 가족 서브뷰 — 구성원', () => {
     await navigateToFamily()
 
     expect(screen.getByText(code)).toHaveClass('break-all', 'min-w-0')
+    fireEvent.click(screen.getByRole('button', { name: '다른 가족에 합류' }))
     const input = screen.getByRole('textbox', { name: '초대 코드' })
     expect(input).toHaveAttribute('maxlength', '24')
     fireEvent.change(input, { target: { value: code.toLowerCase() } })
@@ -416,5 +420,68 @@ describe('SettingsTab 계정 서브뷰 — 로그아웃 확인', () => {
     const dialog = screen.getByRole('dialog')
     await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: '로그아웃' })) })
     expect(supabase.auth.signOut).toHaveBeenCalled()
+  })
+})
+
+describe('SettingsTab 설정 상태와 뒤로 가기', () => {
+  const prefs: UserPreferences = {
+    user_id: 'user-1', holiday_countries: ['KR', 'JP'], show_lunar: true,
+    app_theme: 'ocean', last_label_color: null, created_at: '', updated_at: '',
+  }
+
+  it('공휴일 선택 후 돌아가면 같은 행에 초점을 돌려주고 선택값을 표시한다', async () => {
+    const update = jest.fn().mockResolvedValue(undefined)
+    const result = render(<SettingsTab {...defaultProps} preferences={prefs} updatePreferences={update} />)
+    fireEvent.click(screen.getByRole('button', { name: /^공휴일/ }))
+    expect(screen.getByRole('button', { name: '설정으로 돌아가기' })).toHaveFocus()
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: '일본', pressed: true })))
+    expect(update).toHaveBeenCalledWith({ holiday_countries: ['KR'] })
+    result.rerender(<SettingsTab {...defaultProps} preferences={{ ...prefs, holiday_countries: ['KR'] }} updatePreferences={update} />)
+    expect(screen.getByRole('button', { name: '일본', pressed: false })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '설정으로 돌아가기' }))
+    expect(screen.getByRole('button', { name: '공휴일 한국' })).toHaveFocus()
+  })
+
+  it('음력 저장에 실패해도 기존 선택값을 표시하며 재시도할 수 있다', async () => {
+    const update = jest.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(undefined)
+    await act(async () => { render(<SettingsTab {...defaultProps} preferences={prefs} updatePreferences={update} />) })
+    const toggle = screen.getByRole('switch', { name: '음력 표시' })
+    await act(async () => fireEvent.click(toggle))
+    expect(toggle).toBeChecked()
+    expect(screen.getByRole('alert')).toHaveTextContent('설정을 저장하지 못했어요')
+    await act(async () => fireEvent.click(toggle))
+    expect(update).toHaveBeenLastCalledWith({ show_lunar: false })
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('이름 저장 실패 후 입력을 유지하며 저장 성공 시 프로필 이름이 바뀐다', async () => {
+    const error = jest.spyOn(console, 'error').mockImplementation(() => {})
+    ;(updateMyDisplayName as jest.Mock).mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(undefined)
+    await navigateToAccount()
+    fireEvent.click(screen.getByRole('button', { name: /^이름 / }))
+    fireEvent.change(screen.getByRole('textbox', { name: '이름' }), { target: { value: ' 새 이름 ' } })
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: '저장' })))
+    expect(screen.getByRole('textbox', { name: '이름' })).toHaveValue(' 새 이름 ')
+    expect(screen.getByRole('alert')).toHaveTextContent('이름을 저장하지 못했어요')
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: '저장' })))
+    expect(updateMyDisplayName).toHaveBeenLastCalledWith('user-1', '새 이름')
+    fireEvent.click(screen.getByRole('button', { name: '설정으로 돌아가기' }))
+    expect(screen.getByRole('button', { name: '계정, 새 이름' })).toHaveFocus()
+    error.mockRestore()
+  })
+
+  it('가족 이름 변경과 합류 화면 복귀가 기존 가족 흐름을 유지한다', async () => {
+    ;(updateFamilyName as jest.Mock).mockResolvedValueOnce(undefined)
+    await navigateToFamily()
+    fireEvent.click(screen.getByRole('button', { name: /^가족 이름/ }))
+    fireEvent.change(screen.getByRole('textbox', { name: '가족 이름' }), { target: { value: '새 가족 이름' } })
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: '저장' })))
+    expect(updateFamilyName).toHaveBeenLastCalledWith('family-1', '새 가족 이름')
+    fireEvent.click(screen.getByRole('button', { name: '다른 가족에 합류' }))
+    fireEvent.click(screen.getByRole('button', { name: '가족으로 돌아가기' }))
+    expect(screen.getByRole('button', { name: '다른 가족에 합류' })).toHaveFocus()
+    expect(screen.queryByRole('button', { name: '초대 코드 만들기' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '설정으로 돌아가기' }))
+    expect(screen.getByRole('button', { name: /^가족 새 가족 이름/ })).toHaveFocus()
   })
 })

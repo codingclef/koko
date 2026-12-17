@@ -184,7 +184,7 @@ export function TabsShell() {
   return (
     <div
       data-testid="tabs-shell"
-      className="flex flex-col overflow-hidden"
+      className={`flex flex-col overflow-hidden${activeTab === 'settings' ? ' bg-[#f5f5f3] dark:bg-[var(--background)]' : ''}`}
       style={{
         height: 'var(--app-viewport-height)',
         boxSizing: 'border-box',
@@ -207,7 +207,7 @@ export function TabsShell() {
           />
         </div>
         {mountedTabs.has('reminders') && (
-          <div className={`absolute inset-0 overflow-y-auto${activeTab !== 'reminders' ? ' hidden' : ''}`}>
+          <div data-testid="reminders-scroll-region" className={`absolute inset-x-0 top-[var(--ios-header-gap)] bottom-0 overflow-y-auto${activeTab !== 'reminders' ? ' hidden' : ''}`}>
             <ReminderTab
               key={familyId ?? 'no-family'}
               user={user}
@@ -217,7 +217,7 @@ export function TabsShell() {
           </div>
         )}
         {mountedTabs.has('settings') && (
-          <div className={`absolute inset-0 overflow-y-auto${activeTab !== 'settings' ? ' hidden' : ''}`}>
+          <div data-testid="settings-scroll-region" className={`absolute inset-x-0 top-[var(--ios-header-gap)] bottom-0 overflow-y-auto${activeTab !== 'settings' ? ' hidden' : ''}`}>
             <SettingsTab
               key={familyId}
               onFamilyJoined={(nextFamilyId) => {
