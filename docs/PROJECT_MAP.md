@@ -272,9 +272,9 @@ Current behavior:
 
 ### Reminder Domain
 
-- `shopping_lists`
+- `reminder_lists`
   - 가족 소속 리마인더 목록
-- `shopping_items`
+- `reminder_items`
   - 목록 내 아이템
 - 위 두 테이블은 리마인더 도메인의 레거시 DB 물리명
 
@@ -303,7 +303,7 @@ allowed_emails
 families
   ├─< calendars
   ├─< events
-  ├─< shopping_lists
+  ├─< reminder_lists
   └─< memos
 
 calendars
@@ -314,8 +314,8 @@ events
   ├─< event_reminders
   └─< event_votes >─ auth.users
 
-shopping_lists
-  └─< shopping_items
+reminder_lists
+  └─< reminder_items
 ```
 
 Important notes:

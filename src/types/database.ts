@@ -643,7 +643,7 @@ export type Database = {
           },
         ]
       }
-      shopping_items: {
+      reminder_items: {
         Row: {
           checked_at: string | null
           checked_by: string | null
@@ -679,10 +679,10 @@ export type Database = {
         }
         Relationships: [
           {
-            foreignKeyName: "shopping_items_list_id_fkey"
+            foreignKeyName: "reminder_items_list_id_fkey"
             columns: ["list_id"]
             isOneToOne: false
-            referencedRelation: "shopping_lists"
+            referencedRelation: "reminder_lists"
             referencedColumns: ["id"]
           },
         ]
@@ -705,7 +705,7 @@ export type Database = {
         }
         Relationships: []
       }
-      shopping_lists: {
+      reminder_lists: {
         Row: {
           created_at: string
           created_by: string
@@ -738,14 +738,14 @@ export type Database = {
         }
         Relationships: [
           {
-            foreignKeyName: "shopping_lists_family_id_fkey"
+            foreignKeyName: "reminder_lists_family_id_fkey"
             columns: ["family_id"]
             isOneToOne: false
             referencedRelation: "families"
             referencedColumns: ["id"]
           },
           {
-            foreignKeyName: "shopping_lists_reminder_group_family_fkey"
+            foreignKeyName: "reminder_lists_reminder_group_family_fkey"
             columns: ["reminder_group_id", "family_id"]
             isOneToOne: false
             referencedRelation: "reminder_groups"
@@ -857,7 +857,7 @@ export type Database = {
         }
         Returns: boolean
       }
-      create_shopping_list_authorized: {
+      create_reminder_list_authorized: {
         Args: {
           p_actor_user_id: string
           p_family_id: string
@@ -865,24 +865,24 @@ export type Database = {
           p_type: string
           p_reminder_group_id?: string | null
         }
-        Returns: Database["public"]["Tables"]["shopping_lists"]["Row"]
+        Returns: Database["public"]["Tables"]["reminder_lists"]["Row"]
       }
-      update_shopping_list_group_authorized: {
+      update_reminder_list_group_authorized: {
         Args: {
           p_actor_user_id: string
           p_list_id: string
           p_reminder_group_id?: string | null
         }
-        Returns: Database["public"]["Tables"]["shopping_lists"]["Row"]
+        Returns: Database["public"]["Tables"]["reminder_lists"]["Row"]
       }
-      add_shopping_item_authorized: {
+      add_reminder_item_authorized: {
         Args: {
           p_actor_user_id: string
           p_list_id: string
           p_name: string
           p_after_item_id?: string | null
         }
-        Returns: Database["public"]["Tables"]["shopping_items"]["Row"]
+        Returns: Database["public"]["Tables"]["reminder_items"]["Row"]
       }
       get_my_calendar_ids: {
         Args: Record<PropertyKey, never>
