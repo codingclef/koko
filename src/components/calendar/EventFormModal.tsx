@@ -9,7 +9,7 @@ import {
   type CalendarEvent,
   type EventSuggestion,
 } from '@/lib/calendar'
-import { LABEL_COLORS, LABEL_COLOR_NAMES, toDisplayColor, toEventLabelDisplayColor } from '@/lib/label-colors'
+import { getVividEventLabelStyle, LABEL_COLORS, LABEL_COLOR_NAMES, toDisplayColor, toEventLabelDisplayColor, VIVID_LABEL_COLORS } from '@/lib/label-colors'
 import { EventDatePicker } from './EventDatePicker'
 import { TimeWheelPicker } from './TimeWheelPicker'
 import { EventReminderPicker } from './EventReminderPicker'
@@ -858,8 +858,8 @@ export function EventFormModal({
               {labelColor ? (
                 <>
                   <span
-                    className="h-5 w-5 rounded-full shrink-0 sm:h-6 sm:w-6"
-                    style={{ backgroundColor: toEventLabelDisplayColor(labelColor) }}
+                    className="event-label-tone h-5 w-5 rounded-full shrink-0 sm:h-6 sm:w-6"
+                    style={getVividEventLabelStyle(labelColor) ?? { backgroundColor: toEventLabelDisplayColor(labelColor) }}
                   />
                   <span className="text-sm font-semibold text-stone-600 dark:text-stone-400">
                     {LABEL_COLOR_NAMES[labelColor] ?? labelColor}
@@ -891,7 +891,10 @@ export function EventFormModal({
                 캘린더 색상 사용
               </button>
 
-              <div role="group" aria-label="라벨 색상" className="mt-2 grid grid-cols-4 min-[320px]:grid-cols-6">
+              <p id={`${labelPickerId}-base`} className="mb-1 mt-3 text-xs font-semibold text-stone-600 dark:text-stone-400">
+                기본색
+              </p>
+              <div role="group" aria-labelledby={`${labelPickerId}-base`} className="grid grid-cols-4 min-[320px]:grid-cols-6">
                 {LABEL_COLORS.map((color) => (
                   <button
                     key={color}
@@ -906,6 +909,33 @@ export function EventFormModal({
                       labelColor === color ? 'scale-110 border-stone-800 dark:border-white' : 'border-transparent'
                     }`} style={{ backgroundColor: toEventLabelDisplayColor(color) }}>
                       {labelColor === color && <Check size={16} className="text-stone-950" strokeWidth={2.5} />}
+                    </span>
+                  </button>
+                ))}
+              </div>
+
+              <p id={`${labelPickerId}-vivid`} className="mb-1 mt-4 border-t border-stone-200/70 pt-3 text-xs font-semibold text-stone-600 dark:border-stone-800 dark:text-stone-400">
+                선명한 색
+              </p>
+              <div role="group" aria-labelledby={`${labelPickerId}-vivid`} className="grid grid-cols-3 min-[320px]:grid-cols-6">
+                {VIVID_LABEL_COLORS.map((color) => (
+                  <button
+                    key={color}
+                    type="button"
+                    onClick={() => selectLabelColor(color)}
+                    className="flex min-h-14 min-w-0 flex-col items-center justify-center gap-1 rounded-md focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent-700 dark:focus-visible:outline-accent-300"
+                    title={LABEL_COLOR_NAMES[color]}
+                    aria-pressed={labelColor === color}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={`event-label-tone event-label-swatch-bordered flex size-8 items-center justify-center rounded-full ${labelColor === color ? 'outline-2 outline-offset-2 outline-stone-950 dark:outline-white' : ''}`}
+                      style={getVividEventLabelStyle(color)}
+                    >
+                      {labelColor === color && <Check size={16} strokeWidth={2.5} />}
+                    </span>
+                    <span className="whitespace-nowrap text-[11px] font-medium leading-4 text-stone-900 dark:text-stone-100">
+                      {LABEL_COLOR_NAMES[color]}
                     </span>
                   </button>
                 ))}
