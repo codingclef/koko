@@ -841,8 +841,8 @@ describe('라벨 색상 우선순위', () => {
     const event = makeEvent({ is_all_day: true, label_color: '#10b981', title: '에메랄드 일정' })
     render(<CalendarGrid {...defaultProps} events={[event]} />)
     const chip = screen.getByText('에메랄드 일정')
-    // #10b981 → toEventLabelDisplayColor → #50b58b = rgb(80, 181, 139)
-    expect(chip.style.backgroundColor).toBe('rgb(80, 181, 139)')
+    expect(chip.style.backgroundColor).toBe('var(--event-label-fill)')
+    expect(chip.style.getPropertyValue('--event-label-light-fill')).toBe('#3db888')
   })
 
   it('label_color가 null이면 캘린더 색상의 display 색상을 사용한다', () => {
@@ -880,9 +880,10 @@ describe('칩 variant', () => {
     const event = makeEvent({ label_color: '#f97316', is_all_day: true, title: '종일일정' })
     render(<CalendarGrid {...defaultProps} events={[event]} />)
     const chip = screen.getByText('종일일정')
-    // #f97316 → toEventLabelDisplayColor → #e79f75 = rgb(231, 159, 117)
-    expect(chip.style.backgroundColor).toBe('rgb(231, 159, 117)')
-    expect(chip.style.color).toBe('rgb(89, 38, 12)')
+    expect(chip.style.getPropertyValue('--event-label-light-fill')).toBe('#ed9c6c')
+    expect(chip.style.getPropertyValue('--event-label-light-ink')).toBe('#59260c')
+    expect(chip.style.backgroundColor).toBe('var(--event-label-fill)')
+    expect(chip.style.color).toBe('var(--event-label-ink)')
     expect(chip).not.toHaveClass('calendar-tinted-label')
   })
 
@@ -890,10 +891,11 @@ describe('칩 variant', () => {
     const event = makeEvent({ label_color: '#f97316', is_all_day: false, title: '시간일정' })
     render(<CalendarGrid {...defaultProps} events={[event]} />)
     const chip = screen.getByText('시간일정')
-    // #e79f7526 → rgba(231, 159, 117, 0.15)
-    expect(chip.style.backgroundColor).toBe('rgba(231, 159, 117, 0.15)')
-    expect(chip.style.getPropertyValue('--calendar-label-color')).toBe('#e79f75')
-    expect(chip).toHaveClass('calendar-tinted-label')
+    expect(chip.style.backgroundColor).toBe('var(--event-label-fill)')
+    expect(chip.style.color).toBe('var(--event-label-ink)')
+    expect(chip.style.getPropertyValue('--event-label-light-fill')).toBe('#fbe9df')
+    expect(chip.style.getPropertyValue('--event-label-dark-fill')).toBe('#473023')
+    expect(chip.style.getPropertyValue('--event-label-dark-ink')).toBe('#f8d7c4')
   })
 
   it('같은 날 allDay + timed 이벤트가 함께 있을 때 둘 다 올바른 variant로 렌더된다', () => {
@@ -902,12 +904,12 @@ describe('칩 variant', () => {
     render(<CalendarGrid {...defaultProps} events={[allDay, timed]} />)
 
     const allDayChip = screen.getByText('종일')
-    expect(allDayChip.style.backgroundColor).toBe('rgb(231, 159, 117)')
-    expect(allDayChip.style.color).toBe('rgb(89, 38, 12)')
+    expect(allDayChip.style.getPropertyValue('--event-label-light-fill')).toBe('#ed9c6c')
+    expect(allDayChip.style.getPropertyValue('--event-label-light-ink')).toBe('#59260c')
 
     const timedChip = screen.getByText('시간')
-    expect(timedChip.style.backgroundColor).toBe('rgba(231, 159, 117, 0.15)')
-    expect(timedChip.style.getPropertyValue('--calendar-label-color')).toBe('#e79f75')
+    expect(timedChip.style.getPropertyValue('--event-label-light-fill')).toBe('#fbe9df')
+    expect(timedChip.style.getPropertyValue('--event-label-light-ink')).toBe('#5f3e2b')
   })
 
   it('선명한 색의 종일·시간·여러 날 칩에 같은 테마 쌍을 전달한다', () => {
@@ -924,13 +926,13 @@ describe('칩 variant', () => {
     render(<CalendarGrid {...defaultProps} events={[allDay, timed, multi]} />)
     for (const title of ['선명한 종일', '선명한 시간', '선명한 여러 날']) {
       const chip = screen.getAllByRole('button', { name: title })[0]
-      expect(chip.style.getPropertyValue('--event-label-dark-fill')).toBe('#542138')
+      const timed = title === '선명한 시간'
+      expect(chip.style.getPropertyValue('--event-label-dark-fill')).toBe(timed ? '#9a1853' : '#aa1a5b')
       expect(chip.style.getPropertyValue('--event-label-dark-ink')).toBe('#ffd4e6')
-      expect(chip.style.getPropertyValue('--event-label-light-fill')).toBe('#ffaccf')
+      expect(chip.style.getPropertyValue('--event-label-light-fill')).toBe(timed ? '#f7559c' : '#f64a96')
+      expect(chip.style.getPropertyValue('--event-label-light-ink')).toBe('#4d0027')
       expect(chip.style.color).toBe('var(--event-label-ink)')
-      expect(chip.style.backgroundColor).toBe(title === '선명한 시간'
-        ? 'color-mix(in srgb, var(--event-label-fill) 55%, transparent)'
-        : 'var(--event-label-fill)')
+      expect(chip.style.backgroundColor).toBe('var(--event-label-fill)')
     }
   })
 
