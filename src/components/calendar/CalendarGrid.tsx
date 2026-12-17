@@ -143,7 +143,7 @@ function DraggableEventChip({
       title={event.title}
       data-event-id={event.id}
       data-draggable={!disabled}
-      className={`relative z-10 block h-[17px] w-full select-none overflow-hidden text-clip whitespace-nowrap rounded-sm px-0.5 text-left text-[10px] font-medium leading-[17px] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent-700 dark:focus-visible:outline-accent-300${event.is_all_day ? '' : ' calendar-tinted-label'}${isDragging ? ' opacity-30' : ''}`}
+      className={`relative z-10 block h-[17px] w-full select-none overflow-hidden text-clip whitespace-nowrap rounded-sm px-0.5 text-center text-[10px] font-medium leading-[17px] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent-700 dark:focus-visible:outline-accent-300${event.is_all_day ? '' : ' calendar-tinted-label'}${isDragging ? ' opacity-30' : ''}`}
       style={{ ...getChipStyle(event.is_all_day, color), WebkitTouchCallout: 'none' }}
       onContextMenu={(event) => {
         if (!disabled) event.preventDefault()

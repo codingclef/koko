@@ -910,6 +910,19 @@ describe('칩 variant', () => {
     expect(timedChip.style.getPropertyValue('--calendar-label-color')).toBe('#e79f75')
   })
 
+  it('같은 날의 종일·시간 일정 칩만 가운데 정렬한다', () => {
+    const allDay = makeEvent({ id: 'a1', title: '휴가', is_all_day: true })
+    const timed = makeEvent({ id: 'a2', title: 'ランチ', is_all_day: false })
+    const holidays = [{ date: '2025-06-06', localName: '현충일', countryCode: 'KR' }]
+    render(<CalendarGrid {...defaultProps} events={[allDay, timed]} holidays={holidays} />)
+    for (const title of ['휴가', 'ランチ']) {
+      const chip = screen.getByRole('button', { name: title })
+      expect(chip).toHaveClass('text-center', 'text-[10px]', 'text-clip', 'whitespace-nowrap')
+      expect(chip).toHaveAttribute('title', title)
+    }
+    expect(screen.getByText('현충일')).not.toHaveClass('text-center')
+  })
+
   it('공휴일 칩은 red 대비 색상을 사용한다', () => {
     const holidays = [{ date: '2025-06-06', localName: '현충일', countryCode: 'KR' }]
     render(<CalendarGrid {...defaultProps} holidays={holidays} />)
@@ -930,7 +943,8 @@ describe('칩 variant', () => {
     const event = makeEvent({ is_all_day: true, start_at: '2025-06-10T00:00:00+09:00', end_at: '2025-06-12T00:00:00+09:00', title })
     render(<CalendarGrid {...defaultProps} events={[event]} />)
     const chip = screen.getByRole('button', { name: title })
-    expect(chip).toHaveClass('text-[10px]')
+    expect(chip).toHaveClass('text-[10px]', 'justify-center')
+    expect(chip).not.toHaveClass('text-center')
     expect(chip).toHaveAttribute('data-multi-day', 'true')
     expect(screen.getByText(title)).toHaveClass('text-clip', 'overflow-hidden', 'whitespace-nowrap')
   })
