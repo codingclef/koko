@@ -2,18 +2,23 @@
 
 import { useId, useState } from 'react'
 import { useModalFocus } from '@/hooks/useModalFocus'
-import type { RecurrenceScope } from '@/types/recurrence'
+import { getTodayInReminderTimeZone } from '@/lib/reminders'
+import { formatRecurrenceCutoffDate, type RecurrenceScope } from '@/types/recurrence'
 
 interface Props {
   mode: 'edit' | 'delete'
+  anchorOccurrenceDate?: string | null
   onSelect: (scope: RecurrenceScope) => void | Promise<void>
   onClose: () => void
 }
 
-export function RecurrenceScopeSheet({ mode, onSelect, onClose }: Props) {
+export function RecurrenceScopeSheet({ mode, anchorOccurrenceDate, onSelect, onClose }: Props) {
   const [pending, setPending] = useState(false)
   const [error, setError] = useState(false)
   const titleId = useId()
+  const cutoffDescriptionId = useId()
+  const editCutoff = mode === 'edit' ? anchorOccurrenceDate : null
+  const isPastCutoff = Boolean(editCutoff && editCutoff < getTodayInReminderTimeZone())
   const requestClose = () => { if (!pending) onClose() }
   const dialogRef = useModalFocus(requestClose)
   const options: Array<{ scope: RecurrenceScope; label: string }> = [
@@ -60,6 +65,8 @@ export function RecurrenceScopeSheet({ mode, onSelect, onClose }: Props) {
               type="button"
               onClick={() => void select(scope)}
               disabled={pending}
+              aria-label={scope === 'following' && editCutoff ? label : undefined}
+              aria-describedby={scope === 'following' && editCutoff ? cutoffDescriptionId : undefined}
               className={`w-full px-4 py-3.5 text-sm text-left font-medium ${
                 mode === 'delete' && scope !== 'single'
                   ? 'text-red-700 dark:text-red-300'
@@ -67,6 +74,16 @@ export function RecurrenceScopeSheet({ mode, onSelect, onClose }: Props) {
               }`}
             >
               {label}
+              {scope === 'following' && editCutoff && (
+                <span
+                  id={cutoffDescriptionId}
+                  className={`mt-0.5 block text-xs ${isPastCutoff
+                    ? 'text-[#85500b] dark:text-[#f3cb88]'
+                    : 'text-stone-600 dark:text-stone-300'}`}
+                >
+                  <time dateTime={editCutoff}>{formatRecurrenceCutoffDate(editCutoff)}</time> 일정부터 변경
+                </span>
+              )}
             </button>
           ))}
         </div>

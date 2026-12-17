@@ -1405,6 +1405,7 @@ export function CalendarTab({
       {seriesScopeTarget && (
         <RecurrenceScopeSheet
           mode={seriesScopeTarget.mode}
+          anchorOccurrenceDate={seriesScopeTarget.event.series_occurrence_date}
           onSelect={handleSeriesScopeSelect}
           onClose={() => setSeriesScopeTarget(null)}
         />

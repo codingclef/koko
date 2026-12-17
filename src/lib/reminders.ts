@@ -35,6 +35,11 @@ function getTokyoDateParts(value: string | Date) {
   return { year, month, day }
 }
 
+export function getTodayInReminderTimeZone(now = new Date()): string {
+  const { year, month, day } = getTokyoDateParts(now)
+  return `${year}-${month}-${day}`
+}
+
 export function getReminderTriggerAt(
   eventStart: string | Date,
   isAllDay: boolean,
