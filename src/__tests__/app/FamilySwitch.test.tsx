@@ -43,6 +43,7 @@ it.each(['new-family', 'old-family'])('uses the join response for %s with no app
   })
   const view = render(<TabsShell />)
   fireEvent.click(await screen.findByRole('button', { name: /가족.*기존 가족/ }))
+  fireEvent.click(screen.getByRole('button', { name: '다른 가족에 합류' }))
   fireEvent.change(screen.getByRole('textbox', { name: '초대 코드' }), { target: { value: 'ABC123' } })
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: '합류' })) })
   expect(joined).toBe(true)
