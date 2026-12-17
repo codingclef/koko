@@ -35,7 +35,7 @@ export type ReminderPreviewRead = { items: Promise<ReminderItemType[]>; order: n
 type AddSession =
   | null
   | { mode: 'bottom' }
-  | { mode: 'inline'; anchorItemId: string }
+  | { mode: 'inline'; anchorItemId: string; token: symbol; completedAnchorId?: string }
 
 const compareItems = (a: ReminderItemType, b: ReminderItemType) =>
   a.sort_order - b.sort_order || a.created_at.localeCompare(b.created_at)
@@ -103,6 +103,7 @@ export function ReminderDetailView({
   const [clearingItems, setClearingItems] = useState(false)
   const [itemWritePending, setItemWritePending] = useState(false)
   const addInputRef = useRef<HTMLInputElement>(null)
+  const addWriteRef = useRef(false)
   const shellRef = useRef<HTMLDivElement>(null)
   const mountedRef = useRef(false)
   const itemSyncRef = useRef({
@@ -139,7 +140,7 @@ export function ReminderDetailView({
 
   const closeAddSessionIfDraftEmpty = useCallback(() => {
     const input = addInputRef.current
-    if (input?.getAttribute('aria-busy') === 'true') return
+    if (input?.closest('[data-preserve-session]')) return
     if (input?.value.trim()) return
     setAddSession(null)
   }, [])
@@ -313,7 +314,7 @@ export function ReminderDetailView({
       if (!(target instanceof Node) || !input || !shell || !shell.contains(target)) return
 
       if (input === target || input.contains(target)) return
-      if (target instanceof Element && target.closest('form')?.contains(input)) return
+      if (target instanceof Element && target.closest('[data-reminder-add-session]')?.contains(input)) return
 
       closeAddSessionIfDraftEmpty()
     }
@@ -344,7 +345,8 @@ export function ReminderDetailView({
     afterItemId?: string,
     optimisticId = crypto.randomUUID()
   ): Promise<ReminderItemType | null> => {
-    setMutationError(null)
+    if (addWriteRef.current) return null
+    addWriteRef.current = true
     const optimisticItem: DetailItem = {
       id: optimisticId,
       list_id: listId,
@@ -386,36 +388,34 @@ export function ReminderDetailView({
       setItems((currentItems) => (
         currentItems.filter((item) => item.id !== optimisticItem.id)
       ))
-      setMutationError('아이템을 저장하지 못했어요')
       return null
     } finally {
+      addWriteRef.current = false
       finishItemWrite()
     }
   }, [beginItemWrite, broadcast, finishItemWrite, listId, setItems, user.id])
 
   const handleBottomAdd = useCallback(
-    async (name: string): Promise<boolean> => {
-      const createdItem = await handleAddItem(name)
-      if (createdItem) {
-        requestAnimationFrame(() => {
-          addInputRef.current?.focus()
-        })
-      }
-      return createdItem !== null
-    },
+    async (name: string) => (await handleAddItem(name)) !== null,
     [handleAddItem]
   )
 
   const handleInlineAdd = useCallback(
-    (afterItemId: string, pendingAnchor = false) =>
+    (origin: Extract<AddSession, { mode: 'inline' }>, afterItemId?: string) =>
       async (name: string): Promise<boolean> => {
-        if (pendingAnchor) return false
+        if (addWriteRef.current) return false
         const optimisticId = crypto.randomUUID()
-        setAddSession({ mode: 'inline', anchorItemId: optimisticId })
+        setAddSession((session) =>
+          session?.mode === 'inline' && session.token === origin.token && session.anchorItemId === origin.anchorItemId
+            ? { ...session, anchorItemId: optimisticId }
+            : session
+        )
         const createdItem = await handleAddItem(name, afterItemId, optimisticId)
-        setAddSession((session) => session?.mode === 'inline' && session.anchorItemId === optimisticId
-          ? { mode: 'inline', anchorItemId: createdItem?.id ?? afterItemId }
-          : session)
+        setAddSession((session) =>
+          session?.mode === 'inline' && session.token === origin.token && session.anchorItemId === optimisticId
+            ? { ...session, anchorItemId: createdItem?.id ?? origin.anchorItemId }
+            : session
+        )
         return createdItem !== null
       },
     [handleAddItem]
@@ -630,16 +630,18 @@ export function ReminderDetailView({
     ? groups.find((group) => group.id === list.reminder_group_id) ?? null
     : null
   const handleAdvanceEdit = useCallback((itemId: string) => {
+    const token = Symbol()
+    const completedAnchorId = items.find((item) => item.id === itemId)?.is_checked ? itemId : undefined
     setEditingItemId((currentItemId) => {
       if (currentItemId !== itemId) return currentItemId
 
-      setAddSession({ mode: 'inline', anchorItemId: itemId })
+      setAddSession({ mode: 'inline', anchorItemId: itemId, token, completedAnchorId })
       requestAnimationFrame(() => {
         addInputRef.current?.focus()
       })
       return null
     })
-  }, [])
+  }, [items])
   const handleEditStart = useCallback((itemId: string) => {
     setAddSession(null)
     setDeleteConfirmItem(null)
@@ -674,6 +676,57 @@ export function ReminderDetailView({
   const handleConfirmClear = () => {
     void handleClearItems()
   }
+
+  // A single keyed add control retains its draft even across optimistic ID changes.
+  // Opening from a completed row keeps that visual slot; writes still advance the real insertion anchor.
+  const inlineSession = addSession?.mode === 'inline' ? addSession : null
+  const inlineAnchor = inlineSession ? items.find((item) => item.id === inlineSession.anchorItemId) : undefined
+  const renderedCheckedItems = list?.type === 'strikethrough' ? checkedItems : []
+  const displayAnchorId = inlineSession?.completedAnchorId ?? inlineAnchor?.id
+  const hasDisplayAnchor = uncheckedItems.some((item) => item.id === displayAnchorId) ||
+    renderedCheckedItems.some((item) => item.id === displayAnchorId)
+  const addControl = addSession && (
+    <AddItemInput
+      key="add-item-input"
+      ref={addInputRef}
+      onAdd={inlineSession ? handleInlineAdd(inlineSession, inlineAnchor?.id) : handleBottomAdd}
+      onCancelEmpty={closeAddSessionIfDraftEmpty}
+      inline
+      testId={inlineSession ? 'inline-add-item-input' : 'bottom-add-item-input'}
+    />
+  )
+  const renderItem = (item: DetailItem) => (
+    <ReminderItem
+      key={'item:' + item.id}
+      item={item}
+      listType={list?.type === 'delete' ? 'delete' : 'strikethrough'}
+      onCheck={handleCheck}
+      onDelete={() => {
+        setAddSession(null)
+        setDeleteConfirmItem(item)
+      }}
+      onRename={handleRename}
+      isEditing={editingItemId === item.id}
+      onEditStart={handleEditStart}
+      onEditEnd={handleEditEnd}
+      onAdvanceEdit={handleAdvanceEdit}
+      draggable={!item.is_checked}
+      dragDisabled={hasPendingItems}
+      pending={item.pending}
+    />
+  )
+  const reminderRows = [
+    ...uncheckedItems.flatMap((item) => [renderItem(item), ...(displayAnchorId === item.id ? [addControl] : [])]),
+    ...(addSession && !hasDisplayAnchor ? [addControl] : []),
+    ...(renderedCheckedItems.length > 0 ? [
+      <div key="completed-heading" className="px-4 py-2 mt-2">
+        <p className="text-xs font-semibold text-stone-600 dark:text-stone-400 uppercase tracking-wide">
+          완료 ({renderedCheckedItems.length})
+        </p>
+      </div>,
+      ...renderedCheckedItems.flatMap((item) => [renderItem(item), ...(displayAnchorId === item.id ? [addControl] : [])]),
+    ] : []),
+  ]
 
   return (
     <div
@@ -799,85 +852,9 @@ export function ReminderDetailView({
                 items={uncheckedItems.map((item) => item.id)}
                 strategy={verticalListSortingStrategy}
               >
-                {uncheckedItems.flatMap((item) => [
-                  <ReminderItem
-                    key={item.id}
-                    item={item}
-                    listType={list?.type === 'delete' ? 'delete' : 'strikethrough'}
-                    onCheck={handleCheck}
-                    onDelete={() => {
-                      setAddSession(null)
-                      setDeleteConfirmItem(item)
-                    }}
-                    onRename={handleRename}
-                    isEditing={editingItemId === item.id}
-                    onEditStart={handleEditStart}
-                    onEditEnd={handleEditEnd}
-                    onAdvanceEdit={handleAdvanceEdit}
-                    draggable
-                    dragDisabled={hasPendingItems}
-                    pending={item.pending}
-                  />,
-                  ...(addSession?.mode === 'inline' && addSession.anchorItemId === item.id ? [
-                    <AddItemInput
-                      key="inline-add"
-                      ref={addInputRef}
-                      onAdd={handleInlineAdd(item.id, item.pending)}
-                      onCancelEmpty={closeAddSessionIfDraftEmpty}
-                      inline
-                      testId="inline-add-item-input"
-                    />
-                  ] : []),
-                ])}
+                {reminderRows}
               </SortableContext>
             </DndContext>
-
-            {addSession?.mode === 'bottom' && (
-              <AddItemInput
-                ref={addInputRef}
-                onAdd={handleBottomAdd}
-                onCancelEmpty={closeAddSessionIfDraftEmpty}
-                inline
-                testId="bottom-add-item-input"
-              />
-            )}
-
-            {list?.type === 'strikethrough' && checkedItems.length > 0 && (
-              <>
-                <div className="px-4 py-2 mt-2">
-                  <p className="text-xs font-semibold text-stone-600 dark:text-stone-400 uppercase tracking-wide">
-                    완료 ({checkedItems.length})
-                  </p>
-                </div>
-                {checkedItems.map((item) => (
-                  <div key={item.id}>
-                    <ReminderItem
-                      item={item}
-                      listType="strikethrough"
-                      onCheck={handleCheck}
-                      onDelete={() => {
-                        setAddSession(null)
-                        setDeleteConfirmItem(item)
-                      }}
-                      onRename={handleRename}
-                      isEditing={editingItemId === item.id}
-                      onEditStart={handleEditStart}
-                      onEditEnd={handleEditEnd}
-                      onAdvanceEdit={handleAdvanceEdit}
-                    />
-                    {addSession?.mode === 'inline' && addSession.anchorItemId === item.id && (
-                      <AddItemInput
-                        ref={addInputRef}
-                        onAdd={handleInlineAdd(item.id)}
-                        onCancelEmpty={closeAddSessionIfDraftEmpty}
-                        inline
-                        testId="inline-add-item-input"
-                      />
-                    )}
-                  </div>
-                ))}
-              </>
-            )}
           </div>
 
           {showFloatingAddButton && (
