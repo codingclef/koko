@@ -10,12 +10,12 @@ jest.mock('next/navigation', () => ({
   useSearchParams: jest.fn(),
 }))
 
-it.each(['abc123', 'abcdef0123456789abcdef01'])('가족 초대 링크의 코드 %s를 유지한다', (code) => {
+it.each(['abc123', 'abcdef0123456789abcdef01'])('가족 초대 링크의 코드 %s를 유지한다', async (code) => {
   ;(useSearchParams as jest.Mock).mockReturnValue(new URLSearchParams({ code }))
   render(<JoinPage />)
 
-  const input = screen.getByRole('textbox', { name: '초대 코드' })
-  expect(input).toHaveAttribute('maxlength', '24')
+  const input = await screen.findByRole('textbox', { name: '초대 코드' })
+  expect(input).toHaveAttribute('maxlength', '26')
   expect(input).toHaveValue(code.toUpperCase())
   expect(screen.getByRole('button', { name: '가족에 합류하기' })).toBeEnabled()
 

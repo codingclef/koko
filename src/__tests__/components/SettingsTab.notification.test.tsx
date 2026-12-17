@@ -318,7 +318,7 @@ describe('SettingsTab 가족 서브뷰 — 구성원', () => {
     expect(screen.getByText(code)).toHaveClass('break-all', 'min-w-0')
     fireEvent.click(screen.getByRole('button', { name: '다른 가족에 합류' }))
     const input = screen.getByRole('textbox', { name: '초대 코드' })
-    expect(input).toHaveAttribute('maxlength', '24')
+    expect(input).toHaveAttribute('maxlength', '26')
     fireEvent.change(input, { target: { value: code.toLowerCase() } })
     expect(input).toHaveValue(code)
     expect(screen.getByRole('button', { name: '합류' })).toBeEnabled()

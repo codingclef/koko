@@ -39,7 +39,7 @@ export function TabsShell() {
   const searchParams = useSearchParams()
   const router = useRouter()
   const { user, loading: authLoading } = useAuth()
-  const { familyId, setFamilyId, appRole, loading: familyLoading, error: familyError, reload: reloadFamily } = useFamily(user)
+  const { familyId, setFamilyId, appRole, familyInviteMode, loading: familyLoading, error: familyError, reload: reloadFamily } = useFamily(user)
   const [joinedFamily, setJoinedFamily] = useState<{ userId: string; familyId: string } | null>(null)
   const {
     calendars,
@@ -233,6 +233,7 @@ export function TabsShell() {
               user={user}
               familyId={familyId}
               appRole={appRole}
+              familyInviteMode={familyInviteMode}
               isInitializing={isInitializing}
             />
           </div>
