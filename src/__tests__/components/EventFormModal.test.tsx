@@ -1346,11 +1346,11 @@ describe('라벨 색상', () => {
     )
   })
 
-  it('한 팔레트에 12색을 표시하고 선택 후 이전 ID를 저장한다', async () => {
+  it('기본색에 기존 12색을 표시하고 선택 후 이전 ID를 저장한다', async () => {
     render(<EventFormModal {...defaultProps} defaultLabelColor="#f97316" />)
     const toggle = screen.getByRole('button', { name: /^라벨/ })
     fireEvent.click(toggle)
-    const palette = screen.getByRole('group', { name: '라벨 색상' })
+    const palette = screen.getByRole('group', { name: '기본색' })
     expect(within(palette).getAllByRole('button')).toHaveLength(12)
     expect(within(palette).getByRole('button', { name: '살구색' })).toHaveAttribute('aria-pressed', 'true')
     fireEvent.click(within(palette).getByRole('button', { name: '연두색' }))
@@ -1362,6 +1362,25 @@ describe('라벨 색상', () => {
     expect(defaultProps.onSave).toHaveBeenCalledWith(
       expect.objectContaining({ labelColor: '#22c55e' })
     )
+  })
+
+  it('새 색을 고르는 영역 없이 기존에 저장한 선명한 기본값을 그대로 저장한다', async () => {
+    render(
+      <EventFormModal
+        {...defaultProps}
+        defaultLabelColor="#f97316"
+        defaultLabelColorsByCalendar={{ 'cal-1': '#a4c7ff' }}
+      />
+    )
+    const toggle = screen.getByRole('button', { name: /^라벨/ })
+    expect(toggle).toHaveTextContent('코발트')
+    fireEvent.click(toggle)
+    expect(screen.getByRole('group', { name: '기본색' })).toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: '선명한 색' })).not.toBeInTheDocument()
+    fireEvent.click(toggle)
+    fireEvent.change(screen.getByPlaceholderText('제목'), { target: { value: '기존 라벨' } })
+    await act(async () => { fireEvent.click(screen.getByText('저장')) })
+    expect(defaultProps.onSave).toHaveBeenCalledWith(expect.objectContaining({ labelColor: '#a4c7ff' }))
   })
 
   it('저장 시 onSave에 labelColor가 포함된다', async () => {

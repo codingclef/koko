@@ -275,6 +275,16 @@ h1, h2, h3, h4, h5, h6 {
   color: color-mix(in srgb, var(--calendar-label-color) 40%, var(--calendar-ink));
 }
 
+.event-label-tone {
+  --event-label-fill: var(--event-label-light-fill);
+  --event-label-ink: var(--event-label-light-ink);
+}
+
+.dark .event-label-tone {
+  --event-label-fill: var(--event-label-dark-fill);
+  --event-label-ink: var(--event-label-dark-ink);
+}
+
 .no-scrollbar::-webkit-scrollbar {
   display: none;
 }
