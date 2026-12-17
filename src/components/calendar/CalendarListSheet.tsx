@@ -95,7 +95,7 @@ export function CalendarListSheet({
       {view === 'list' && (
         <div className="flex flex-col h-full">
           {/* 헤더 */}
-          <div className="flex items-center justify-between px-4 pt-12 pb-4 shrink-0">
+          <div className="flex items-center justify-between px-4 shrink-0 koko-fullscreen-list-header">
             <h1 className="text-xl font-bold text-stone-800 dark:text-stone-100">캘린더 리스트</h1>
             <button
               onClick={onClose}

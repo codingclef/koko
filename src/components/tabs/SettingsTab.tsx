@@ -444,7 +444,7 @@ export function SettingsTab({ onFamilyJoined, preferences, updatePreferences, us
     >
       <div className="mx-auto max-w-lg">
         {view === 'main' ? (
-          <h1 className={styles.title}>설정</h1>
+          <h1 className={`${styles.title} koko-home-header-clearance`}>설정</h1>
         ) : (
           <header className="relative mb-6 grid min-h-11 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center">
             <button
