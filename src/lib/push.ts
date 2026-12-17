@@ -1,6 +1,7 @@
-import { postJsonWithAuth } from '@/lib/api-client'
-import { isDeviceLogoutPending } from '@/lib/device-logout-state'
+import { postJson, postJsonWithAuth } from '@/lib/api-client'
+import { isDeviceLogoutPending, subscribeDeviceLogout } from '@/lib/device-logout-state'
 import { resumeDevicePush } from '@/lib/device-push-privacy'
+import { supabase } from '@/lib/supabase'
 
 export type PushConnectionStatus =
   | 'unsupported'
@@ -9,6 +10,63 @@ export type PushConnectionStatus =
   | 'connected'
 
 let syncInFlight: Promise<PushConnectionStatus> | null = null
+let eventAlarmPermissionPending: string | null = null
+let eventAlarmOfferDismissed = false
+const EVENT_ALARM_OFFER_DISMISSED = 'koko_event_alarm_push_offer_dismissed'
+const EVENT_ALARM_PUSH_CONFIRMATION_PREFIX = 'koko_event_alarm_push_confirmation:'
+
+// An origin permission outlives its initiating account. Distinct opaque keys
+// keep another tab's later attempt out of this attempt's cleanup.
+function pushConfirmations(): string[] | undefined {
+  try {
+    const storage = window.localStorage
+    return Array.from({ length: storage.length }, (_, index) => storage.key(index))
+      .filter((key): key is string => key !== null && key.startsWith(EVENT_ALARM_PUSH_CONFIRMATION_PREFIX))
+  } catch {
+    return undefined
+  }
+}
+
+function reservePushConfirmation(): string | null {
+  try {
+    const key = EVENT_ALARM_PUSH_CONFIRMATION_PREFIX + window.crypto.randomUUID()
+    window.localStorage.setItem(key, '1')
+    return window.localStorage.getItem(key) === '1' ? key : null
+  } catch {
+    return null
+  }
+}
+
+function clearPushConfirmations(keys: Iterable<string>) {
+  try {
+    for (const key of keys) window.localStorage.removeItem(key)
+  } catch {
+    // A remaining marker still fences automatic work.
+  }
+}
+
+export function dismissEventAlarmPushOffer() {
+  eventAlarmOfferDismissed = true
+  try { window.sessionStorage.setItem(EVENT_ALARM_OFFER_DISMISSED, '1') } catch {
+    // In-memory dismissal still works when storage is unavailable.
+  }
+}
+
+export function canOfferEventAlarmPush() {
+  if (getUnsupportedStatus() || isDeviceLogoutPending() || eventAlarmOfferDismissed || eventAlarmPermissionPending ||
+      typeof Notification.requestPermission !== 'function' || Notification.permission !== 'default' ||
+      window.isSecureContext === false || !process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY || pushConfirmations() === undefined) return false
+  try {
+    if (window.sessionStorage.getItem(EVENT_ALARM_OFFER_DISMISSED) === '1') return false
+  } catch {
+    // In-memory dismissal still works.
+  }
+  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+  return !ios || (navigator as Navigator & { standalone?: boolean }).standalone === true ||
+    window.matchMedia?.('(display-mode: standalone)').matches === true
+}
+
 
 function urlBase64ToUint8Array(base64String: string): ArrayBuffer {
   const padding = '='.repeat((4 - (base64String.length % 4)) % 4)
@@ -52,11 +110,7 @@ async function createPushSubscription(
   return subscription
 }
 
-async function persistPushSubscription(
-  subscription: PushSubscription,
-  previousEndpoint?: string
-): Promise<void> {
-  if (isDeviceLogoutPending()) throw new Error('Device sign-out is pending')
+function subscriptionBody(subscription: PushSubscription, previousEndpoint?: string) {
   const json = subscription.toJSON() as {
     endpoint?: string
     keys?: { p256dh?: string; auth?: string }
@@ -66,12 +120,17 @@ async function persistPushSubscription(
     throw new Error('Push subscription is missing required fields')
   }
 
-  await postJsonWithAuth('/api/push/subscribe', {
+  return {
     endpoint: json.endpoint,
     p256dh: json.keys.p256dh,
     auth: json.keys.auth,
     ...(previousEndpoint && previousEndpoint !== json.endpoint ? { previousEndpoint } : {}),
-  })
+  }
+}
+
+async function persistPushSubscription(subscription: PushSubscription, previousEndpoint?: string) {
+  if (isDeviceLogoutPending()) throw new Error('Device sign-out is pending')
+  await postJsonWithAuth('/api/push/subscribe', subscriptionBody(subscription, previousEndpoint))
   await resumeDevicePush()
 }
 
@@ -119,13 +178,16 @@ export async function syncPushSubscriptionIfGranted(): Promise<PushConnectionSta
   if (Notification.permission === 'default') return 'permission-required'
   if (Notification.permission === 'denied') return 'blocked'
 
+  if (pushConfirmations()?.length !== 0) return 'permission-required'
   return await ensurePushSubscriptionShared()
 }
 
-export async function registerPushSubscription(): Promise<PushConnectionStatus> {
+export async function registerPushSubscription(expectedUserId?: string): Promise<PushConnectionStatus> {
   if (isDeviceLogoutPending()) return 'blocked'
   const unsupported = getUnsupportedStatus()
   if (unsupported) return unsupported
+
+  if (pushConfirmations()?.length) return await confirmPushFromSettings(expectedUserId, false)
 
   const permission =
     Notification.permission === 'default'
@@ -138,7 +200,140 @@ export async function registerPushSubscription(): Promise<PushConnectionStatus> 
   return await ensurePushSubscriptionShared()
 }
 
-export async function repairPushSubscription(): Promise<PushConnectionStatus> {
+function waitForOwnedStep<T>(signal: AbortSignal, start: () => Promise<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const cancelled = () => reject(new Error('Push connection expired'))
+    if (signal.aborted) return cancelled()
+    signal.addEventListener('abort', cancelled, { once: true })
+    Promise.resolve().then(() => {
+      if (signal.aborted) throw new Error('Push connection expired')
+      return start()
+    }).then(resolve, reject).finally(() => signal.removeEventListener('abort', cancelled))
+  })
+}
+
+async function withPushOwner(
+  userId: string,
+  parentSignal: AbortSignal | undefined,
+  action: (signal: AbortSignal) => Promise<PushConnectionStatus>,
+): Promise<PushConnectionStatus> {
+  const operation = new AbortController()
+  const cancel = () => operation.abort()
+  if (parentSignal?.aborted || isDeviceLogoutPending()) return 'blocked'
+  parentSignal?.addEventListener('abort', cancel, { once: true })
+  let stopLogout: (() => void) | undefined
+  let stopAuth: (() => void) | undefined
+  try {
+    stopLogout = subscribeDeviceLogout(() => { if (isDeviceLogoutPending()) cancel() })
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'SIGNED_OUT' || session?.user.id !== userId) cancel()
+    })
+    stopAuth = () => subscription.unsubscribe()
+    return operation.signal.aborted ? 'blocked' : await action(operation.signal)
+  } catch {
+    return 'blocked'
+  } finally {
+    stopAuth?.()
+    stopLogout?.()
+    parentSignal?.removeEventListener('abort', cancel)
+  }
+}
+
+async function connectConfirmedPush(
+  userId: string,
+  signal: AbortSignal,
+  marker: string,
+  previousMarkers: string[],
+  replacement = false,
+): Promise<PushConnectionStatus> {
+  const preparation = new AbortController()
+  const cancelPrep = () => preparation.abort()
+  if (signal.aborted) return 'blocked'
+  signal.addEventListener('abort', cancelPrep, { once: true })
+  const timer = window.setTimeout(cancelPrep, 12_000)
+  const owned = new Set([marker, ...previousMarkers])
+  const step = <T>(action: () => Promise<T>) => waitForOwnedStep(preparation.signal, action)
+  const live = () => {
+    if (signal.aborted || preparation.signal.aborted || isDeviceLogoutPending()) return false
+    const current = pushConfirmations()
+    return Boolean(current?.includes(marker) && current.every((key) => owned.has(key)))
+  }
+  try {
+    if (!live()) return 'blocked'
+    const before = await step(() => supabase.auth.getSession())
+    if (!live() || before.error || before.data.session?.user.id !== userId) return 'blocked'
+    const registration = await step(getReadyRegistration)
+    if (!live()) return 'blocked'
+    const existing = await step(() => registration.pushManager.getSubscription())
+    if (!live()) return 'blocked'
+    if (replacement && existing) {
+      const removed = await step(() => existing.unsubscribe())
+      if (!removed || !live()) return 'blocked'
+    }
+    const subscription = existing && !replacement ? existing : await step(() => createPushSubscription(registration))
+    if (!live()) return 'blocked'
+    const body = subscriptionBody(subscription, replacement ? existing?.endpoint : undefined)
+    const { data: { session }, error } = await step(() => supabase.auth.getSession())
+    if (!live() || error || session?.user.id !== userId || !session.access_token) return 'blocked'
+
+    // The deadline bounds preparation, not a previously admitted server write.
+    window.clearTimeout(timer)
+    await postJson('/api/push/subscribe', body, {
+      headers: { Authorization: `Bearer ${session.access_token}` },
+      signal,
+    })
+    if (!live()) return 'blocked'
+    await resumeDevicePush()
+    if (!live()) return 'blocked'
+    clearPushConfirmations(owned)
+    return 'connected'
+  } finally {
+    window.clearTimeout(timer)
+    signal.removeEventListener('abort', cancelPrep)
+  }
+}
+
+/** Call synchronously from the explicit alarm-card tap, before any awaited work. */
+export async function registerEventAlarmPush(userId: string, scopeSignal: AbortSignal): Promise<PushConnectionStatus> {
+  if (!userId || scopeSignal.aborted || !canOfferEventAlarmPush()) return 'blocked'
+  const previousMarkers = pushConfirmations()
+  if (!previousMarkers) return 'blocked'
+  const marker = reservePushConfirmation()
+  if (!marker) return 'blocked'
+  eventAlarmPermissionPending = marker
+  try {
+    return await withPushOwner(userId, scopeSignal, async (signal) => {
+      const permission = await Notification.requestPermission()
+      if (eventAlarmPermissionPending === marker) eventAlarmPermissionPending = null
+      if (permission !== 'granted') {
+        if (Notification.permission !== 'granted') clearPushConfirmations([marker])
+        return permission === 'denied' ? 'blocked' : 'permission-required'
+      }
+      return await connectConfirmedPush(userId, signal, marker, previousMarkers)
+    })
+  } finally {
+    if (eventAlarmPermissionPending === marker) eventAlarmPermissionPending = null
+  }
+}
+
+async function confirmPushFromSettings(userId: string | undefined, replacement: boolean): Promise<PushConnectionStatus> {
+  if (!userId) return 'blocked'
+  const previousMarkers = pushConfirmations()
+  if (!previousMarkers?.length) return 'blocked'
+  const marker = reservePushConfirmation()
+  if (!marker) return 'blocked'
+  const status = await withPushOwner(userId, undefined, async (signal) => {
+    const permission = Notification.permission === 'default' && !replacement
+      ? await Notification.requestPermission()
+      : Notification.permission
+    if (permission !== 'granted') return permission === 'denied' ? 'blocked' : 'permission-required'
+    return await connectConfirmedPush(userId, signal, marker, previousMarkers, replacement)
+  })
+  if (status !== 'connected') clearPushConfirmations([marker])
+  return status
+}
+
+export async function repairPushSubscription(expectedUserId?: string): Promise<PushConnectionStatus> {
   if (isDeviceLogoutPending()) return 'blocked'
   const unsupported = getUnsupportedStatus()
   if (unsupported) return unsupported
@@ -146,6 +341,7 @@ export async function repairPushSubscription(): Promise<PushConnectionStatus> {
   if (Notification.permission === 'default') return 'permission-required'
   if (Notification.permission === 'denied') return 'blocked'
 
+  if (pushConfirmations()?.length) return await confirmPushFromSettings(expectedUserId, true)
   if (syncInFlight) {
     try {
       await syncInFlight
