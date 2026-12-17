@@ -553,7 +553,7 @@ export function CalendarGrid({
                         {dayHolidays.map((h) => (
                           <div
                             key={`${h.countryCode}-${h.date}`}
-                            className="h-[17px] w-full truncate rounded-sm bg-red-200 px-0.5 text-[11px] font-medium leading-[17px] text-red-950 dark:bg-red-900 dark:text-red-100"
+                            className="h-[17px] w-full truncate rounded-sm bg-red-200 px-0.5 text-center text-[11px] font-medium leading-[17px] text-red-950 dark:bg-red-900 dark:text-red-100"
                           >
                             {h.localName}
                           </div>
