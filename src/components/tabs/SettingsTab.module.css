@@ -221,7 +221,7 @@ button.row:not(:disabled):active {
 }
 
 :global(.dark) [aria-checked='true'] .toggle {
-  background: var(--accent-400);
+  background: var(--dark-settings-toggle, var(--accent-400));
 }
 
 [aria-checked='true'] .toggle::before {

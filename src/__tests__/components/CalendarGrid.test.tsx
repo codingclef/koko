@@ -841,8 +841,8 @@ describe('라벨 색상 우선순위', () => {
     const event = makeEvent({ is_all_day: true, label_color: '#10b981', title: '에메랄드 일정' })
     render(<CalendarGrid {...defaultProps} events={[event]} />)
     const chip = screen.getByText('에메랄드 일정')
-    // #10b981 → toDisplayColor → #30b87c = rgb(48, 184, 124)
-    expect(chip.style.backgroundColor).toBe('rgb(48, 184, 124)')
+    // #10b981 → toEventLabelDisplayColor → #50b58b = rgb(80, 181, 139)
+    expect(chip.style.backgroundColor).toBe('rgb(80, 181, 139)')
   })
 
   it('label_color가 null이면 캘린더 색상의 display 색상을 사용한다', () => {
@@ -877,37 +877,37 @@ describe('라벨 색상 우선순위', () => {
 
 describe('칩 variant', () => {
   it('is_all_day=true 단일 일정은 solid fill + contrasting ink로 렌더된다', () => {
-    const event = makeEvent({ is_all_day: true, title: '종일일정' })
+    const event = makeEvent({ label_color: '#f97316', is_all_day: true, title: '종일일정' })
     render(<CalendarGrid {...defaultProps} events={[event]} />)
     const chip = screen.getByText('종일일정')
-    // #f97316 → toDisplayColor → #e89454 = rgb(232, 148, 84)
-    expect(chip.style.backgroundColor).toBe('rgb(232, 148, 84)')
+    // #f97316 → toEventLabelDisplayColor → #e79f75 = rgb(231, 159, 117)
+    expect(chip.style.backgroundColor).toBe('rgb(231, 159, 117)')
     expect(chip.style.color).toBe('rgb(0, 0, 0)')
     expect(chip).not.toHaveClass('calendar-tinted-label')
   })
 
   it('is_all_day=false 단일 일정은 tint 배경 + colored text로 렌더된다', () => {
-    const event = makeEvent({ is_all_day: false, title: '시간일정' })
+    const event = makeEvent({ label_color: '#f97316', is_all_day: false, title: '시간일정' })
     render(<CalendarGrid {...defaultProps} events={[event]} />)
     const chip = screen.getByText('시간일정')
-    // #e8945426 → rgba(232, 148, 84, 0.15)
-    expect(chip.style.backgroundColor).toBe('rgba(232, 148, 84, 0.15)')
-    expect(chip.style.getPropertyValue('--calendar-label-color')).toBe('#e89454')
+    // #e79f7526 → rgba(231, 159, 117, 0.15)
+    expect(chip.style.backgroundColor).toBe('rgba(231, 159, 117, 0.15)')
+    expect(chip.style.getPropertyValue('--calendar-label-color')).toBe('#e79f75')
     expect(chip).toHaveClass('calendar-tinted-label')
   })
 
   it('같은 날 allDay + timed 이벤트가 함께 있을 때 둘 다 올바른 variant로 렌더된다', () => {
-    const allDay = makeEvent({ id: 'a1', is_all_day: true, title: '종일', start_at: '2025-06-15T00:00:00Z' })
-    const timed = makeEvent({ id: 'a2', is_all_day: false, title: '시간', start_at: '2025-06-15T10:00:00Z' })
+    const allDay = makeEvent({ id: 'a1', label_color: '#f97316', is_all_day: true, title: '종일', start_at: '2025-06-15T00:00:00Z' })
+    const timed = makeEvent({ id: 'a2', label_color: '#f97316', is_all_day: false, title: '시간', start_at: '2025-06-15T10:00:00Z' })
     render(<CalendarGrid {...defaultProps} events={[allDay, timed]} />)
 
     const allDayChip = screen.getByText('종일')
-    expect(allDayChip.style.backgroundColor).toBe('rgb(232, 148, 84)')
+    expect(allDayChip.style.backgroundColor).toBe('rgb(231, 159, 117)')
     expect(allDayChip.style.color).toBe('rgb(0, 0, 0)')
 
     const timedChip = screen.getByText('시간')
-    expect(timedChip.style.backgroundColor).toBe('rgba(232, 148, 84, 0.15)')
-    expect(timedChip.style.getPropertyValue('--calendar-label-color')).toBe('#e89454')
+    expect(timedChip.style.backgroundColor).toBe('rgba(231, 159, 117, 0.15)')
+    expect(timedChip.style.getPropertyValue('--calendar-label-color')).toBe('#e79f75')
   })
 
   it('공휴일 칩은 red 대비 색상을 사용한다', () => {

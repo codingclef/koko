@@ -187,13 +187,19 @@ describe('SettingsTab 앱 서브뷰 — 알림', () => {
     expect(mockSetTheme).toHaveBeenCalledWith('dark')
   })
 
-  it('테마 색상 6개 중 현재 선택을 표시하고 변경한 키를 저장한다', async () => {
+  it('기존 색상과 청자·오디를 표시하고 변경한 키를 저장한다', async () => {
     await navigateToSettingsDetail(/^화면 및 테마 /)
     const colors = within(screen.getByRole('group', { name: '테마 색상' }))
-    expect(colors.getAllByRole('button')).toHaveLength(6)
+    expect(colors.getAllByRole('button').map((button) => button.textContent)).toEqual([
+      '탠저린', '세이지', '오션', '로즈', '바이올렛', '데님', '청자', '오디',
+    ])
     expect(colors.getByRole('button', { pressed: true })).toHaveAccessibleName('탠저린')
-    fireEvent.click(colors.getByRole('button', { name: '세이지', pressed: false }))
+    await act(async () => { fireEvent.click(colors.getByRole('button', { name: '세이지', pressed: false })) })
     expect(defaultProps.updatePreferences).toHaveBeenCalledWith({ app_theme: 'sage' })
+    await act(async () => { fireEvent.click(colors.getByRole('button', { name: '청자', pressed: false })) })
+    expect(defaultProps.updatePreferences).toHaveBeenCalledWith({ app_theme: 'celadon' })
+    await act(async () => { fireEvent.click(colors.getByRole('button', { name: '오디', pressed: false })) })
+    expect(defaultProps.updatePreferences).toHaveBeenCalledWith({ app_theme: 'mulberry' })
     expect(mockSetTheme).not.toHaveBeenCalled()
   })
 

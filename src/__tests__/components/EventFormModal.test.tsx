@@ -4,12 +4,6 @@ import { getEventSuggestions, type Calendar } from '@/lib/calendar'
 
 jest.mock('@/lib/calendar', () => ({
   getEventSuggestions: jest.fn().mockResolvedValue([]),
-  LABEL_COLORS: ['#f97316', '#3b82f6', '#10b981'],
-  LABEL_COLOR_NAMES: {
-    '#f97316': '주황색',
-    '#3b82f6': '파란색',
-    '#10b981': '에메랄드',
-  },
 }))
 jest.mock('@/lib/supabase', () => ({
   supabase: {},
@@ -509,7 +503,7 @@ describe('EventFormModal', () => {
     ['알람', () => fireEvent.click(screen.getByRole('button', { name: '1주 전 추가' }))],
     ['메모', () => fireEvent.change(screen.getByPlaceholderText('메모 (선택)'), { target: { value: '진료 카드' } })],
     ['캘린더', () => fireEvent.click(screen.getByText('개인'))],
-    ['라벨', () => { fireEvent.click(screen.getByText('라벨')); fireEvent.click(screen.getByTitle('파란색')) }],
+    ['라벨', () => { fireEvent.click(screen.getByText('라벨')); fireEvent.click(screen.getByTitle('연한 파랑')) }],
     ['반복', () => { fireEvent.click(screen.getByText('안 함')); fireEvent.click(screen.getByText('매주')) }],
   ] as const)('제목 없이 %s만 변경해도 닫기 전에 확인한다', (_, change) => {
     render(<EventFormModal {...defaultProps} calendars={multipleCalendars} initialDate={new Date(2027, 3, 1)} />)
@@ -1205,7 +1199,7 @@ describe('라벨 색상', () => {
 
   it('defaultLabelColor가 있으면 색상 이름이 표시된다', () => {
     render(<EventFormModal {...defaultProps} defaultLabelColor="#10b981" />)
-    expect(screen.getByText('에메랄드')).toBeInTheDocument()
+    expect(screen.getByText('비취색')).toBeInTheDocument()
   })
 
   it('캘린더별 기본 색상이 계정 기본 색상보다 우선한다', () => {
@@ -1216,7 +1210,7 @@ describe('라벨 색상', () => {
         defaultLabelColorsByCalendar={{ 'cal-1': '#10b981' }}
       />
     )
-    expect(screen.getByText('에메랄드')).toBeInTheDocument()
+    expect(screen.getByText('비취색')).toBeInTheDocument()
   })
 
   it('색상을 직접 고르기 전에는 캘린더 변경에 맞춰 기본 색상이 바뀐다', () => {
@@ -1233,7 +1227,7 @@ describe('라벨 색상', () => {
     )
 
     fireEvent.click(screen.getByText('개인'))
-    expect(screen.getByText('파란색')).toBeInTheDocument()
+    expect(screen.getByText('연한 파랑')).toBeInTheDocument()
   })
 
   it('사용자가 직접 고른 색상은 캘린더를 변경해도 유지한다', () => {
@@ -1249,9 +1243,9 @@ describe('라벨 색상', () => {
     )
 
     fireEvent.click(screen.getByText('라벨'))
-    fireEvent.click(screen.getByTitle('파란색'))
+    fireEvent.click(screen.getByTitle('연한 파랑'))
     fireEvent.click(screen.getByText('개인'))
-    expect(screen.getByText('파란색')).toBeInTheDocument()
+    expect(screen.getByText('연한 파랑')).toBeInTheDocument()
   })
 
   it('캘린더별 null 설정은 계정 기본 색상보다 우선한다', () => {
@@ -1269,7 +1263,7 @@ describe('라벨 색상', () => {
     const { rerender } = render(
       <EventFormModal {...defaultProps} defaultLabelColor="#f97316" />
     )
-    expect(screen.getByText('주황색')).toBeInTheDocument()
+    expect(screen.getByText('살구색')).toBeInTheDocument()
 
     rerender(
       <EventFormModal
@@ -1278,7 +1272,7 @@ describe('라벨 색상', () => {
         defaultLabelColorsByCalendar={{ 'cal-1': '#10b981' }}
       />
     )
-    expect(screen.getByText('에메랄드')).toBeInTheDocument()
+    expect(screen.getByText('비취색')).toBeInTheDocument()
   })
 
   it('기존 이벤트의 label_color가 defaultLabelColor보다 우선한다', () => {
@@ -1297,7 +1291,7 @@ describe('라벨 색상', () => {
         defaultLabelColorsByCalendar={{ 'cal-1': '#f97316' }}
       />
     )
-    expect(screen.getByText('파란색')).toBeInTheDocument()
+    expect(screen.getByText('연한 파랑')).toBeInTheDocument()
   })
 
   it('기존 이벤트의 label_color가 null이면 defaultLabelColor를 무시하고 null을 유지한다', async () => {
@@ -1316,10 +1310,22 @@ describe('라벨 색상', () => {
     )
   })
 
-  it('라벨 색상 버튼 클릭 시 팔레트가 열린다', () => {
-    render(<EventFormModal {...defaultProps} />)
-    fireEvent.click(screen.getByText('라벨'))
-    expect(screen.getByTitle('주황색')).toBeInTheDocument()
+  it('한 팔레트에 12색을 표시하고 선택 후 이전 ID를 저장한다', async () => {
+    render(<EventFormModal {...defaultProps} defaultLabelColor="#f97316" />)
+    const toggle = screen.getByRole('button', { name: /^라벨/ })
+    fireEvent.click(toggle)
+    const palette = screen.getByRole('group', { name: '라벨 색상' })
+    expect(within(palette).getAllByRole('button')).toHaveLength(12)
+    expect(within(palette).getByRole('button', { name: '살구색' })).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(within(palette).getByRole('button', { name: '연두색' }))
+    expect(toggle).toHaveTextContent('연두색')
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(toggle).toHaveFocus()
+    fireEvent.change(screen.getByPlaceholderText('제목'), { target: { value: '새 라벨 테스트' } })
+    await act(async () => { fireEvent.click(screen.getByText('저장')) })
+    expect(defaultProps.onSave).toHaveBeenCalledWith(
+      expect.objectContaining({ labelColor: '#22c55e' })
+    )
   })
 
   it('저장 시 onSave에 labelColor가 포함된다', async () => {

@@ -6,7 +6,7 @@ import { useModalFocus } from '@/hooks/useModalFocus'
 import { getRecurrenceRule, getReminders, type Calendar, type CalendarEvent, type EventReminder } from '@/lib/calendar'
 import { formatReminderOffset } from '@/lib/event-reminder-options'
 import { getReminderTriggerAt, REMINDER_DATE_FORMAT } from '@/lib/reminders'
-import { toDisplayColor } from '@/lib/label-colors'
+import { resolveEventDisplayColor } from '@/lib/label-colors'
 import { buildRecurrenceEndLabel, buildRecurrenceLabel, type RecurrenceRule } from '@/types/recurrence'
 
 function formatDatetime(isoString: string, isAllDay: boolean): string {
@@ -111,7 +111,7 @@ export function EventDetailSheet({ event, calendars, onClose, onEdit, onDelete }
             {(event.label_color || cal) && (
               <span
                 className="w-3 h-3 rounded-full shrink-0"
-                style={{ backgroundColor: (event.label_color ?? cal?.color) ? toDisplayColor(event.label_color ?? cal!.color) : undefined }}
+                style={{ backgroundColor: resolveEventDisplayColor(event.label_color, cal?.color) }}
               />
             )}
             <h3 id={titleId} className="font-bold text-lg text-stone-800 dark:text-stone-100 line-clamp-2 break-words">
