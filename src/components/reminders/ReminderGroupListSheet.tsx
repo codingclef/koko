@@ -176,7 +176,7 @@ export function ReminderGroupListSheet({
     <div role="dialog" aria-modal="true" aria-label="리마인더 그룹" className="fixed inset-0 z-[70] bg-white dark:bg-stone-950 overflow-hidden">
       {(view === 'list' || (view === 'detail' && !selectedGroup)) && (
         <div className="flex h-full flex-col">
-          <div className="flex shrink-0 items-center justify-between px-4 pt-12 pb-4">
+          <div className="flex shrink-0 items-center justify-between px-4 koko-fullscreen-list-header">
             <h1 className="text-xl font-bold text-stone-800 dark:text-stone-100">리마인더 그룹</h1>
             <button
               onClick={onClose}
@@ -458,7 +458,7 @@ function ReminderGroupDetailScreen({
 
   return (
     <div className="absolute inset-0 flex flex-col overflow-hidden bg-stone-50 dark:bg-stone-950">
-      <div className="flex shrink-0 items-center gap-1 bg-stone-50 px-4 pt-12 pb-4 dark:bg-stone-950">
+      <div className="flex shrink-0 items-center gap-1 bg-stone-50 px-4 koko-fullscreen-list-header dark:bg-stone-950">
         <button
           onClick={onBack}
           aria-label="뒤로"

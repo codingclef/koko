@@ -106,7 +106,7 @@ export function CalendarDetailScreen({
   return (
     <div className="absolute inset-0 flex flex-col bg-stone-50 dark:bg-stone-950 overflow-hidden">
       {/* 헤더 */}
-      <div className="flex items-center gap-1 px-4 pt-12 pb-4 shrink-0 bg-stone-50 dark:bg-stone-950">
+      <div className="flex items-center gap-1 px-4 shrink-0 koko-fullscreen-list-header bg-stone-50 dark:bg-stone-950">
         <button
           onClick={onBack}
           className="flex items-center justify-center min-h-[44px] min-w-[44px] -ml-2.5 rounded-xl text-stone-500 dark:text-stone-400 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors"
