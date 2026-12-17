@@ -29,28 +29,18 @@ interface StoredRecurrenceRule {
   lunar_leap: boolean | null
 }
 
-async function getStoredRecurrenceRule(eventId: string): Promise<StoredRecurrenceRule | null> {
-  const { data: event, error: eventError } = await supabaseAdmin
-    .from('events')
-    .select('series_id')
-    .eq('id', eventId)
-    .maybeSingle()
-  if (eventError) throw eventError
-  if (!event?.series_id) return null
-  const { data: series, error: seriesError } = await supabaseAdmin
-    .from('recurrence_series')
-    .select('rule_id')
-    .eq('id', event.series_id)
-    .maybeSingle()
-  if (seriesError) throw seriesError
-  if (!series?.rule_id) return null
-  const { data: rule, error: ruleError } = await supabaseAdmin
-    .from('recurrence_rules')
-    .select('freq, interval, end_date, lunar_month, lunar_day, lunar_leap')
-    .eq('id', series.rule_id)
-    .maybeSingle()
-  if (ruleError) throw ruleError
-  return (rule as StoredRecurrenceRule | null) ?? null
+function isStoredRecurrenceRule(value: unknown): value is StoredRecurrenceRule {
+  if (typeof value !== 'object' || value === null) return false
+  const rule = value as Partial<StoredRecurrenceRule>
+  return (rule.freq === 'daily' || rule.freq === 'weekly' || rule.freq === 'monthly' ||
+      rule.freq === 'yearly' || rule.freq === 'lunar_yearly') &&
+    typeof rule.interval === 'number' && Number.isInteger(rule.interval) && rule.interval >= 1 &&
+    (rule.end_date === null || (typeof rule.end_date === 'string' && isDateString(rule.end_date))) &&
+    (rule.freq !== 'lunar_yearly' || (
+      typeof rule.lunar_month === 'number' && Number.isInteger(rule.lunar_month) && rule.lunar_month >= 1 && rule.lunar_month <= 12 &&
+      typeof rule.lunar_day === 'number' && Number.isInteger(rule.lunar_day) && rule.lunar_day >= 1 && rule.lunar_day <= 30 &&
+      typeof rule.lunar_leap === 'boolean'
+    ))
 }
 
 interface UpdateEventRequest {
@@ -358,15 +348,23 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
         return NextResponse.json({ error: 'localStartDate required for following split' }, { status: 400 })
       }
 
-      let storedRule: StoredRecurrenceRule | null
-      try {
-        storedRule = await getStoredRecurrenceRule(eventId)
-      } catch {
+      const { data: authorizedRule, error: ruleError } = await supabaseAdmin.rpc(
+        'get_following_event_rule_authorized',
+        { p_actor_user_id: actorUserId, p_event_id: eventId, p_anchor_date: anchorOccurrenceDate },
+      )
+      if (ruleError) {
+        if (ruleError.message === 'forbidden') return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+        if (ruleError.message === 'not_found') return NextResponse.json({ error: 'Event not found' }, { status: 404 })
+        if (ruleError.message === 'not_series_event') return NextResponse.json({ error: 'Not a series event' }, { status: 400 })
         return NextResponse.json({ error: 'Failed to load recurrence rule' }, { status: 500 })
       }
+      if (!isStoredRecurrenceRule(authorizedRule)) {
+        return NextResponse.json({ error: 'Failed to load recurrence rule' }, { status: 500 })
+      }
+      const storedRule = authorizedRule
       const requestedFreq = body.recurrence?.freq ?? null
       // Lunar series: date move without a rule change away from lunar is blocked.
-      if (storedRule?.freq === 'lunar_yearly'
+      if (storedRule.freq === 'lunar_yearly'
           && (requestedFreq === null || requestedFreq === 'lunar_yearly')
           && body.localStartDate !== anchorOccurrenceDate) {
         return NextResponse.json(
@@ -398,7 +396,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
         return NextResponse.json({ error: 'Invalid recurrence end date' }, { status: 400 })
       }
 
-      const effectiveFreq = requestedFreq ?? storedRule?.freq ?? null
+      const effectiveFreq = requestedFreq ?? storedRule.freq
       let splitRpcName: 'split_recurring_series_following_authorized' | 'split_lunar_recurring_series_following_authorized' = 'split_recurring_series_following_authorized'
       let splitRpcArgs: Record<string, unknown> = {
         p_actor_user_id:          actorUserId,
@@ -429,9 +427,9 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
         let occurrenceDates: string[]
         const effectiveEndDate = body.recurrence
           ? (body.recurrence.endDate ?? null)
-          : (storedRule?.end_date ?? null)
+          : (storedRule.end_date ?? null)
         try {
-          if (storedRule?.freq === 'lunar_yearly' && requestedFreq !== null
+          if (storedRule.freq === 'lunar_yearly' && requestedFreq !== null
               && storedRule.lunar_month != null && storedRule.lunar_day != null
               && storedRule.lunar_leap != null
               && body.localStartDate === anchorOccurrenceDate) {
@@ -443,7 +441,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
               day: storedRule.lunar_day,
               leap: storedRule.lunar_leap,
             }
-          } else if (storedRule?.freq === 'lunar_yearly' && requestedFreq === null
+          } else if (storedRule.freq === 'lunar_yearly' && requestedFreq === null
               && storedRule.lunar_month != null && storedRule.lunar_day != null
               && storedRule.lunar_leap != null) {
             anchor = {

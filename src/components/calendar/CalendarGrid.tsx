@@ -34,7 +34,7 @@ import {
   splitSegmentsByHolidayOffsets,
   type CalendarDayCell as DayCell,
 } from '@/lib/calendar-grid'
-import { getEventLabelSolidInk, getVividEventLabelStyle, resolveEventDisplayColor } from '@/lib/label-colors'
+import { getEventLabelStyle, getSolidLabelInk, resolveEventDisplayColor } from '@/lib/label-colors'
 import type { Holiday } from '@/types/holidays'
 
 const DOW = ['일', '월', '화', '수', '목', '금', '토']
@@ -43,9 +43,9 @@ const LUNAR_DATE_HEIGHT = 12   // px – text-[9px] leading-tight (9 × 1.25 ≈
 const WEEKDAY_HEADER_HEIGHT = 24
 
 function getChipStyle(isAllDay: boolean, color: string, labelColor: string | null): CSSProperties {
-  const vividStyle = getVividEventLabelStyle(labelColor, !isAllDay)
-  if (vividStyle) return vividStyle
-  if (isAllDay) return { backgroundColor: color, color: getEventLabelSolidInk(labelColor, color) }
+  const labelStyle = getEventLabelStyle(labelColor, isAllDay ? 'solid' : 'timed')
+  if (labelStyle) return labelStyle
+  if (isAllDay) return { backgroundColor: color, color: getSolidLabelInk(color) }
   return { backgroundColor: color + '26', '--calendar-label-color': color } as CSSProperties
 }
 
@@ -659,7 +659,10 @@ export function CalendarGrid({
         {draggedEvent ? (
           <div
             className="event-label-tone max-w-36 truncate rounded-sm px-2 py-1 text-[11px] font-medium leading-tight shadow-lg"
-            style={getChipStyle(true, getEventColor(draggedEvent), draggedEvent.label_color)}
+            style={
+              getEventLabelStyle(draggedEvent.label_color, draggedEvent.is_all_day ? 'solid' : 'timed')
+              ?? getChipStyle(true, getEventColor(draggedEvent), draggedEvent.label_color)
+            }
           >
             {draggedEvent.title}
           </div>

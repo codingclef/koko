@@ -758,6 +758,10 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      get_following_event_rule_authorized: {
+        Args: { p_actor_user_id: string; p_event_id: string; p_anchor_date: string }
+        Returns: Json
+      }
       get_app_access: {
         Args: { p_user_id: string }
         Returns: Json

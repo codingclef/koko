@@ -1353,11 +1353,11 @@ describe('라벨 색상', () => {
     )
   })
 
-  it('기본색에 기존 12색을 표시하고 선택 후 이전 ID를 저장한다', async () => {
+  it('파스텔에 기존 12색을 표시하고 선택 후 이전 ID를 저장한다', async () => {
     render(<EventFormModal {...defaultProps} defaultLabelColor="#f97316" />)
     const toggle = screen.getByRole('button', { name: /^라벨/ })
     fireEvent.click(toggle)
-    const palette = screen.getByRole('group', { name: '기본색' })
+    const palette = screen.getByRole('group', { name: '파스텔' })
     expect(within(palette).getAllByRole('button')).toHaveLength(12)
     expect(within(palette).getByRole('button', { name: '살구색' })).toHaveAttribute('aria-pressed', 'true')
     fireEvent.click(within(palette).getByRole('button', { name: '연두색' }))
@@ -1382,7 +1382,7 @@ describe('라벨 색상', () => {
     const toggle = screen.getByRole('button', { name: /^라벨/ })
     expect(toggle).toHaveTextContent('코발트')
     fireEvent.click(toggle)
-    const vivid = screen.getByRole('group', { name: '선명한 색' })
+    const vivid = screen.getByRole('group', { name: '비비드' })
     expect(within(vivid).getAllByRole('button')).toHaveLength(6)
     expect(within(vivid).getByRole('button', { name: '코발트' })).toHaveAttribute('aria-pressed', 'true')
     fireEvent.click(within(vivid).getByRole('button', { name: '핫핑크' }))
@@ -1391,6 +1391,23 @@ describe('라벨 색상', () => {
     fireEvent.change(screen.getByPlaceholderText('제목'), { target: { value: '새 라벨' } })
     await act(async () => { fireEvent.click(screen.getByText('저장')) })
     expect(defaultProps.onSave).toHaveBeenCalledWith(expect.objectContaining({ labelColor: '#ffaccf' }))
+  })
+
+  it('같은 원형 선택과 요약 표시가 일정 종류에 맞는 색을 사용한다', () => {
+    render(<EventFormModal {...defaultProps} defaultLabelColorsByCalendar={{ 'cal-1': '#ffaccf' }} />)
+    const toggle = screen.getByRole('button', { name: /^라벨/ })
+    const circleStyles = () => (within(screen.getByRole('group', { name: '비비드' }))
+      .getByRole('button', { name: '핫핑크' }).querySelector('span[aria-hidden="true"]') as HTMLElement).style
+    const summaryStyles = () => (toggle.querySelector('.event-label-tone') as HTMLElement).style
+
+    fireEvent.click(toggle)
+    expect(circleStyles().getPropertyValue('--event-label-light-fill')).toBe('#f64a96')
+    expect(circleStyles().getPropertyValue('--event-label-light-ink')).toBe('#4d0027')
+    expect(summaryStyles().getPropertyValue('--event-label-light-fill')).toBe('#f64a96')
+    fireEvent.click(screen.getByRole('button', { name: '종일' }))
+    expect(circleStyles().getPropertyValue('--event-label-light-fill')).toBe('#f7559c')
+    expect(circleStyles().getPropertyValue('--event-label-dark-ink')).toBe('#ffd4e6')
+    expect(summaryStyles().getPropertyValue('--event-label-light-fill')).toBe('#f7559c')
   })
 
   it('저장 시 onSave에 labelColor가 포함된다', async () => {

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { dispatchPushNotifications } from '@/lib/push-utils'
 import { isAuthorizedCronRequest } from '@/lib/cron-auth'
+import { DigestReadBudget, digestChunks, readDigestPages, type DigestKey } from '@/lib/daily-digest-pagination'
 
 type EventRow = {
   id: string
@@ -37,7 +38,8 @@ function buildBody(events: EventRow[]): string {
   const sorted = [...events].sort((a, b) => {
     if (a.is_all_day !== b.is_all_day) return a.is_all_day ? -1 : 1
     if (a.start_at !== b.start_at) return a.start_at < b.start_at ? -1 : 1
-    return a.title < b.title ? -1 : a.title > b.title ? 1 : 0
+    if (a.title !== b.title) return a.title < b.title ? -1 : 1
+    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
   })
 
   const shown = sorted.slice(0, 5)
@@ -50,30 +52,58 @@ function buildBody(events: EventRow[]): string {
   return ['오늘 하루도 힘차게 달려보아요!', ...lines].join('\n')
 }
 
+async function readScopedPages<Row>(
+  budget: DigestReadBudget,
+  ids: readonly string[],
+  load: (chunk: string[], after: DigestKey | undefined, limit: number) => PromiseLike<{ data: Row[] | null; error: unknown }>,
+  key: (row: Row) => DigestKey,
+  scope: (row: Row) => string | null,
+): Promise<Row[]> {
+  const result: Row[] = []
+  for (const chunk of digestChunks(ids)) {
+    const allowed = new Set(chunk)
+    const rows = await readDigestPages(budget, (after, limit) => load(chunk, after, limit), key)
+    for (const row of rows) {
+      const id = scope(row)
+      if (!id || !allowed.has(id)) throw new Error('Digest input outside requested scope')
+      result.push(row)
+    }
+  }
+  return result
+}
+
 async function queryTodayEvents(
-  filter: { type: 'family'; ids: string[] } | { type: 'calendar'; ids: string[] },
+  budget: DigestReadBudget,
+  filter: { type: 'family' | 'calendar'; ids: string[] },
   todayStart: string,
   todayEnd: string
 ): Promise<EventRow[]> {
-  const base = supabaseAdmin
-    .from('events')
-    .select('id, family_id, calendar_id, title, start_at, end_at, is_all_day')
-    .eq('is_cancelled', false)
-    .lte('start_at', todayEnd)
-    .or([
-      `and(is_all_day.eq.true,end_at.gte.${todayStart})`,      // 멀티데이 종일
-      `and(is_all_day.eq.true,end_at.is.null,start_at.gte.${todayStart})`, // 단일 종일
-      `and(is_all_day.eq.false,start_at.gte.${todayStart})`,   // 시간 이벤트
-    ].join(','))
+  return readScopedPages<EventRow>(budget, filter.ids, (ids, after, limit) => {
+    const base = supabaseAdmin
+      .from('events')
+      .select('id, family_id, calendar_id, title, start_at, end_at, is_all_day')
+      .eq('is_cancelled', false)
+      .lte('start_at', todayEnd)
+      .or([
+        `and(is_all_day.eq.true,end_at.gte.${todayStart})`,      // 멀티데이 종일
+        `and(is_all_day.eq.true,end_at.is.null,start_at.gte.${todayStart})`, // 단일 종일
+        `and(is_all_day.eq.false,start_at.gte.${todayStart})`,   // 시간 이벤트
+      ].join(','))
+    const query = filter.type === 'family'
+      ? base.in('family_id', ids).is('calendar_id', null)
+      : base.in('calendar_id', ids)
+    if (after) query.gt('id', after[0])
+    return query.order('id').limit(limit)
+  }, (row) => [row.id], (row) => {
+    if (filter.type === 'calendar') return row.calendar_id
+    return row.calendar_id === null ? row.family_id : null
+  })
+}
 
-  const query =
-    filter.type === 'family'
-      ? base.in('family_id', filter.ids).is('calendar_id', null)
-      : base.in('calendar_id', filter.ids)
-
-  const { data, error } = await query
-  if (error) throw new Error(`queryTodayEvents failed: ${error.message}`)
-  return (data ?? []) as EventRow[]
+function sameDigestEvent(left: EventRow, right: EventRow): boolean {
+  return left.family_id === right.family_id && left.calendar_id === right.calendar_id
+    && left.start_at === right.start_at && left.end_at === right.end_at
+    && left.is_all_day === right.is_all_day && left.title === right.title
 }
 
 function digestJson(body: Record<string, unknown>, status = 200) {
@@ -110,69 +140,94 @@ async function handleDailyDigest(req: NextRequest) {
 async function runDailyDigest() {
   const { start: todayStart, end: todayEnd, date: sentDate } = getTodayKST()
 
-  const { data: subRows, error: subError } = await supabaseAdmin.from('push_subscriptions').select('user_id')
-  if (subError) return digestJson({ error: 'DB error' }, 500)
-  const allUserIds = [...new Set((subRows ?? []).map((r) => r.user_id).filter(Boolean))] as string[]
+  const budget = new DigestReadBudget()
+  const discoveredSubs = await readDigestPages<{ id: string; user_id: string | null }>(budget, (after, limit) => {
+    const query = supabaseAdmin.from('push_subscriptions').select('id, user_id')
+    if (after) query.gt('id', after[0])
+    return query.order('id').limit(limit)
+  }, (row) => [row.id])
+  const discoveredOwners = new Map(discoveredSubs.map((row) => [row.id, row.user_id]))
+  const allUserIds = [...new Set(discoveredSubs.map((row) => row.user_id).filter((id): id is string => !!id))]
   if (allUserIds.length === 0) return digestResult(0, createSkippedReasons())
 
-  const { data: sentLogs, error: sentLogsError } = await supabaseAdmin
-    .from('daily_digest_log')
-    .select('user_id')
-    .eq('sent_date', sentDate)
-    .in('user_id', allUserIds)
-  if (sentLogsError) return digestJson({ error: 'DB error' }, 500)
-  const alreadySentSet = new Set((sentLogs ?? []).map((r) => r.user_id))
+  const sentLogs = await readScopedPages<{ user_id: string }>(budget, allUserIds, (ids, after, limit) => {
+    const query = supabaseAdmin.from('daily_digest_log').select('user_id').eq('sent_date', sentDate).in('user_id', ids)
+    if (after) query.gt('user_id', after[0])
+    return query.order('user_id').limit(limit)
+  }, (row) => [row.user_id], (row) => row.user_id)
+  const alreadySentSet = new Set(sentLogs.map((row) => row.user_id))
   const pendingUserIds = allUserIds.filter((id) => !alreadySentSet.has(id))
   const skippedReasons = createSkippedReasons(allUserIds.length - pendingUserIds.length)
   if (pendingUserIds.length === 0) return digestResult(0, skippedReasons)
 
   const [memberRows, calMemberRows, allSubsRows] = await Promise.all([
-    supabaseAdmin.from('family_members').select('user_id, family_id').in('user_id', pendingUserIds),
-    supabaseAdmin.from('calendar_members').select('user_id, calendar_id').in('user_id', pendingUserIds),
-    supabaseAdmin.from('push_subscriptions').select('id, endpoint, p256dh, auth, user_id').in('user_id', pendingUserIds),
+    readScopedPages<{ user_id: string; family_id: string }>(budget, pendingUserIds, (ids, after, limit) => {
+      const query = supabaseAdmin.from('family_members').select('user_id, family_id').in('user_id', ids)
+      if (after) query.gt('user_id', after[0])
+      return query.order('user_id').limit(limit)
+    }, (row) => [row.user_id], (row) => row.user_id),
+    readScopedPages<{ user_id: string; calendar_id: string }>(budget, pendingUserIds, (ids, after, limit) => {
+      const query = supabaseAdmin.from('calendar_members').select('user_id, calendar_id').in('user_id', ids)
+      // These keys come only from the typed UUID columns of the prior page.
+      if (after) query.or(`user_id.gt.${after[0]},and(user_id.eq.${after[0]},calendar_id.gt.${after[1]})`)
+      return query.order('user_id').order('calendar_id').limit(limit)
+    }, (row) => [row.user_id, row.calendar_id], (row) => row.user_id),
+    readScopedPages<PushSubRow & { user_id: string | null }>(budget, pendingUserIds, (ids, after, limit) => {
+      const query = supabaseAdmin.from('push_subscriptions').select('id, endpoint, p256dh, auth, user_id').in('user_id', ids)
+      if (after) query.gt('id', after[0])
+      return query.order('id').limit(limit)
+    }, (row) => [row.id], (row) => row.user_id),
   ])
-  if (memberRows.error || calMemberRows.error || allSubsRows.error) {
-    return digestJson({ error: 'DB error' }, 500)
-  }
 
   const userFamilyMap = new Map<string, string>()
-  for (const row of memberRows.data ?? []) {
-    if (row.user_id && row.family_id) userFamilyMap.set(row.user_id, row.family_id)
+  for (const row of memberRows) {
+    if (!row.family_id || (userFamilyMap.has(row.user_id) && userFamilyMap.get(row.user_id) !== row.family_id)) {
+      throw new Error('Digest family membership changed during reads')
+    }
+    userFamilyMap.set(row.user_id, row.family_id)
+  }
+  const userCalendarMap = new Map<string, Set<string>>()
+  for (const row of calMemberRows) {
+    const ids = userCalendarMap.get(row.user_id) ?? new Set<string>()
+    ids.add(row.calendar_id)
+    userCalendarMap.set(row.user_id, ids)
   }
 
-  const userCalendarMap = new Map<string, string[]>()
-  for (const row of calMemberRows.data ?? []) {
-    if (!row.user_id || !row.calendar_id) continue
-    const arr = userCalendarMap.get(row.user_id) ?? []
-    arr.push(row.calendar_id)
-    userCalendarMap.set(row.user_id, arr)
-  }
-
-  const familyIds = [...new Set([...userFamilyMap.values()])]
-  const calendarIds = [...new Set([...userCalendarMap.values()].flat())]
-
-  let familyEvents: EventRow[], calEvents: EventRow[]
-  try {
-    ;[familyEvents, calEvents] = await Promise.all([
-      familyIds.length > 0 ? queryTodayEvents({ type: 'family', ids: familyIds }, todayStart, todayEnd) : Promise.resolve([]),
-      calendarIds.length > 0 ? queryTodayEvents({ type: 'calendar', ids: calendarIds }, todayStart, todayEnd) : Promise.resolve([]),
-    ])
-  } catch {
-    return digestJson({ error: 'DB error' }, 500)
+  const familyIds = [...new Set(userFamilyMap.values())]
+  const calendarIds = [...new Set([...userCalendarMap.values()].flatMap((ids) => [...ids]))]
+  const [familyEvents, calEvents] = await Promise.all([
+    queryTodayEvents(budget, { type: 'family', ids: familyIds }, todayStart, todayEnd),
+    queryTodayEvents(budget, { type: 'calendar', ids: calendarIds }, todayStart, todayEnd),
+  ])
+  // The queries are not one database snapshot. A moved event may be observed
+  // twice; count identical rows once, and never decide between conflicting scopes.
+  const eventsById = new Map<string, EventRow>()
+  for (const event of [...familyEvents, ...calEvents]) {
+    const prior = eventsById.get(event.id)
+    if (prior && !sameDigestEvent(prior, event)) throw new Error('Digest event changed during reads')
+    eventsById.set(event.id, event)
   }
 
   const todayStartMs = new Date(todayStart).getTime()
 
   // end_at=null 종일 이벤트는 DB .or() 필터를 통과하므로 메모리에서 보정
-  const allEvents = [...familyEvents, ...calEvents].filter((e) => {
+  const allEvents = [...eventsById.values()].filter((e) => {
     if (!e.is_all_day) return true
     return new Date(e.end_at ?? e.start_at).getTime() >= todayStartMs
   })
 
   const subsByUser = new Map<string, PushSubRow[]>()
-  for (const sub of allSubsRows.data ?? []) {
-    if (!sub.user_id) continue
-    const { user_id, ...pushSub } = sub
+  const completeSubs = new Map<string, PushSubRow & { user_id: string }>()
+  for (const row of allSubsRows) {
+    if (!row.user_id) throw new Error('Digest subscription ownership unavailable')
+    const discoveredOwner = discoveredOwners.get(row.id)
+    const prior = completeSubs.get(row.id)
+    if ((discoveredOwner && discoveredOwner !== row.user_id) || (prior && (
+      prior.user_id !== row.user_id || prior.endpoint !== row.endpoint || prior.p256dh !== row.p256dh || prior.auth !== row.auth
+    ))) throw new Error('Digest subscription changed during reads')
+    completeSubs.set(row.id, { ...row, user_id: row.user_id })
+  }
+  for (const { user_id, ...pushSub } of completeSubs.values()) {
     const arr = subsByUser.get(user_id) ?? []
     arr.push(pushSub)
     subsByUser.set(user_id, arr)
@@ -181,12 +236,12 @@ async function runDailyDigest() {
   const outcomes = await Promise.all(
     pendingUserIds.map(async (userId): Promise<PendingOutcome> => {
       const familyId = userFamilyMap.get(userId)
-      const myCalendarIds = new Set(userCalendarMap.get(userId) ?? [])
+      const myCalendarIds = userCalendarMap.get(userId)
       const userSubs = subsByUser.get(userId)
       if (!userSubs?.length) return 'noSubscriptions'
 
       const visibleEvents = allEvents.filter(
-        (e) => e.family_id === familyId && (e.calendar_id === null || myCalendarIds.has(e.calendar_id))
+        (e) => e.family_id === familyId && (e.calendar_id === null || myCalendarIds?.has(e.calendar_id))
       )
       if (visibleEvents.length === 0) return 'noEvents'
 
@@ -211,7 +266,7 @@ async function runDailyDigest() {
       }
 
       try {
-        const { sent } = await dispatchPushNotifications(userSubs, payload)
+        const { sent } = await dispatchPushNotifications(userSubs, payload, { digestBatchActiveIds: true })
         if (sent === 0) {
           await supabaseAdmin.from('daily_digest_log').delete().eq('user_id', userId).eq('sent_date', sentDate)
           return 'pushNoDelivery'
