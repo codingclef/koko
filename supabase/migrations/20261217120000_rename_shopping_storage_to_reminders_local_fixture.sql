@@ -15,6 +15,8 @@ declare
   v_original text;
   v_changed text;
   v_plan jsonb;
+  v_pre_sha text;
+  v_expected_post_sha text;
   v_after oid;
 begin
   if pg_catalog.current_setting('server_version_num')::int < 170000 then
@@ -69,11 +71,11 @@ begin
 
   -- Fail closed before the first rename if any text body is outside the reviewed set.
   for v_fn in select * from (values
-      ('add_shopping_item_authorized','add_reminder_item_authorized','uuid,uuid,text,uuid','7709158625092da9f381295b4ea02964d492940393db892793c166d6804d6d64','be1095bf97cb10b81939ab658c6e4bdcfe4b70ed1042d75853db4ed0804cc74d'),
-      ('create_shopping_list_authorized','create_reminder_list_authorized','uuid,uuid,text,text,uuid','8a33f2189fc40502b07360bd36c041e69e17972a2f2a50f5bb08e275078608d3','8c57b1379fe49a21e52744511ff9d5d8990260b030891d62c664717556e2288b'),
-      ('get_my_list_ids','get_my_list_ids','','febd196df7ad783e173aa7d6d371d5a79f363b99b0a2c88c97f29e8a9c2c1ed4','8ac94b9cde54531a50c7742497919dc685f37a6df88b95ba5b86a40dbda55e7a'),
-      ('update_shopping_list_group_authorized','update_reminder_list_group_authorized','uuid,uuid,uuid','24b8fcf10c1f5cb13e292a963e851ddac696b449dd97d992eb98d3bd6e8bbab8','8b27f12342e7af8c36a8a36dfb1ac7475d24e8193104c7f23447ad9f77d33a8f')
-    ) as f(src,dst,args,pre_sha,post_sha)
+      ('add_shopping_item_authorized','add_reminder_item_authorized','uuid,uuid,text,uuid','7709158625092da9f381295b4ea02964d492940393db892793c166d6804d6d64','be1095bf97cb10b81939ab658c6e4bdcfe4b70ed1042d75853db4ed0804cc74d',null::text,null::text),
+      ('create_shopping_list_authorized','create_reminder_list_authorized','uuid,uuid,text,text,uuid','8a33f2189fc40502b07360bd36c041e69e17972a2f2a50f5bb08e275078608d3','8c57b1379fe49a21e52744511ff9d5d8990260b030891d62c664717556e2288b',null::text,null::text),
+      ('get_my_list_ids','get_my_list_ids','','febd196df7ad783e173aa7d6d371d5a79f363b99b0a2c88c97f29e8a9c2c1ed4','8ac94b9cde54531a50c7742497919dc685f37a6df88b95ba5b86a40dbda55e7a',null::text,null::text),
+      ('update_shopping_list_group_authorized','update_reminder_list_group_authorized','uuid,uuid,uuid','24b8fcf10c1f5cb13e292a963e851ddac696b449dd97d992eb98d3bd6e8bbab8','8b27f12342e7af8c36a8a36dfb1ac7475d24e8193104c7f23447ad9f77d33a8f','955ef0cee615b9777a754e6f9a9ac26533cc2768c94fdf3b0f848c089c7f1dbc','e07c28843b12c03a75c09fc6378bae6d0304912dda9e7c858d861f411990e702')
+    ) as f(src,dst,args,pre_sha,post_sha,live_pre_sha,live_post_sha)
   loop
     select * into v_proc from pg_catalog.pg_proc
     where oid=pg_catalog.to_regprocedure('public.'||v_fn.src||'('||v_fn.args||')');
@@ -84,20 +86,28 @@ begin
       raise exception 'Reminder storage destination RPC already exists: %',v_fn.dst;
     end if;
     v_original := pg_catalog.pg_get_functiondef(v_proc.oid);
-    if pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(v_original,'UTF8')),'hex') <> v_fn.pre_sha then
+    v_pre_sha := pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(v_original,'UTF8')),'hex');
+    -- Select one exact reviewed preimage and its paired exact postimage. Never
+    -- normalize SQL text or reuse a postimage from the other literal profile.
+    v_expected_post_sha := case v_pre_sha
+      when v_fn.pre_sha then v_fn.post_sha
+      when v_fn.live_pre_sha then v_fn.live_post_sha
+      else null
+    end;
+    if v_expected_post_sha is null then
       raise exception 'Reminder storage function differs from reviewed preimage: %',v_fn.src;
     end if;
     v_changed := replace(replace(v_original,'shopping_lists','reminder_lists'),'shopping_items','reminder_items');
     if v_fn.src <> v_fn.dst then
       v_changed := replace(v_changed,'FUNCTION public.'||v_fn.src||'(','FUNCTION public.'||v_fn.dst||'(');
     end if;
-    if pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(v_changed,'UTF8')),'hex') <> v_fn.post_sha then
+    if pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(v_changed,'UTF8')),'hex') <> v_expected_post_sha then
       raise exception 'Reminder storage function no longer matches reviewed rename: %',v_fn.src;
     end if;
     v_oids := array_append(v_oids,v_proc.oid);
     v_pending := v_pending || jsonb_build_array(jsonb_build_object(
       'kind','function','oid',v_proc.oid::text,'src',v_fn.src,'dst',v_fn.dst,'args',v_fn.args,
-      'post_sha',v_fn.post_sha,'sql',v_changed,'before',to_jsonb(v_proc)-'proname'-'prosrc'));
+      'post_sha',v_expected_post_sha,'sql',v_changed,'before',to_jsonb(v_proc)-'proname'-'prosrc'));
   end loop;
   if cardinality(v_oids)<>4 or exists (
     select from pg_catalog.pg_proc p where p.pronamespace='public'::regnamespace
