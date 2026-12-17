@@ -94,17 +94,11 @@ function ScopedReminderTab({ user, familyId }: Props) {
     useSensor(TouchSensor, { activationConstraint: { delay: 200, tolerance: 5 } })
   )
 
-  const refresh = useCallback((requireFresh = false) => {
+  const readLists = useCallback(() => {
     const requests = listRequestsRef.current
     if (!familyId || !requests.active) return
     const requestId = ++requests.latest
-    if (requireFresh || requests.required !== 0) {
-      // A new authorization boundary must never fall back to a previous request or snapshot.
-      requests.required = requestId
-      setListsLoaded(false)
-      setFetchError(false)
-      appliedPreviewsRef.current.clear()
-    }
+    if (requests.required !== 0) requests.required = requestId
     const previewOrder = nextPreviewReadOrder()
     getReminderListsWithPreviews(familyId)
       .then((nextLists) => {
@@ -136,6 +130,19 @@ function ScopedReminderTab({ user, familyId }: Props) {
         if (requests.required !== 0 || requests.applied < requests.firstValid) setFetchError(true)
       })
   }, [familyId, nextPreviewReadOrder])
+
+  const refresh = useCallback((requireFresh = false) => {
+    const requests = listRequestsRef.current
+    if (!familyId || !requests.active) return
+    if (requireFresh || requests.required !== 0) {
+      // A new authorization boundary must never fall back to a previous request or snapshot.
+      requests.required = requests.latest + 1
+      setListsLoaded(false)
+      setFetchError(false)
+      appliedPreviewsRef.current.clear()
+    }
+    readLists()
+  }, [familyId, readLists])
 
   const scopeActiveRef = useRef(false)
   useLayoutEffect(() => {
@@ -181,7 +188,7 @@ function ScopedReminderTab({ user, familyId }: Props) {
     const previewEpochs = previewEpochsRef.current
     const appliedPreviews = appliedPreviewsRef.current
     requests.active = true
-    refresh()
+    readLists()
     return () => {
       requests.active = false
       requests.required = 0
@@ -189,7 +196,7 @@ function ScopedReminderTab({ user, familyId }: Props) {
       previewEpochs.clear()
       appliedPreviews.clear()
     }
-  }, [refresh])
+  }, [readLists])
 
   useEffect(() => {
     void refreshGroups()
