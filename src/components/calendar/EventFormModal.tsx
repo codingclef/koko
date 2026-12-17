@@ -2,7 +2,7 @@
 
 import { useState, useId, useRef, useEffect, useLayoutEffect } from 'react'
 import { useModalFocus } from '@/hooks/useModalFocus'
-import { X, Bell, RefreshCw, Check, Tag, CalendarDays, Clock3, ChevronRight, AlignLeft, Trash2 } from 'lucide-react'
+import { X, Bell, RefreshCw, Check, Tag, CalendarDays, Clock3, ChevronRight, AlignLeft, Trash2, TriangleAlert, CalendarRange } from 'lucide-react'
 import {
   getEventSuggestions,
   type Calendar,
@@ -15,8 +15,8 @@ import { TimeWheelPicker } from './TimeWheelPicker'
 import { EventReminderPicker } from './EventReminderPicker'
 import { RecurrencePickerSheet } from './RecurrencePickerSheet'
 import { RecurrenceCustomModal } from './RecurrenceCustomModal'
-import { buildRecurrenceLabel, type RecurrenceRule, type RecurrenceScope } from '@/types/recurrence'
-import { getReminderTriggerAt, REMINDER_DATE_FORMAT, REMINDER_TIME_ZONE, usesFixedMorningAllDayReminder } from '@/lib/reminders'
+import { buildRecurrenceLabel, formatRecurrenceCutoffDate, type RecurrenceRule, type RecurrenceScope } from '@/types/recurrence'
+import { getReminderTriggerAt, getTodayInReminderTimeZone, REMINDER_DATE_FORMAT, usesFixedMorningAllDayReminder } from '@/lib/reminders'
 import { formatReminderOffset, isAllowedReminderOffset } from '@/lib/event-reminder-options'
 
 // Date-only ISO strings use UTC, so a daylight-saving change cannot shift the day.
@@ -58,19 +58,6 @@ function buildISO(date: string, time: string): string {
 
 function buildAllDayISO(date: string): string {
   return new Date(date + 'T00:00:00').toISOString()
-}
-
-function getTodayInReminderTimeZone(): string {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: REMINDER_TIME_ZONE,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).formatToParts(new Date())
-  const year = parts.find((part) => part.type === 'year')?.value
-  const month = parts.find((part) => part.type === 'month')?.value
-  const day = parts.find((part) => part.type === 'day')?.value
-  return `${year}-${month}-${day}`
 }
 
 function isSameRecurrenceRule(a: RecurrenceRule | null, b: RecurrenceRule | null): boolean {
@@ -217,6 +204,8 @@ export function EventFormModal({
     ? initial.series_occurrence_date
     : null
   const isFollowingSeriesEdit = Boolean(followingAnchorDate)
+  const cutoffNoticeId = useId()
+  const isPastCutoff = Boolean(followingAnchorDate && followingAnchorDate < getTodayInReminderTimeZone())
   const [recurrence, setRecurrence] = useState<RecurrenceRule | null>(
     isFollowingSeriesEdit ? initialRecurrence : null
   )
@@ -597,6 +586,7 @@ export function EventFormModal({
         role="dialog"
         aria-modal="true"
         aria-label={initial ? '일정 수정' : '일정 추가'}
+        aria-describedby={followingAnchorDate ? cutoffNoticeId : undefined}
         tabIndex={-1}
         className="flex h-dvh w-full flex-col overflow-hidden rounded-t-[1.75rem] bg-stone-50 shadow-2xl outline-none dark:bg-[#11100f] sm:h-[min(900px,calc(100dvh-48px))] sm:max-w-[640px] sm:rounded-3xl"
         style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
@@ -762,6 +752,24 @@ export function EventFormModal({
           <div className="grid grid-cols-[3.25rem_1fr] border-b border-stone-200/70 dark:border-stone-900 sm:grid-cols-[4.5rem_1fr]">
             <div />
             <div className="py-3 pr-4 sm:py-4 sm:pr-6">
+              {followingAnchorDate && (
+                <div
+                  id={cutoffNoticeId}
+                  className={`mb-3 flex items-start gap-2 rounded-xl px-3 py-2.5 ${isPastCutoff
+                    ? 'bg-[#faf0de] text-[#754409] dark:bg-[#392b1c] dark:text-[#ffdb9b]'
+                    : 'bg-stone-200/65 text-stone-700 dark:bg-stone-800 dark:text-stone-200'}`}
+                >
+                  {isPastCutoff
+                    ? <TriangleAlert aria-hidden="true" className="mt-0.5 shrink-0" size={17} strokeWidth={1.65} />
+                    : <CalendarRange aria-hidden="true" className="mt-0.5 shrink-0" size={17} strokeWidth={1.65} />}
+                  <div>
+                    <p className="text-sm font-semibold">
+                      <time dateTime={followingAnchorDate}>{formatRecurrenceCutoffDate(followingAnchorDate)}</time> 일정부터 변경
+                    </p>
+                    {isPastCutoff && <p className="mt-0.5 text-xs">이미 지난 일정도 바뀔 수 있어요.</p>}
+                  </div>
+                </div>
+              )}
               {isAllSeriesEdit && (
                 <p className="mb-3 rounded-2xl bg-stone-100 px-4 py-3 text-sm text-stone-500 dark:bg-stone-900 dark:text-stone-400">
                   전체 반복 일정에서는 제목, 시간, 알림 등 공통 정보만 변경할 수 있어요.

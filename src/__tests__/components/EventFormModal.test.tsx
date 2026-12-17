@@ -834,6 +834,7 @@ describe('EventFormModal', () => {
     expect((dateInputs[0] as HTMLInputElement).disabled).toBe(true)
     expect((dateInputs[1] as HTMLInputElement).disabled).toBe(true)
     expect(screen.getByText('전체 반복 일정에서는 제목, 시간, 알림 등 공통 정보만 변경할 수 있어요.')).toBeInTheDocument()
+    expect(screen.queryByText('일정부터 변경', { exact: false })).not.toBeInTheDocument()
   })
 
   it('사용자화 반복 간격을 수정해 저장할 수 있다', async () => {
@@ -1002,6 +1003,41 @@ describe('EventFormModal', () => {
 
     expect(screen.getByText('여러 날에 걸친 일정은 아직 반복 일정으로 전환할 수 없어요.')).toBeInTheDocument()
     expect(screen.getByText('저장')).toBeDisabled()
+  })
+
+  it.each([
+    ['2026-12-17T14:59:59Z', false],
+    ['2026-12-17T15:00:00Z', true],
+  ])('도쿄의 날짜가 넘어갈 때 경고를 표시하고 날짜를 바꿔도 기준일은 유지한다 (%s)', (now, past) => {
+    jest.setSystemTime(new Date(now))
+    const initial: import('@/lib/calendar').CalendarEvent = {
+      id: 'evt-cutoff',
+      family_id: 'fam-1',
+      calendar_id: 'cal-1',
+      created_by: 'user-1',
+      title: '가족 회의',
+      description: null,
+      start_at: '2026-12-17T01:00:00Z',
+      end_at: '2026-12-17T02:00:00Z',
+      is_all_day: false,
+      is_cancelled: false,
+      label_color: null,
+      series_id: 'series-1',
+      series_occurrence_date: '2026-12-17',
+      created_at: '',
+      updated_at: '',
+    }
+    render(<EventFormModal {...defaultProps} initial={initial} recurrenceScope="following" />)
+
+    const dialog = screen.getByRole('dialog', { name: '일정 수정' })
+    const warning = '이미 지난 일정도 바뀔 수 있어요.'
+    const expected = '12월 17일 일정부터 변경' + (past ? ' ' + warning : '')
+    expect(dialog).toHaveAccessibleDescription(expected)
+
+    const start = screen.getByLabelText(/^시작 날짜/)
+    fireEvent.change(start, { target: { value: '2026-12-21' } })
+    expect(screen.getByLabelText(/^시작 날짜/)).toHaveValue('2026-12-21')
+    expect(dialog).toHaveAccessibleDescription(expected)
   })
 
   it('following 반복 일정은 기존 반복 규칙을 표시하고 변경된 규칙을 저장한다', async () => {
