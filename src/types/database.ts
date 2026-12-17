@@ -762,6 +762,23 @@ export type Database = {
         Args: { p_actor_user_id: string; p_event_id: string; p_anchor_date: string }
         Returns: Json
       }
+      photo_access: {
+        Args: {
+          p_actor: string
+          p_family: string
+          p_kind: string
+          p_subject: string
+          p_op: string
+          p_expected?: string
+          p_file?: string
+          p_share?: boolean
+        }
+        Returns: Json
+      }
+      photo_cleanup: {
+        Args: { p_done?: string[] }
+        Returns: string[]
+      }
       get_app_access: {
         Args: { p_user_id: string }
         Returns: Json

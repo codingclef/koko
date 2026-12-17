@@ -1,5 +1,7 @@
 'use client'
 
+import { PhotoScope } from '@/components/photos/PhotoScope'
+
 import dynamic from 'next/dynamic'
 import { useEffect, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
@@ -191,6 +193,7 @@ export function TabsShell() {
         paddingTop: 'env(safe-area-inset-top, 0px)',
       }}
     >
+      <PhotoScope user={user.id} family={familyId} tab={activeTab}>
       <div className="flex-1 min-h-0 relative">
         <div className={`absolute inset-0 flex flex-col min-h-0 overflow-hidden${activeTab !== 'calendar' ? ' hidden' : ''}`}>
           <CalendarTab
@@ -220,7 +223,7 @@ export function TabsShell() {
         {mountedTabs.has('settings') && (
           <div data-testid="settings-scroll-region" className={`absolute inset-x-0 top-[var(--ios-header-gap)] bottom-0 overflow-y-auto${activeTab !== 'settings' ? ' hidden' : ''}`}>
             <SettingsTab
-              key={familyId}
+              key={`${user.id}:${familyId}`}
               onFamilyJoined={(nextFamilyId) => {
                 if (nextFamilyId !== familyId) {
                   setJoinedFamily({ userId: user.id, familyId: nextFamilyId })
@@ -238,6 +241,7 @@ export function TabsShell() {
           </div>
         )}
       </div>
+      </PhotoScope>
       <BottomNav activeTab={activeTab} onTabChange={handleTabChange} />
     </div>
   )
