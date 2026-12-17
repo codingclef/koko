@@ -27,7 +27,6 @@ interface KasiHolidayResponse {
   response?: {
     header?: {
       resultCode?: unknown
-      resultMsg?: unknown
     }
     body?: {
       items?: {
@@ -114,7 +113,7 @@ async function fetchKasiYearHolidaysUncached(year: number): Promise<Holiday[]> {
   const data = await response.json() as KasiHolidayResponse
   const header = data.response?.header
   if (header?.resultCode !== '00') {
-    throw new Error(`KASI holiday API error: ${String(header?.resultMsg ?? 'unknown')}`)
+    throw new Error('KASI holiday API returned an unsuccessful result')
   }
 
   return normalizeKasiItems(data.response?.body?.items?.item)
@@ -159,8 +158,9 @@ export async function getHolidaysForRange(
       const years = [...new Set([prevYear, year, nextYear])]
       const krHolidays = (await Promise.all(years.map(fetchKasiYearHolidays))).flat()
       holidays.push(...filterHolidaysForAdjacentMonths(krHolidays, year, month))
-    } catch (error) {
-      console.warn('Falling back to local KR holiday rules.', error)
+    } catch {
+      // Provider and network errors can include the query string with ServiceKey.
+      console.warn('Falling back to local KR holiday rules.')
       holidays.push(...getFallbackHolidaysForRange(year, month, ['KR']))
     }
   }
