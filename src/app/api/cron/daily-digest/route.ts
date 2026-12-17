@@ -76,27 +76,55 @@ async function queryTodayEvents(
   return (data ?? []) as EventRow[]
 }
 
+function digestJson(body: Record<string, unknown>, status = 200) {
+  return NextResponse.json(body, { status, headers: { 'Cache-Control': 'private, no-store' } })
+}
+
+function createSkippedReasons(alreadySent = 0) {
+  return { alreadySent, noSubscriptions: 0, noEvents: 0, claimConflict: 0, claimError: 0, pushNoDelivery: 0, pushError: 0 }
+}
+
+function digestResult(sentUsers: number, skippedReasons: ReturnType<typeof createSkippedReasons>) {
+  return digestJson({
+    sentUsers,
+    skippedUsers: Object.values(skippedReasons).reduce((total, count) => total + count, 0),
+    skippedReasons,
+  })
+}
+
+type PendingOutcome = 'sent' | Exclude<keyof ReturnType<typeof createSkippedReasons>, 'alreadySent'>
+
 async function handleDailyDigest(req: NextRequest) {
   if (!isAuthorizedCronRequest(req)) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+    return digestJson({ error: 'Unauthorized' }, 401)
   }
 
+  try {
+    return await runDailyDigest()
+  } catch {
+    // Unexpected transport/cleanup failures must not serialize error details.
+    return digestJson({ error: 'DB error' }, 500)
+  }
+}
+
+async function runDailyDigest() {
   const { start: todayStart, end: todayEnd, date: sentDate } = getTodayKST()
 
   const { data: subRows, error: subError } = await supabaseAdmin.from('push_subscriptions').select('user_id')
-  if (subError) return NextResponse.json({ error: 'DB error' }, { status: 500 })
+  if (subError) return digestJson({ error: 'DB error' }, 500)
   const allUserIds = [...new Set((subRows ?? []).map((r) => r.user_id).filter(Boolean))] as string[]
-  if (allUserIds.length === 0) return NextResponse.json({ sentUsers: 0, skippedUsers: 0 })
+  if (allUserIds.length === 0) return digestResult(0, createSkippedReasons())
 
   const { data: sentLogs, error: sentLogsError } = await supabaseAdmin
     .from('daily_digest_log')
     .select('user_id')
     .eq('sent_date', sentDate)
     .in('user_id', allUserIds)
-  if (sentLogsError) return NextResponse.json({ error: 'DB error' }, { status: 500 })
+  if (sentLogsError) return digestJson({ error: 'DB error' }, 500)
   const alreadySentSet = new Set((sentLogs ?? []).map((r) => r.user_id))
   const pendingUserIds = allUserIds.filter((id) => !alreadySentSet.has(id))
-  if (pendingUserIds.length === 0) return NextResponse.json({ sentUsers: 0, skippedUsers: allUserIds.length })
+  const skippedReasons = createSkippedReasons(allUserIds.length - pendingUserIds.length)
+  if (pendingUserIds.length === 0) return digestResult(0, skippedReasons)
 
   const [memberRows, calMemberRows, allSubsRows] = await Promise.all([
     supabaseAdmin.from('family_members').select('user_id, family_id').in('user_id', pendingUserIds),
@@ -104,7 +132,7 @@ async function handleDailyDigest(req: NextRequest) {
     supabaseAdmin.from('push_subscriptions').select('id, endpoint, p256dh, auth, user_id').in('user_id', pendingUserIds),
   ])
   if (memberRows.error || calMemberRows.error || allSubsRows.error) {
-    return NextResponse.json({ error: 'DB error' }, { status: 500 })
+    return digestJson({ error: 'DB error' }, 500)
   }
 
   const userFamilyMap = new Map<string, string>()
@@ -130,7 +158,7 @@ async function handleDailyDigest(req: NextRequest) {
       calendarIds.length > 0 ? queryTodayEvents({ type: 'calendar', ids: calendarIds }, todayStart, todayEnd) : Promise.resolve([]),
     ])
   } catch {
-    return NextResponse.json({ error: 'DB error' }, { status: 500 })
+    return digestJson({ error: 'DB error' }, 500)
   }
 
   const todayStartMs = new Date(todayStart).getTime()
@@ -150,20 +178,17 @@ async function handleDailyDigest(req: NextRequest) {
     subsByUser.set(user_id, arr)
   }
 
-  let sentUsers = 0
-  let skippedUsers = 0
-
-  await Promise.all(
-    pendingUserIds.map(async (userId) => {
+  const outcomes = await Promise.all(
+    pendingUserIds.map(async (userId): Promise<PendingOutcome> => {
       const familyId = userFamilyMap.get(userId)
       const myCalendarIds = new Set(userCalendarMap.get(userId) ?? [])
       const userSubs = subsByUser.get(userId)
-      if (!userSubs?.length) { skippedUsers++; return }
+      if (!userSubs?.length) return 'noSubscriptions'
 
       const visibleEvents = allEvents.filter(
         (e) => e.family_id === familyId && (e.calendar_id === null || myCalendarIds.has(e.calendar_id))
       )
-      if (visibleEvents.length === 0) { skippedUsers++; return }
+      if (visibleEvents.length === 0) return 'noEvents'
 
       const payload = JSON.stringify({
         title: '오늘의 일정',
@@ -172,35 +197,45 @@ async function handleDailyDigest(req: NextRequest) {
         url: '/',
       })
 
-      // ignoreDuplicates: true → 충돌 시 빈 배열, 실제 오류 시 error 필드로 구분
-      const { data: inserted, error: insertError } = await supabaseAdmin
-        .from('daily_digest_log')
-        .upsert({ user_id: userId, sent_date: sentDate }, { onConflict: 'user_id,sent_date', ignoreDuplicates: true })
-        .select('user_id')
-      if (insertError) {
-        console.error('[daily-digest] log insert failed for user:', userId, insertError)
-        skippedUsers++
-        return
+      try {
+        const { data: inserted, error: insertError } = await supabaseAdmin
+          .from('daily_digest_log')
+          .upsert({ user_id: userId, sent_date: sentDate }, { onConflict: 'user_id,sent_date', ignoreDuplicates: true })
+          .select('user_id')
+        if (insertError || !Array.isArray(inserted)) return 'claimError'
+        if (inserted.length === 0) return 'claimConflict'
+        // Dispatch only after confirming this user's own newly inserted claim.
+        if (inserted.length !== 1 || inserted[0]?.user_id !== userId) return 'claimError'
+      } catch {
+        return 'claimError'
       }
-      if (!inserted || inserted.length === 0) { skippedUsers++; return } // 다른 실행이 이미 선점
 
       try {
         const { sent } = await dispatchPushNotifications(userSubs, payload)
         if (sent === 0) {
           await supabaseAdmin.from('daily_digest_log').delete().eq('user_id', userId).eq('sent_date', sentDate)
-          skippedUsers++
-        } else {
-          sentUsers++
+          return 'pushNoDelivery'
         }
-      } catch (err) {
-        console.error('[daily-digest] push failed for user:', userId, err)
+        return 'sent'
+      } catch {
         await supabaseAdmin.from('daily_digest_log').delete().eq('user_id', userId).eq('sent_date', sentDate)
-        skippedUsers++
+        return 'pushError'
       }
     })
   )
 
-  return NextResponse.json({ sentUsers, skippedUsers })
+  let sentUsers = 0
+  for (const outcome of outcomes) {
+    if (outcome === 'sent') sentUsers++
+    else skippedReasons[outcome]++
+  }
+  if (skippedReasons.claimError > 0) {
+    console.error('[daily-digest] claim_error', { count: skippedReasons.claimError })
+  }
+  if (skippedReasons.pushError > 0) {
+    console.error('[daily-digest] push_error', { count: skippedReasons.pushError })
+  }
+  return digestResult(sentUsers, skippedReasons)
 }
 
 export async function GET(req: NextRequest) {
