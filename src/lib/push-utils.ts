@@ -1,5 +1,6 @@
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import webpush from '@/lib/webpush'
+import { digestChunks } from '@/lib/daily-digest-pagination'
 import type { EventAction } from '@/types/push'
 
 type PushSub = { id: string; endpoint: string; p256dh: string; auth: string }
@@ -7,14 +8,28 @@ type PushSub = { id: string; endpoint: string; p256dh: string; auth: string }
 /** push 구독 목록에 payload를 발송하고 만료 구독을 정리한다. */
 export async function dispatchPushNotifications(
   subs: PushSub[],
-  payload: string
+  payload: string,
+  options?: { digestBatchActiveIds: true },
 ): Promise<{ sent: number; removed: number; failed: number }> {
   if (!subs.length) return { sent: 0, removed: 0, failed: 0 }
-  const { data: activeIds, error } = await supabaseAdmin.rpc('get_active_push_subscription_ids', {
-    p_subscription_ids: subs.map((sub) => sub.id),
-  })
-  if (error) throw new Error('Push recipient access lookup failed')
-  const active = new Set(activeIds ?? [])
+  const ids = subs.map((sub) => sub.id)
+  const active = new Set<string>()
+  // Every digest dispatch rechecks only its own subscription IDs. Finish all
+  // lookups before sending the first device, so an incomplete lookup never sends.
+  const batches = options?.digestBatchActiveIds ? digestChunks(ids) : [ids]
+  for (const batch of batches) {
+    const { data: activeIds, error } = await supabaseAdmin.rpc('get_active_push_subscription_ids', {
+      p_subscription_ids: batch,
+    })
+    if (error || (options?.digestBatchActiveIds && !Array.isArray(activeIds))) {
+      throw new Error('Push recipient access lookup failed')
+    }
+    const requested = new Set(batch)
+    for (const id of activeIds ?? []) {
+      if (options?.digestBatchActiveIds && !requested.has(id)) throw new Error('Unexpected active push recipient')
+      active.add(id)
+    }
+  }
   const successIds: string[] = []
   const staleIds: string[] = []
   let failed = 0
