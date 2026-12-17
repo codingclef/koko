@@ -97,17 +97,17 @@ supabase/
 
 ## 주요 파일
 
-- [`src/components/TabsShell.tsx`](/Users/codingclef/workspace_codex/koko/src/components/TabsShell.tsx): keep-alive 앱 셸
-- [`src/components/tabs/CalendarTab.tsx`](/Users/codingclef/workspace_codex/koko/src/components/tabs/CalendarTab.tsx): 캘린더 런타임 컨테이너
-- [`src/components/tabs/ReminderTab.tsx`](/Users/codingclef/workspace_codex/koko/src/components/tabs/ReminderTab.tsx): 리마인더 개요 컨테이너
-- [`src/components/tabs/SettingsTab.tsx`](/Users/codingclef/workspace_codex/koko/src/components/tabs/SettingsTab.tsx): 설정 및 가족 액션
-- [`src/hooks/useRealtimeSync.ts`](/Users/codingclef/workspace_codex/koko/src/hooks/useRealtimeSync.ts): 공용 broadcast 구독 패턴
-- [`src/app/api/family/me/route.ts`](/Users/codingclef/workspace_codex/koko/src/app/api/family/me/route.ts): 현재 가족과 앱 역할 조회
-- [`src/app/api/family/create/route.ts`](/Users/codingclef/workspace_codex/koko/src/app/api/family/create/route.ts): 명시적 가족 생성
-- [`src/app/api/family/join/route.ts`](/Users/codingclef/workspace_codex/koko/src/app/api/family/join/route.ts): 초대 코드 기반 가족 합류
-- [`src/app/api/cron/send-reminders/route.ts`](/Users/codingclef/workspace_codex/koko/src/app/api/cron/send-reminders/route.ts): 예약 리마인더 발송
-- [`src/app/api/cron/daily-digest/route.ts`](/Users/codingclef/workspace_codex/koko/src/app/api/cron/daily-digest/route.ts): 일일 일정 요약 발송
-- [`src/app/api/cron/cleanup-reminders/route.ts`](/Users/codingclef/workspace_codex/koko/src/app/api/cron/cleanup-reminders/route.ts): 지난 발송 완료 리마인더 정리
+- [`src/components/TabsShell.tsx`](src/components/TabsShell.tsx): keep-alive 앱 셸
+- [`src/components/tabs/CalendarTab.tsx`](src/components/tabs/CalendarTab.tsx): 캘린더 런타임 컨테이너
+- [`src/components/tabs/ReminderTab.tsx`](src/components/tabs/ReminderTab.tsx): 리마인더 개요 컨테이너
+- [`src/components/tabs/SettingsTab.tsx`](src/components/tabs/SettingsTab.tsx): 설정 및 가족 액션
+- [`src/hooks/useRealtimeSync.ts`](src/hooks/useRealtimeSync.ts): 공용 broadcast 구독 패턴
+- [`src/app/api/family/me/route.ts`](src/app/api/family/me/route.ts): 현재 가족과 앱 역할 조회
+- [`src/app/api/family/create/route.ts`](src/app/api/family/create/route.ts): 명시적 가족 생성
+- [`src/app/api/family/join/route.ts`](src/app/api/family/join/route.ts): 초대 코드 기반 가족 합류
+- [`src/app/api/cron/send-reminders/route.ts`](src/app/api/cron/send-reminders/route.ts): 예약 리마인더 발송
+- [`src/app/api/cron/daily-digest/route.ts`](src/app/api/cron/daily-digest/route.ts): 일일 일정 요약 발송
+- [`src/app/api/cron/cleanup-reminders/route.ts`](src/app/api/cron/cleanup-reminders/route.ts): 지난 발송 완료 리마인더 정리
 
 ## 환경 변수
 
