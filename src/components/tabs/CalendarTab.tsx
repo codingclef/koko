@@ -33,6 +33,7 @@ import {
   getUserCalendarPreferences,
   upsertUserCalendarLabelColor,
 } from '@/lib/calendar-label-preferences'
+import { queueLabelPreferenceWrite } from '@/lib/label-preference-writes'
 
 interface Props extends AuthState {
   preferences: UserPreferences | null
@@ -189,6 +190,7 @@ export function CalendarTab({
   const [eventSyncWarning, setEventSyncWarning] = useState<string | null>(null)
   const [movingEventId, setMovingEventId] = useState<string | null>(null)
   const [seriesScopeTarget, setSeriesScopeTarget] = useState<{ event: CalendarEvent; mode: 'edit' | 'delete' } | null>(null)
+  const [savedLabelColor, setSavedLabelColor] = useState<string | null>()
   const [calendarLabelColors, setCalendarLabelColors] = useState<Record<string, string | null>>({})
 
   const containerRef = useRef<HTMLDivElement>(null)
@@ -230,7 +232,6 @@ export function CalendarTab({
     userId: string
     promise: Promise<void>
   } | null>(null)
-  const calendarLabelPreferencesRevisionRef = useRef(0)
   const eventSaveRequestSeqRef = useRef(0)
   const eventMoveRequestSeqRef = useRef(0)
   const calendarOpenRequestSeqRef = useRef(0)
@@ -244,11 +245,14 @@ export function CalendarTab({
   currentUserIdRef.current = user?.id ?? null
 
   useEffect(() => {
-    calendarLabelPreferencesRevisionRef.current += 1
     calendarLabelPreferencesUserIdRef.current = null
-    calendarLabelPreferencesRequestRef.current = null
     setCalendarLabelColors({})
-  }, [user?.id])
+    setSavedLabelColor(undefined)
+    return () => {
+      eventSaveRequestSeqRef.current += 1
+      calendarLabelPreferencesRequestRef.current = null
+    }
+  }, [user?.id, familyId])
 
   useEffect(() => {
     const nextFamilyId = familyId ?? null
@@ -297,23 +301,19 @@ export function CalendarTab({
 
     const inFlight = calendarLabelPreferencesRequestRef.current
     if (inFlight?.userId === targetUserId) return inFlight.promise
-    const requestRevision = calendarLabelPreferencesRevisionRef.current
 
     const request = getUserCalendarPreferences(targetUserId)
       .then((preferences) => {
-        if (currentUserIdRef.current !== targetUserId) return
+        if (calendarLabelPreferencesRequestRef.current?.promise !== request) return
         const loadedColors = Object.fromEntries(
           preferences.map((preference) => [
             preference.calendar_id,
             preference.last_label_color,
           ])
         )
-        if (calendarLabelPreferencesRevisionRef.current === requestRevision) {
-          setCalendarLabelColors(loadedColors)
-          calendarLabelPreferencesUserIdRef.current = targetUserId
-        } else {
-          setCalendarLabelColors((current) => ({ ...loadedColors, ...current }))
-        }
+        // A save may finish while this initial read is in flight.
+        setCalendarLabelColors((current) => ({ ...loadedColors, ...current }))
+        calendarLabelPreferencesUserIdRef.current = targetUserId
       })
       .finally(() => {
         if (calendarLabelPreferencesRequestRef.current?.promise === request) {
@@ -328,26 +328,27 @@ export function CalendarTab({
     return request
   }, [user?.id])
 
-  const rememberCalendarLabelColor = useCallback((
-    calendarId: string | null,
-    labelColor: string | null
-  ) => {
-    const targetUserId = user?.id
-    if (!targetUserId || !calendarId) return
+  const rememberLabelColor = (calendarId: string | null, color: string | null) => {
+    if (!user) return
 
-    calendarLabelPreferencesRevisionRef.current += 1
-    setCalendarLabelColors((current) => ({
-      ...current,
-      [calendarId]: labelColor,
-    }))
-    void upsertUserCalendarLabelColor(targetUserId, calendarId, labelColor)
-      .catch((error) => {
-        console.error('[CalendarTab] save calendar label preference failed:', error)
-        if (currentUserIdRef.current === targetUserId) {
-          calendarLabelPreferencesUserIdRef.current = null
-        }
-      })
-  }, [user?.id])
+    const ownerId = user.id
+    const reportWriteFailure = (error: unknown) => {
+      // Keep the last successfully saved event's color in this screen.
+      console.error('[CalendarTab] save label preference failed:', error)
+    }
+
+    if (calendarId) {
+      setCalendarLabelColors((current) => ({ ...current, [calendarId]: color }))
+      void queueLabelPreferenceWrite(ownerId, calendarId, () =>
+        upsertUserCalendarLabelColor(ownerId, calendarId, color)
+      ).catch(reportWriteFailure)
+    }
+    // A calendar-specific "use calendar color" must not clear the account fallback.
+    if (color !== null || !calendarId) {
+      setSavedLabelColor(color)
+      void updatePreferences({ last_label_color: color }).catch(reportWriteFailure)
+    }
+  }
 
   const loadFamilyMembers = useCallback(async ({
     force = false,
@@ -914,6 +915,7 @@ export function CalendarTab({
     const requestRange = getVisibleEventRange(requestFamilyId, requestYear, requestMonth)
     const requestSeq = ++eventSaveRequestSeqRef.current
     const isCurrentSaveRequest = () => (
+      currentUserIdRef.current === (user?.id ?? null) &&
       currentFamilyIdRef.current === requestFamilyId &&
       eventSaveRequestSeqRef.current === requestSeq
     )
@@ -921,29 +923,9 @@ export function CalendarTab({
     setEventSyncWarning(null)
 
     try {
-      const saveLastLabelColor = ({
-        calendarId,
-        color,
-        previousColor = null,
-        isNewEvent = false,
-      }: {
-        calendarId: string | null
-        color: string | null
-        previousColor?: string | null
-        isNewEvent?: boolean
-      }) => {
-        if (isNewEvent || color !== previousColor) {
-          rememberCalendarLabelColor(calendarId, color)
-        }
-        if (color !== null && color !== previousColor) {
-          updatePreferences({ last_label_color: color }).catch(() => {})
-        }
-      }
-
       let createdEvent: CalendarEvent | null = null
 
       if (editingEvent?.event) {
-        const prevLabelColor = editingEvent.event.label_color ?? null
         const scope = (editingEvent.event as CalendarEvent & { _seriesScope?: RecurrenceScope })._seriesScope ?? params.scope ?? 'single'
         const isScopedSeriesEdit = Boolean(editingEvent.event.series_id && scope !== 'single')
         const isFollowingDateChange = Boolean(
@@ -960,63 +942,53 @@ export function CalendarTab({
           !editingEvent.event.series_id && params.recurrence
         )
         const shouldSplitFollowingSeries = isFollowingDateChange || isFollowingRecurrenceChange
-        await Promise.all([
-          patchJsonWithAuth(`/api/events/${editingEvent.event.id}`, {
-            calendarId: params.calendarId,
-            title: params.title,
-            description: params.description,
-            startAt: isScopedSeriesEdit && !shouldSplitFollowingSeries ? undefined : params.startAt,
-            endAt: isScopedSeriesEdit && !shouldSplitFollowingSeries ? undefined : params.endAt,
-            localStartDate: isScopedSeriesEdit && !shouldSplitFollowingSeries ? undefined : params.localStartDate,
-            localEndDate: params.localEndDate,
-            isAllDay: params.isAllDay,
-            reminderOffsets: params.remindersChanged === false ? undefined : params.reminderMinutes,
-            labelColor: params.labelColor,
-            ...(isFollowingRecurrenceChange || isRegularRecurrenceConversion
-              ? { recurrence: params.recurrence }
-              : {}),
-            ...(isScopedSeriesEdit && !params.isAllDay ? {
-              startTime: editingEvent.event.is_all_day || getUtcTimePart(params.startAt) !== getUtcTimePart(editingEvent.event.start_at)
-                ? getUtcTimePart(params.startAt) : undefined,
-              endTime: editingEvent.event.is_all_day || getUtcTimePart(params.endAt) !== getUtcTimePart(editingEvent.event.end_at)
-                ? getUtcTimePart(params.endAt) : undefined,
-            } : {}),
-            ...(editingEvent.event.series_id ? {
-              scope,
-              anchorOccurrenceDate: editingEvent.event.series_occurrence_date,
-            } : {}),
-          }),
-          Promise.resolve(saveLastLabelColor({
-            calendarId: params.calendarId,
-            color: params.labelColor,
-            previousColor: prevLabelColor,
-          })),
-        ])
+        await patchJsonWithAuth(`/api/events/${editingEvent.event.id}`, {
+          calendarId: params.calendarId,
+          title: params.title,
+          description: params.description,
+          startAt: isScopedSeriesEdit && !shouldSplitFollowingSeries ? undefined : params.startAt,
+          endAt: isScopedSeriesEdit && !shouldSplitFollowingSeries ? undefined : params.endAt,
+          localStartDate: isScopedSeriesEdit && !shouldSplitFollowingSeries ? undefined : params.localStartDate,
+          localEndDate: params.localEndDate,
+          isAllDay: params.isAllDay,
+          reminderOffsets: params.remindersChanged === false ? undefined : params.reminderMinutes,
+          labelColor: params.labelColor,
+          ...(isFollowingRecurrenceChange || isRegularRecurrenceConversion
+            ? { recurrence: params.recurrence }
+            : {}),
+          ...(isScopedSeriesEdit && !params.isAllDay ? {
+            startTime: editingEvent.event.is_all_day || getUtcTimePart(params.startAt) !== getUtcTimePart(editingEvent.event.start_at)
+              ? getUtcTimePart(params.startAt) : undefined,
+            endTime: editingEvent.event.is_all_day || getUtcTimePart(params.endAt) !== getUtcTimePart(editingEvent.event.end_at)
+              ? getUtcTimePart(params.endAt) : undefined,
+          } : {}),
+          ...(editingEvent.event.series_id ? {
+            scope,
+            anchorOccurrenceDate: editingEvent.event.series_occurrence_date,
+          } : {}),
+        })
       } else {
-        const [createResult] = await Promise.all([
-          postJsonWithAuth<CalendarEvent | RecurringEventCreateResult>('/api/events', {
-            calendarId: params.calendarId,
-            title: params.title,
-            description: params.description,
-            startAt: params.startAt,
-            endAt: params.endAt,
-            isAllDay: params.isAllDay,
-            reminderOffsets: params.reminderMinutes,
-            labelColor: params.labelColor,
-            ...(params.recurrence ? { recurrence: params.recurrence } : {}),
-          }),
-          Promise.resolve(saveLastLabelColor({
-            calendarId: params.calendarId,
-            color: params.labelColor,
-            isNewEvent: true,
-          })),
-        ])
+        const createResult = await postJsonWithAuth<CalendarEvent | RecurringEventCreateResult>('/api/events', {
+          calendarId: params.calendarId,
+          title: params.title,
+          description: params.description,
+          startAt: params.startAt,
+          endAt: params.endAt,
+          isAllDay: params.isAllDay,
+          reminderOffsets: params.reminderMinutes,
+          labelColor: params.labelColor,
+          ...(params.recurrence ? { recurrence: params.recurrence } : {}),
+        })
         if (!params.recurrence && 'id' in createResult) {
           createdEvent = createResult
         }
       }
 
       if (!isCurrentSaveRequest()) return
+
+      if (!editingEvent?.event || params.labelColor !== editingEvent.event.label_color) {
+        rememberLabelColor(params.calendarId, params.labelColor)
+      }
 
       if (
         createdEvent &&
@@ -1392,7 +1364,9 @@ export function CalendarTab({
             : 'new'}
           event={editingEvent.event}
           date={editingEvent.date}
-          defaultLabelColor={preferences?.last_label_color ?? null}
+          defaultLabelColor={savedLabelColor !== undefined
+            ? savedLabelColor
+            : preferences?.user_id === user?.id ? preferences?.last_label_color : null}
           defaultLabelColorsByCalendar={calendarLabelColors}
           familyId={familyId}
           userId={user?.id}
