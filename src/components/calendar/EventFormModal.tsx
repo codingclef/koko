@@ -9,7 +9,7 @@ import {
   type CalendarEvent,
   type EventSuggestion,
 } from '@/lib/calendar'
-import { getVividEventLabelStyle, LABEL_COLORS, LABEL_COLOR_NAMES, toDisplayColor, toEventLabelDisplayColor, VIVID_LABEL_COLORS } from '@/lib/label-colors'
+import { getEventLabelStyle, LABEL_COLORS, LABEL_COLOR_NAMES, toDisplayColor, toEventLabelDisplayColor, VIVID_LABEL_COLORS } from '@/lib/label-colors'
 import { EventDatePicker } from './EventDatePicker'
 import { TimeWheelPicker } from './TimeWheelPicker'
 import { EventReminderPicker } from './EventReminderPicker'
@@ -146,6 +146,7 @@ export function EventFormModal({
   const [title, setTitle] = useState(initial?.title ?? '')
   const [description, setDescription] = useState(initial?.description ?? '')
   const [isAllDay, setIsAllDay] = useState(initial?.is_all_day ?? true)
+  const labelKind = isAllDay ? 'solid' : 'timed'
 
   const [startDate, setStartDate] = useState<string>(() => {
     if (initial) return parseDate(initial.start_at)
@@ -894,7 +895,7 @@ export function EventFormModal({
                 <>
                   <span
                     className="event-label-tone h-5 w-5 rounded-full shrink-0 sm:h-6 sm:w-6"
-                    style={getVividEventLabelStyle(labelColor) ?? { backgroundColor: toEventLabelDisplayColor(labelColor) }}
+                    style={getEventLabelStyle(labelColor, labelKind) ?? { backgroundColor: toEventLabelDisplayColor(labelColor) }}
                   />
                   <span className="text-sm font-semibold text-stone-600 dark:text-stone-400">
                     {LABEL_COLOR_NAMES[labelColor] ?? labelColor}
@@ -927,7 +928,7 @@ export function EventFormModal({
               </button>
 
               <p id={`${labelPickerId}-base`} className="mb-1 mt-3 text-xs font-semibold text-stone-600 dark:text-stone-400">
-                기본색
+                파스텔
               </p>
               <div role="group" aria-labelledby={`${labelPickerId}-base`} className="grid grid-cols-4 min-[320px]:grid-cols-6">
                 {LABEL_COLORS.map((color) => (
@@ -940,17 +941,17 @@ export function EventFormModal({
                     aria-label={LABEL_COLOR_NAMES[color]}
                     aria-pressed={labelColor === color}
                   >
-                    <span aria-hidden="true" className={`flex size-8 items-center justify-center rounded-full border-2 ${
+                    <span aria-hidden="true" className={`event-label-tone flex size-8 items-center justify-center rounded-full border-2 ${
                       labelColor === color ? 'scale-110 border-stone-800 dark:border-white' : 'border-transparent'
-                    }`} style={{ backgroundColor: toEventLabelDisplayColor(color) }}>
-                      {labelColor === color && <Check size={16} className="text-stone-950" strokeWidth={2.5} />}
+                    }`} style={getEventLabelStyle(color, labelKind)}>
+                      {labelColor === color && <Check size={16} strokeWidth={2.5} />}
                     </span>
                   </button>
                 ))}
               </div>
 
               <p id={`${labelPickerId}-vivid`} className="mb-1 mt-4 border-t border-stone-200/70 pt-3 text-xs font-semibold text-stone-600 dark:border-stone-800 dark:text-stone-400">
-                선명한 색
+                비비드
               </p>
               <div role="group" aria-labelledby={`${labelPickerId}-vivid`} className="grid grid-cols-3 min-[320px]:grid-cols-6">
                 {VIVID_LABEL_COLORS.map((color) => (
@@ -965,7 +966,7 @@ export function EventFormModal({
                     <span
                       aria-hidden="true"
                       className={`event-label-tone event-label-swatch-bordered flex size-8 items-center justify-center rounded-full ${labelColor === color ? 'outline-2 outline-offset-2 outline-stone-950 dark:outline-white' : ''}`}
-                      style={getVividEventLabelStyle(color)}
+                      style={getEventLabelStyle(color, labelKind)}
                     >
                       {labelColor === color && <Check size={16} strokeWidth={2.5} />}
                     </span>
