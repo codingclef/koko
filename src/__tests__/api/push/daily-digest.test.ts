@@ -4,6 +4,20 @@
 import { GET, POST } from '@/app/api/cron/daily-digest/route'
 import { NextRequest } from 'next/server'
 
+// Keep these route outcome/unit fixtures single-page. Real pagination is
+// independently exercised by paging tests and the capped PostgREST fixture.
+jest.mock('@/lib/daily-digest-pagination', () => ({
+  ...jest.requireActual('@/lib/daily-digest-pagination'),
+  readDigestPages: async (
+    _budget: unknown,
+    load: (after: undefined, limit: number) => PromiseLike<{ data: unknown; error: unknown }>
+  ) => {
+    const { data, error } = await load(undefined, 256)
+    if (error || !Array.isArray(data)) throw new Error('Digest input query failed')
+    return data
+  },
+}))
+
 // ── mocks ────────────────────────────────────────────────────
 
 const mockDispatch = jest.fn()
@@ -26,11 +40,16 @@ type BuilderResult = { data: unknown; error: unknown }
 
 function makeBuilder(result: BuilderResult) {
   const builder: Record<string, unknown> = {}
-  ;['select', 'eq', 'in', 'is', 'lte', 'gte', 'or', 'insert', 'upsert', 'delete', 'update'].forEach((m) => {
+  ;['select', 'eq', 'in', 'is', 'lte', 'gte', 'or', 'insert', 'upsert', 'delete', 'update', 'gt', 'order', 'limit'].forEach((m) => {
     builder[m] = jest.fn().mockReturnValue(builder)
   })
-  builder['then'] = (onFulfilled: (v: unknown) => unknown, onRejected?: (e: unknown) => unknown) =>
-    Promise.resolve(result).then(onFulfilled, onRejected)
+  builder['then'] = (onFulfilled: (v: unknown) => unknown, onRejected?: (e: unknown) => unknown) => {
+    const fields = (builder.select as jest.Mock).mock.calls[0]?.[0]
+    const data = fields === 'id, user_id' && Array.isArray(result.data)
+      ? result.data.map((row) => ({ id: 'discovery-' + row.user_id, ...row }))
+      : result.data
+    return Promise.resolve({ ...result, data }).then(onFulfilled, onRejected)
+  }
   builder['catch'] = (onRejected: (e: unknown) => unknown) =>
     Promise.resolve(result).catch(onRejected)
   return builder
@@ -257,7 +276,7 @@ describe('POST /api/cron/daily-digest', () => {
 
   describe('캘린더 멤버십', () => {
     it('내가 속하지 않은 캘린더 일정은 digest에 포함되지 않는다', async () => {
-      // u1은 cal-mine 소속, cal-other 이벤트는 메모리 필터에서 제거됨
+      // An unexpected returned row outside the requested scope fails closed.
       const calEvent = makeEvent({ calendar_id: 'cal-other' })
       setupFromSequence([
         [{ user_id: 'u1' }],
@@ -266,11 +285,37 @@ describe('POST /api/cron/daily-digest', () => {
         [{ user_id: 'u1', calendar_id: 'cal-mine' }],
         [SUB],
         [],          // events family - 없음
-        [calEvent],  // events calendar (cal-mine 기준 쿼리, 메모리 필터가 걸러냄)
+        [calEvent],  // unexpected row from the restricted read
       ])
       const res = await POST(makeRequest())
       expect(mockDispatch).not.toHaveBeenCalled()
-      expect((await res.json()).sentUsers).toBe(0)
+      expect(res.status).toBe(500)
+      expect(await res.json()).toEqual({ error: 'DB error' })
+    })
+
+    it('캘린더 멤버십이 남아도 현재 가족이 다르면 발송하지 않는다', async () => {
+      setupFromSequence([
+        [{ user_id: 'u1' }], [], [{ user_id: 'u1', family_id: 'fam-1' }],
+        [{ user_id: 'u1', calendar_id: 'cal-old' }], [SUB], [],
+        [makeEvent({ family_id: 'fam-old', calendar_id: 'cal-old' })],
+      ])
+      const res = await POST(makeRequest())
+      expect(await res.json()).toEqual(digestSummary(0, { noEvents: 1 }))
+      expect(mockDispatch).not.toHaveBeenCalled()
+    })
+
+    it('두 범위에서 같은 일정의 소속이 서로 다르게 보이면 선점도 하지 않는다', async () => {
+      const familyEvent = makeEvent()
+      setupFromSequence([
+        [{ user_id: 'u1' }], [], [{ user_id: 'u1', family_id: 'fam-1' }],
+        [{ user_id: 'u1', calendar_id: 'cal-mine' }], [SUB],
+        [familyEvent], [{ ...familyEvent, calendar_id: 'cal-mine' }],
+      ])
+      const res = await POST(makeRequest())
+      expect(res.status).toBe(500)
+      expect(await res.json()).toEqual({ error: 'DB error' })
+      expect(mockFrom.mock.calls.filter(([table]) => table === 'daily_digest_log')).toHaveLength(1)
+      expect(mockDispatch).not.toHaveBeenCalled()
     })
   })
 

@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict'
 import { readFile, readdir } from 'node:fs/promises'
 import { PGlite } from '@electric-sql/pglite'
 import { pgcrypto } from '@electric-sql/pglite/contrib/pgcrypto'
@@ -5,6 +6,34 @@ import { pgcrypto } from '@electric-sql/pglite/contrib/pgcrypto'
 const migrations = new URL('../../migrations/', import.meta.url)
 const fixture = new URL('../reminder_group_access.sql', import.meta.url)
 const db = new PGlite({ extensions: { pgcrypto } })
+
+const eventScopeGuard = '20261217113521_guard_event_write_scopes.sql'
+
+async function applyEventScopeGuard(sql) {
+  const { rows: [{ statement_timeout: previous }] } = await db.query('show statement_timeout')
+  const setTimeout = value => db.query("select set_config('statement_timeout', $1, false)", [value])
+  const guardExists = async () => (await db.query(`
+    select to_regprocedure('public.get_following_event_rule_authorized(uuid,uuid,date)') is not null as present
+  `)).rows[0].present
+
+  try {
+    // The migration checks the caller's setting before doing any work.
+    for (const invalid of ['0', '120001ms']) {
+      await setTimeout(invalid)
+      await assert.rejects(
+        () => db.exec(sql),
+        /Event-scope guard requires an existing statement_timeout of 1 to 120000 ms/,
+      )
+      assert.equal(await guardExists(), false, 'Invalid timeout must not install the guard')
+    }
+    // Set a bounded timeout in a separate caller statement, only for this fixture migration.
+    await setTimeout('120s')
+    await db.exec(sql)
+    assert.equal(await guardExists(), true, 'Bounded timeout must install the guard')
+  } finally {
+    await setTimeout(previous)
+  }
+}
 
 try {
   // Emulate only the prerequisites supplied by Supabase, not the app's policies.
@@ -56,7 +85,8 @@ try {
       sql = sql.replace(/^create extension if not exists pg_net with schema extensions;$/m, '')
     }
     try {
-      await db.exec(sql)
+      if (file === eventScopeGuard) await applyEventScopeGuard(sql)
+      else await db.exec(sql)
     } catch (error) {
       throw new Error(`Could not apply ${file}: ${error.message}`, { cause: error })
     }
