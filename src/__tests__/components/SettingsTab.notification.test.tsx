@@ -6,7 +6,6 @@ import {
   repairPushSubscription,
   syncPushSubscriptionIfGranted,
 } from '@/lib/push'
-import { supabase } from '@/lib/supabase'
 import { DEFAULT_THEME, type UserPreferences } from '@/lib/preferences'
 import { useTheme } from 'next-themes'
 import type { User } from '@supabase/supabase-js'
@@ -395,6 +394,11 @@ describe('SettingsTab 가족 서브뷰 — 구성원', () => {
   })
 })
 
+const mockSetDeviceLogoutPending = jest.fn()
+jest.mock('@/lib/device-logout-state', () => ({
+  setDeviceLogoutPending: (value: boolean) => mockSetDeviceLogoutPending(value),
+}))
+
 describe('SettingsTab 계정 서브뷰 — 로그아웃 확인', () => {
   beforeEach(() => {
     jest.clearAllMocks()
@@ -409,7 +413,7 @@ describe('SettingsTab 계정 서브뷰 — 로그아웃 확인', () => {
     await navigateToAccount()
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /로그아웃/ })) })
     expect(screen.getByRole('dialog')).toBeInTheDocument()
-    expect(screen.getByText('정말 로그아웃 하시겠어요?')).toBeInTheDocument()
+    expect(screen.getByText(/이 기기에서 로그아웃할까요/)).toBeInTheDocument()
   })
 
   it('취소 버튼 클릭 시 다이얼로그가 닫히고 signOut이 호출되지 않는다', async () => {
@@ -417,7 +421,7 @@ describe('SettingsTab 계정 서브뷰 — 로그아웃 확인', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /로그아웃/ })) })
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '취소' })) })
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-    expect(supabase.auth.signOut).not.toHaveBeenCalled()
+    expect(mockSetDeviceLogoutPending).not.toHaveBeenCalled()
   })
 
   it('다이얼로그의 로그아웃 버튼 클릭 시 signOut이 호출된다', async () => {
@@ -425,7 +429,7 @@ describe('SettingsTab 계정 서브뷰 — 로그아웃 확인', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /로그아웃/ })) })
     const dialog = screen.getByRole('dialog')
     await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: '로그아웃' })) })
-    expect(supabase.auth.signOut).toHaveBeenCalled()
+    expect(mockSetDeviceLogoutPending).toHaveBeenCalledWith(true)
   })
 })
 

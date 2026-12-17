@@ -19,9 +19,14 @@ self.addEventListener('push', (event) => {
     options.tag = data.tag
   }
 
-  event.waitUntil(
-    self.registration.showNotification(data.title ?? 'Koko', options)
-  )
+  event.waitUntil((async () => {
+    try {
+      if (await caches.match('/__koko_device_push_pause', { cacheName: 'koko-device-privacy-v1' })) return
+    } catch {
+      return // If the privacy state cannot be checked, do not display the payload.
+    }
+    await self.registration.showNotification(data.title ?? 'Koko', options)
+  })())
 })
 
 self.addEventListener('notificationclick', (event) => {
