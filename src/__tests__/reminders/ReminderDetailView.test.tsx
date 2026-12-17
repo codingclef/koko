@@ -1550,6 +1550,41 @@ describe('ReminderDetailView', () => {
     expect(screen.getByTestId('floating-add-item-button')).toHaveClass('absolute')
     expect(screen.getByRole('button', { name: '목록으로 돌아가기' })).toHaveClass('h-11', 'w-11')
   })
+  it('완료된 행에서 추가해도 후속 초안과 같은 입력창을 유지하고, 실패한 항목만 같은 위치에 재시도한다', async () => {
+    const user = userEvent.setup()
+    const checkedItem = {
+      id: 'item-done', list_id: 'list-1', created_by: 'user-1', name: '달걀',
+      is_checked: true, checked_by: 'user-1', checked_at: '2026-01-01T00:00:00Z',
+      sort_order: 0, created_at: '2026-01-01T00:00:00Z',
+    }
+    const createdItem = { ...checkedItem, id: 'item-new', name: '버터', sort_order: 1, is_checked: false, checked_at: null, checked_by: null }
+    let reject!: (error: Error) => void
+    const firstSave = new Promise<never>((_, fail) => { reject = fail })
+    mockGetReminderItems.mockResolvedValueOnce([checkedItem])
+    mockAddReminderItem.mockReturnValueOnce(firstSave).mockResolvedValueOnce(createdItem).mockResolvedValueOnce({ ...createdItem, id: 'item-next', name: '치즈' })
+
+    render(<ReminderDetailView listId="list-1" user={mockUser} onClose={onClose} onPreviewItemsChange={onPreviewItemsChange} />)
+    await user.click(await screen.findByText('달걀'))
+    await user.keyboard('{Enter}')
+    const input = within(await screen.findByTestId('inline-add-item-input')).getByPlaceholderText('아이템 추가...')
+    await user.type(input, '버터{Enter}')
+    expect(input).toHaveFocus()
+    expect(input).toHaveValue('')
+    await user.keyboard('치즈{Enter}')
+    expect(input).toHaveValue('치즈')
+    expect(mockAddReminderItem).toHaveBeenCalledTimes(1)
+
+    await act(async () => { reject(new Error('fixture save failed')) })
+    expect(screen.getByPlaceholderText('아이템 추가...')).toBe(input)
+    expect(input).toHaveValue('치즈')
+    expect(input).toHaveFocus()
+    await user.click(screen.getByRole('button', { name: '버터 다시 시도' }))
+    expect(mockAddReminderItem).toHaveBeenNthCalledWith(2, 'list-1', 'user-1', '버터', 'item-done')
+    expect(input).toHaveValue('치즈')
+    await user.click(input)
+    await user.keyboard('{Enter}')
+    expect(mockAddReminderItem).toHaveBeenNthCalledWith(3, 'list-1', 'user-1', '치즈', 'item-new')
+  })
 })
 
 describe('저장과 가족 기기의 실시간 갱신', () => {
@@ -1701,4 +1736,5 @@ it('hands the active detail read over to the tab when closing', async () => {
   }
   await act(async () => { finishRead([peerItem]) })
   expect(handOff).toHaveBeenCalledWith('list-1', { items: read, order: 7 })
+
 })
