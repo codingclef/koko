@@ -758,6 +758,7 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      delete_empty_calendar: { Args: { p_calendar_id: string }; Returns: boolean }
       get_app_access: {
         Args: { p_user_id: string }
         Returns: Json

@@ -4,6 +4,8 @@ import { useState } from 'react'
 import { Check, X } from 'lucide-react'
 import { CALENDAR_COLORS, type Calendar, type FamilyMember } from '@/lib/calendar'
 import { toDisplayColor } from '@/lib/label-colors'
+import { KeepCalendarActions } from './KeepCalendarActions'
+import { CalendarNotEmptyError } from '@/lib/calendar-deletion'
 
 interface Props {
   initial?: Calendar
@@ -16,6 +18,7 @@ interface Props {
   onClose: () => void
   onSave: (name: string, color: string, memberUserIds: string[]) => Promise<void>
   onDelete?: () => Promise<void>
+  onHide?: () => void
 }
 
 export function CalendarFormModal({
@@ -26,11 +29,13 @@ export function CalendarFormModal({
   onClose,
   onSave,
   onDelete,
+  onHide,
 }: Props) {
   const [name, setName] = useState(initial?.name ?? '')
   const [color, setColor] = useState(initial?.color ?? CALENDAR_COLORS[0])
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
+  const [preserveCalendar, setPreserveCalendar] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
 
   // owner(currentUserId) 제외한 나머지 구성원만 선택 대상
@@ -76,8 +81,12 @@ export function CalendarFormModal({
       await onDelete()
       onClose()
     } catch (e) {
-      console.error('[CalendarFormModal] delete failed:', e)
-      setSaveError('삭제에 실패했습니다. 다시 시도해주세요.')
+      if (e instanceof CalendarNotEmptyError) {
+        setPreserveCalendar(true)
+      } else {
+        console.error('[CalendarFormModal] delete failed:', e)
+        setSaveError('삭제에 실패했습니다. 다시 시도해주세요.')
+      }
     } finally {
       setSaving(false)
     }
@@ -182,7 +191,9 @@ export function CalendarFormModal({
           {saveError && (
             <p className="text-xs text-red-500 mb-3 text-center">{saveError}</p>
           )}
-          <div className="flex gap-2">
+          {preserveCalendar ? (
+            <KeepCalendarActions onKeep={onClose} onHide={onHide ? () => { onHide(); onClose() } : undefined} />
+          ) : <div className="flex gap-2">
             {initial && onDelete && (
               confirmDelete ? (
                 <button
@@ -208,7 +219,7 @@ export function CalendarFormModal({
             >
               저장
             </button>
-          </div>
+          </div>}
         </div>
       </div>
     </div>

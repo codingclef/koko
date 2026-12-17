@@ -1,3 +1,4 @@
+import { CalendarNotEmptyError } from '@/lib/calendar-deletion'
 import { supabase } from '@/lib/supabase'
 import type { Database } from '@/types/database'
 import type { RecurrenceRule } from '@/types/recurrence'
@@ -127,8 +128,10 @@ export async function updateCalendar(
 }
 
 export async function deleteCalendar(calendarId: string): Promise<void> {
-  const { error } = await supabase.from('calendars').delete().eq('id', calendarId)
+  const { data, error } = await supabase.rpc('delete_empty_calendar', { p_calendar_id: calendarId })
+  if (error?.code === '23514' && error.message === 'calendar_not_empty') throw new CalendarNotEmptyError()
   if (error) throw error
+  if (!data) throw new Error('Calendar not deleted')
 }
 
 // ── Calendar Members ───────────────────────────────────────

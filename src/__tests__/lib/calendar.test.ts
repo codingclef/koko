@@ -241,12 +241,13 @@ describe('updateCalendar', () => {
 
 describe('deleteCalendar', () => {
   it('에러 없이 완료된다', async () => {
-    mockFrom.mockReturnValue(makeChain({ data: null, error: null }))
+    mockRpc.mockResolvedValueOnce({ data: true, error: null })
     await expect(deleteCalendar('cal-1')).resolves.toBeUndefined()
+    expect(mockRpc).toHaveBeenCalledWith('delete_empty_calendar', { p_calendar_id: 'cal-1' })
   })
 
   it('error가 있으면 throw한다', async () => {
-    mockFrom.mockReturnValue(makeChain({ data: null, error: { message: 'delete error' } }))
+    mockRpc.mockResolvedValueOnce({ data: null, error: { message: 'delete error' } })
     await expect(deleteCalendar('cal-1')).rejects.toEqual({ message: 'delete error' })
   })
 })

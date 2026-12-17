@@ -4,6 +4,8 @@ import { useEffect, useState } from 'react'
 import { ChevronLeft, Check } from 'lucide-react'
 import { CALENDAR_COLORS, CALENDAR_COLOR_NAMES, type Calendar, type FamilyMember } from '@/lib/calendar'
 import { toDisplayColor } from '@/lib/label-colors'
+import { KeepCalendarActions } from './KeepCalendarActions'
+import { CalendarNotEmptyError } from '@/lib/calendar-deletion'
 
 interface Props {
   calendar: Calendar
@@ -21,6 +23,7 @@ interface Props {
   onSave: (calendarId: string, name: string, color: string, memberIds: string[] | null) => Promise<void>
   /** 성공 시 onBack() 호출. 실패 시 detail 화면 유지 + 에러 표시 */
   onDelete: (calendarId: string) => Promise<void>
+  onHide?: (calendarId: string) => void
 }
 
 export function CalendarDetailScreen({
@@ -32,6 +35,7 @@ export function CalendarDetailScreen({
   onBack,
   onSave,
   onDelete,
+  onHide,
 }: Props) {
   const [name, setName] = useState(calendar.name)
   const [color, setColor] = useState(calendar.color)
@@ -49,6 +53,7 @@ export function CalendarDetailScreen({
   const [saving, setSaving] = useState(false)
   // 공통 에러 배너 (저장 버튼 바로 위) — 상황별 메시지 구분
   const [saveError, setSaveError] = useState<string | null>(null)
+  const [preserveCalendar, setPreserveCalendar] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [deleteError, setDeleteError] = useState<string | null>(null)
@@ -95,8 +100,12 @@ export function CalendarDetailScreen({
       await onDelete(calendar.id)
       onBack() // 삭제 성공 시에만 리스트로 복귀
     } catch (e) {
-      console.error('[CalendarDetailScreen] delete failed:', e)
-      setDeleteError('삭제에 실패했습니다. 다시 시도해주세요.')
+      if (e instanceof CalendarNotEmptyError) {
+        setPreserveCalendar(true)
+      } else {
+        console.error('[CalendarDetailScreen] delete failed:', e)
+        setDeleteError('삭제에 실패했습니다. 다시 시도해주세요.')
+      }
       setConfirmDelete(false)
     } finally {
       setDeleting(false)
@@ -249,7 +258,12 @@ export function CalendarDetailScreen({
           {deleteError && (
             <p className="text-xs text-red-400 mb-2">{deleteError}</p>
           )}
-          {confirmDelete ? (
+          {preserveCalendar ? (
+            <KeepCalendarActions
+              onKeep={onBack}
+              onHide={onHide ? () => { onHide(calendar.id); onBack() } : undefined}
+            />
+          ) : confirmDelete ? (
             <div className="flex gap-2">
               <button
                 onClick={() => setConfirmDelete(false)}

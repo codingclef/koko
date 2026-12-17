@@ -19,6 +19,8 @@ interface Props {
   onAdd: () => void
   onSave: (calendarId: string, name: string, color: string, memberIds: string[] | null) => Promise<void>
   onDelete: (calendarId: string) => Promise<void>
+  hideableCalendarIds?: ReadonlySet<string>
+  onHide?: (calendarId: string) => void
 }
 
 type View = 'list' | 'detail'
@@ -32,6 +34,8 @@ export function CalendarListSheet({
   onAdd,
   onSave,
   onDelete,
+  hideableCalendarIds,
+  onHide,
 }: Props) {
   // ── 리스트 뷰 ──────────────────────────────────────────────
   const [memberMap, setMemberMap] = useState<MemberMap>({})
@@ -187,6 +191,7 @@ export function CalendarListSheet({
           onBack={handleBack}
           onSave={onSave}
           onDelete={onDelete}
+          onHide={hideableCalendarIds?.has(selectedCalendar.id) ? onHide : undefined}
         />
       )}
     </div>

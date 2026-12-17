@@ -6,6 +6,7 @@ import { useSwipe } from '@/hooks/useSwipe'
 import { CalendarX2, ChevronDown, ChevronLeft, ChevronRight, List, Plus } from 'lucide-react'
 import { useHolidays } from '@/hooks/useHolidays'
 import { useModalFocus } from '@/hooks/useModalFocus'
+import { CalendarNotEmptyError, hideCalendarInBrowser } from '@/lib/calendar-deletion'
 import type { UserPreferences } from '@/lib/preferences'
 import type { AuthState } from '@/types/tabs'
 import {
@@ -756,6 +757,12 @@ export function CalendarTab({
     })
   }
 
+  const currentCalendarIds = calendars.map((calendar) => calendar.id)
+  const hideableCalendarIds = new Set(currentCalendarIds.filter((id) => hideCalendarInBrowser(activeIds, currentCalendarIds, id) !== null))
+  const hideCalendar = (id: string) => {
+    setActiveIds((current) => hideCalendarInBrowser(current, currentCalendarIds, id) ?? current)
+  }
+
   const openCalendarList = async () => {
     if (!familyId) return
     const requestFamilyId = familyId
@@ -842,6 +849,7 @@ export function CalendarTab({
       })
       await Promise.allSettled([reloadCalendarContext(), refreshEvents()])
     } catch (e) {
+      if (e instanceof CalendarNotEmptyError) throw e
       console.error('[CalendarTab] handleCalendarDelete failed:', e)
       setMutationError('캘린더를 삭제하지 못했어요')
       await Promise.allSettled([reloadCalendarContext(), refreshEvents()])
@@ -885,6 +893,7 @@ export function CalendarTab({
       })
       await Promise.allSettled([reloadCalendarContext(), refreshEvents()])
     } catch (e) {
+      if (e instanceof CalendarNotEmptyError) throw e
       console.error('[CalendarTab] handleCalendarDeleteById failed:', e)
       setMutationError('캘린더를 삭제하지 못했어요')
       await Promise.allSettled([reloadCalendarContext(), refreshEvents()])
@@ -1434,6 +1443,8 @@ export function CalendarTab({
           onAdd={() => { setShowCalendarList(false); openCalendarForm() }}
           onSave={handleCalendarUpdate}
           onDelete={handleCalendarDeleteById}
+          hideableCalendarIds={hideableCalendarIds}
+          onHide={hideCalendar}
         />
       )}
 
@@ -1446,6 +1457,9 @@ export function CalendarTab({
           onClose={() => setCalendarForm(null)}
           onSave={handleCalendarSave}
           onDelete={calendarForm.calendar ? handleCalendarDelete : undefined}
+          onHide={calendarForm.calendar && hideableCalendarIds.has(calendarForm.calendar.id)
+            ? () => { if (calendarForm.calendar) hideCalendar(calendarForm.calendar.id) }
+            : undefined}
         />
       )}
     </div>
