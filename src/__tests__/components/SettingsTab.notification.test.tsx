@@ -424,12 +424,27 @@ describe('SettingsTab 계정 서브뷰 — 로그아웃 확인', () => {
     expect(mockSetDeviceLogoutPending).not.toHaveBeenCalled()
   })
 
+  it('Esc와 바깥 영역은 확인 없이 닫는다', async () => {
+    await navigateToAccount()
+    const open = screen.getByRole('button', { name: '로그아웃' })
+    await act(async () => { fireEvent.click(open) })
+    const dialog = screen.getByRole('dialog', { name: '로그아웃' })
+    expect(within(dialog).getByRole('button', { name: '취소' })).toHaveFocus()
+    await act(async () => { fireEvent.keyDown(document.activeElement!, { key: 'Escape' }) })
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    await act(async () => { fireEvent.click(open) })
+    await act(async () => { fireEvent.click(screen.getByTestId('confirmation-backdrop')) })
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(mockSetDeviceLogoutPending).not.toHaveBeenCalled()
+  })
+
   it('다이얼로그의 로그아웃 버튼 클릭 시 signOut이 호출된다', async () => {
     await navigateToAccount()
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /로그아웃/ })) })
     const dialog = screen.getByRole('dialog')
     await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: '로그아웃' })) })
     expect(mockSetDeviceLogoutPending).toHaveBeenCalledWith(true)
+    expect(mockSetDeviceLogoutPending).toHaveBeenCalledTimes(1)
   })
 })
 

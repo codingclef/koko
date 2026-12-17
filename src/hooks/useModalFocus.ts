@@ -35,10 +35,35 @@ function getTabStops(root: HTMLElement) {
   )
 }
 
+function isUsableRestoreTarget(target: HTMLElement | null, remaining?: HTMLElement): target is HTMLElement {
+  return Boolean(target?.isConnected && target !== document.body && target !== document.documentElement &&
+    !target.matches(':disabled, [aria-disabled="true"]') &&
+    !target.closest('[inert], [hidden], [aria-hidden="true"]') &&
+    getComputedStyle(target).visibility === 'visible' &&
+    target.getClientRects().length > 0 &&
+    (!remaining || remaining.contains(target)))
+}
+
 /** Focus, keyboard dismissal and background isolation for stacked dialogs. */
-export function useModalFocus(onDismiss: () => void, active = true) {
+export function useModalFocus(
+  onDismiss: () => void,
+  active = true,
+  restoreTargets?: (trigger: HTMLElement | null) => Array<HTMLElement | null>,
+) {
   const dialogRef = useRef<HTMLDivElement>(null)
   const dismiss = useEffectEvent(onDismiss)
+  const hasRestoreTargets = restoreTargets !== undefined
+  const restoreAfterRemoval = useEffectEvent((root: HTMLElement, trigger: HTMLElement | null, remaining?: HTMLDivElement) => {
+    if (topModal() !== remaining) return
+    const current = document.activeElement
+    if (current instanceof HTMLElement && current !== trigger && !root.contains(current) &&
+      current !== document.body && isUsableRestoreTarget(current, remaining)) return
+
+    const candidates = restoreTargets?.(trigger) ?? []
+    ;[...candidates, remaining ?? null]
+      .find((target) => isUsableRestoreTarget(target, remaining))
+      ?.focus({ preventScroll: true })
+  })
 
   useLayoutEffect(() => {
     const root = dialogRef.current
@@ -76,14 +101,17 @@ export function useModalFocus(onDismiss: () => void, active = true) {
       document.removeEventListener('keydown', handleKey)
       if (wasTop) {
         const remaining = topModal()
-        if (trigger?.isConnected && !trigger.closest('[inert], [hidden]') && (!remaining || remaining.contains(trigger))) {
+        if (hasRestoreTargets) {
+          // An optimistic deletion can remove the opener in the same commit.
+          requestAnimationFrame(() => restoreAfterRemoval(root, trigger, remaining))
+        } else if (trigger?.isConnected && !trigger.closest('[inert], [hidden]') && (!remaining || remaining.contains(trigger))) {
           trigger.focus({ preventScroll: true })
         } else {
           remaining?.focus({ preventScroll: true })
         }
       }
     }
-  }, [active])
+  }, [active, hasRestoreTargets])
 
   return dialogRef
 }

@@ -13,6 +13,7 @@ import {
   addReminderItem,
   checkReminderItem,
   deleteReminderItem,
+  deleteReminderItemWithResult,
   clearReminderItems,
   renameReminderList,
   updateReminderListGroup,
@@ -288,14 +289,23 @@ describe('updateReminderListGroup', () => {
 })
 
 describe('deleteReminderList', () => {
-  it('에러 없이 완료된다', async () => {
+  it('가족 범위에서 요청한 id가 반환된 경우에만 삭제 결과를 확인한다', async () => {
+    const chain = makeChain({ data: { id: 'list-1' }, error: null })
+    mockFrom.mockReturnValue(chain)
+    await expect(deleteReminderList('fam-1', 'list-1')).resolves.toBe(true)
+    expect(chain.eq).toHaveBeenCalledWith('family_id', 'fam-1')
+    expect(chain.eq).toHaveBeenCalledWith('id', 'list-1')
+    expect(chain.select).toHaveBeenCalledWith('id')
+  })
+
+  it('2xx로 반환된 0행은 삭제가 아니다', async () => {
     mockFrom.mockReturnValue(makeChain({ data: null, error: null }))
-    await expect(deleteReminderList('list-1')).resolves.toBeUndefined()
+    await expect(deleteReminderList('fam-1', 'list-1')).resolves.toBe(false)
   })
 
   it('error가 있으면 throw한다', async () => {
     mockFrom.mockReturnValue(makeChain({ data: null, error: { message: 'delete error' } }))
-    await expect(deleteReminderList('list-1')).rejects.toEqual({ message: 'delete error' })
+    await expect(deleteReminderList('fam-1', 'list-1')).rejects.toEqual({ message: 'delete error' })
   })
 })
 
@@ -424,6 +434,19 @@ describe('deleteReminderItem', () => {
   it('error가 있으면 throw한다', async () => {
     mockFrom.mockReturnValue(makeChain({ data: null, error: { message: 'delete error' } }))
     await expect(deleteReminderItem('item-1')).rejects.toEqual({ message: 'delete error' })
+  })
+})
+
+describe('deleteReminderItemWithResult', () => {
+  it('그 목록에서 요청한 id가 반환된 경우에만 개별 삭제 결과를 확인한다', async () => {
+    const chain = makeChain({ data: { id: 'item-1' }, error: null })
+    mockFrom.mockReturnValue(chain)
+    await expect(deleteReminderItemWithResult('list-1', 'item-1')).resolves.toBe(true)
+    expect(chain.eq).toHaveBeenCalledWith('list_id', 'list-1')
+    expect(chain.eq).toHaveBeenCalledWith('id', 'item-1')
+    expect(chain.select).toHaveBeenCalledWith('id')
+    mockFrom.mockReturnValue(makeChain({ data: null, error: null }))
+    await expect(deleteReminderItemWithResult('list-1', 'item-1')).resolves.toBe(false)
   })
 })
 
