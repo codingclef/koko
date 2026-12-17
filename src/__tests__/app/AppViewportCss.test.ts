@@ -22,6 +22,26 @@ describe('app viewport height CSS', () => {
     )
   })
 
+  it('전체화면 목록 헤더는 기존 아래 여백을 우선 줄이고 48px 기본 위치를 유지한다', () => {
+    expect(css).toMatch(/\.koko-fullscreen-list-header\s*\{[^}]*padding-top: max\(3rem, var\(--ios-overlay-top\)\);[^}]*padding-bottom: max\(0px, calc\(4rem - max\(3rem, var\(--ios-overlay-top\)\)\)\);/)
+    for (const [file, count] of [
+      ['calendar/CalendarListSheet.tsx', 1],
+      ['calendar/CalendarDetailScreen.tsx', 1],
+      ['reminders/ReminderGroupListSheet.tsx', 2],
+    ] as const) {
+      const component = fs.readFileSync(path.join(process.cwd(), 'src/components', file), 'utf8')
+      expect(component.match(/koko-fullscreen-list-header/g)).toHaveLength(count)
+    }
+  })
+
+  it('홈 제목과 버튼만 레이아웃 흐름을 건드리지 않고 최대 4px 내려준다', () => {
+    expect(css).toMatch(/\.koko-home-header-clearance\s*\{[^}]*position: relative;[^}]*inset-block-start: min\(4px, var\(--ios-header-gap\)\);/)
+    for (const [file, count] of [['ReminderTab.tsx', 3], ['SettingsTab.tsx', 1]] as const) {
+      const component = fs.readFileSync(path.join(process.cwd(), 'src/components/tabs', file), 'utf8')
+      expect(component.match(/koko-home-header-clearance/g)).toHaveLength(count)
+    }
+  })
+
   it('fullscreen으로 보고되는 iOS 홈화면 앱도 large viewport 높이를 사용한다', () => {
     expect(css).toMatch(
       /@media \(display-mode: standalone\), \(display-mode: fullscreen\) \{\s*@supports \(-webkit-touch-callout: none\) \{\s*:root \{[^}]*--app-viewport-height: 100vh;[^}]*\}\s*@supports \(height: 100lvh\) \{\s*:root \{\s*--app-viewport-height: 100lvh;/

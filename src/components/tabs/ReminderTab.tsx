@@ -544,7 +544,7 @@ function ReminderListView({
     <>
       <div className="flex items-center justify-between mb-6">
         <div>
-          <h1 ref={headingRef} tabIndex={-1} className="text-2xl font-bold text-stone-800 dark:text-stone-100">리마인더</h1>
+          <h1 ref={headingRef} tabIndex={-1} className="text-2xl font-bold text-stone-800 dark:text-stone-100 koko-home-header-clearance">리마인더</h1>
           {(loading || lists.length > 0) && (
             <p className="mt-0.5 text-sm text-stone-600 dark:text-stone-400">
               {loading ? '목록을 불러오는 중이에요' : `${lists.length}개의 목록`}
@@ -554,7 +554,7 @@ function ReminderListView({
         <div className="flex items-center gap-2">
           <button
             onClick={onGroupManageClick}
-            className="relative w-11 h-11 flex items-center justify-center rounded-full text-stone-600 transition-colors hover:bg-stone-100 hover:text-stone-800 dark:text-stone-400 dark:hover:bg-stone-900 dark:hover:text-stone-200"
+            className="w-11 h-11 flex items-center justify-center rounded-full text-stone-600 transition-colors hover:bg-stone-100 hover:text-stone-800 dark:text-stone-400 dark:hover:bg-stone-900 dark:hover:text-stone-200 koko-home-header-clearance"
             aria-label="리마인더 그룹 관리"
           >
             <ListFilter size={19} />
@@ -565,7 +565,7 @@ function ReminderListView({
           <button
             onClick={onCreateClick}
             disabled={loading}
-            className="w-11 h-11 flex items-center justify-center rounded-full bg-accent-700 text-white transition-colors dark:bg-accent-300 dark:text-stone-950"
+            className="w-11 h-11 flex items-center justify-center rounded-full bg-accent-700 text-white transition-colors dark:bg-accent-300 dark:text-stone-950 koko-home-header-clearance"
             aria-label="새 리마인더 추가"
           >
             <Plus size={20} />
