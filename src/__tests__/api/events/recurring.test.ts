@@ -20,6 +20,7 @@ jest.mock('@/lib/push-utils', () => ({
 
 const mockGetClaims = jest.fn()
 const mockRpc = jest.fn()
+const mockReadFollowingRule = jest.fn()
 const mockFrom = jest.fn()
 
 jest.mock('@/lib/supabase-admin', () => ({
@@ -27,7 +28,9 @@ jest.mock('@/lib/supabase-admin', () => ({
     auth: { getClaims: (token: unknown) => mockGetClaims(token) },
     rpc: (fn: unknown, args: unknown) => fn === 'get_app_access'
       ? Promise.resolve({ data: { email: 'actor@test.com', app_role: 'member', family_id: 'fam-1' }, error: null })
-      : mockRpc(fn, args),
+      : fn === 'get_following_event_rule_authorized'
+        ? mockReadFollowingRule(args)
+        : mockRpc(fn, args),
     from: (table: unknown) => mockFrom(table),
   },
 }))
@@ -41,32 +44,6 @@ let mockStoredRule: Record<string, unknown> | null = {
   freq: 'weekly', interval: 1, end_date: null,
   lunar_month: null, lunar_day: null, lunar_leap: null,
 }
-let mockStoredRuleErrorTable: string | null = null
-
-function makeStoredRuleChain(table: string) {
-  const data = table === 'events'
-    ? { series_id: SERIES_ID }
-    : table === 'recurrence_series'
-      ? { rule_id: 'rule-1' }
-      : mockStoredRule
-  return {
-    select: () => ({
-      eq: () => ({
-        maybeSingle: () => Promise.resolve(
-          mockStoredRuleErrorTable === table
-            ? { data: null, error: { message: 'lookup failed' } }
-            : { data, error: null }
-        ),
-        order: () => ({
-          limit: () => ({
-            single: () => Promise.resolve({ data: { family_id: FAMILY_ID, calendar_id: null }, error: null }),
-          }),
-        }),
-      }),
-    }),
-  }
-}
-
 function makeFirstEventChain() {
   return {
     select: () => ({
@@ -102,12 +79,12 @@ beforeEach(() => {
     error: null,
   })
   mockSendEventNotification.mockResolvedValue(undefined)
-  mockFrom.mockImplementation((table: string) => makeStoredRuleChain(table))
+  mockFrom.mockImplementation(makeFirstEventChain)
+  mockReadFollowingRule.mockImplementation(async () => ({ data: mockStoredRule, error: null }))
   mockStoredRule = {
     freq: 'weekly', interval: 1, end_date: null,
     lunar_month: null, lunar_day: null, lunar_leap: null,
   }
-  mockStoredRuleErrorTable = null
 })
 
 // ── POST: recurring ──────────────────────────────────────────
@@ -969,7 +946,7 @@ describe('lunar yearly recurrence API', () => {
 
   it('저장된 규칙 조회가 실패하면 500을 반환하고 RPC를 호출하지 않는다', async () => {
     mockStoredRule = { ...lunarRule }
-    mockStoredRuleErrorTable = 'recurrence_rules'
+    mockReadFollowingRule.mockResolvedValueOnce({ data: null, error: { message: 'lookup failed' } })
     const res = await PATCH(makeRequest('PATCH', `http://localhost/api/events/${EVENT_ID}`, {
       title: '추석', scope: 'following', anchorOccurrenceDate: '2027-09-15',
       localStartDate: '2027-09-15',
@@ -981,3 +958,34 @@ describe('lunar yearly recurrence API', () => {
   })
 })
 
+
+it('이후 회차의 권한이 없으면 반복 규칙이나 변경을 처리하지 않는다', async () => {
+  mockReadFollowingRule.mockResolvedValueOnce({ data: null, error: { message: 'forbidden' } })
+  const response = await PATCH(
+    makeRequest('PATCH', 'http://localhost/api/events/evt-1', {
+      scope: 'following', startAt: '2026-12-18T00:00:00.000Z',
+      localStartDate: '2026-12-18', anchorOccurrenceDate: '2026-12-17',
+    }),
+    makeParams(EVENT_ID),
+  )
+  expect(response.status).toBe(403)
+  expect(mockReadFollowingRule).toHaveBeenCalledWith({
+    p_actor_user_id: ACTOR_USER_ID, p_event_id: EVENT_ID, p_anchor_date: '2026-12-17',
+  })
+  expect(mockRpc).not.toHaveBeenCalled()
+  expect(mockSendEventNotification).not.toHaveBeenCalled()
+})
+
+it.each([null, { freq: 'unknown' }])('저장된 반복 규칙이 없거나 잘못되면 변경하지 않는다: %p', async (data) => {
+  mockReadFollowingRule.mockResolvedValueOnce({ data, error: null })
+  const response = await PATCH(
+    makeRequest('PATCH', 'http://localhost/api/events/evt-1', {
+      scope: 'following', startAt: '2026-12-18T00:00:00.000Z',
+      localStartDate: '2026-12-18', anchorOccurrenceDate: '2026-12-17',
+    }),
+    makeParams(EVENT_ID),
+  )
+  expect(response.status).toBe(500)
+  expect(mockRpc).not.toHaveBeenCalled()
+  expect(mockSendEventNotification).not.toHaveBeenCalled()
+})
