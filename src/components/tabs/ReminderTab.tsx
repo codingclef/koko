@@ -31,11 +31,12 @@ import { ReminderListCard } from '@/components/reminders/ReminderListCard'
 import { ReminderDetailView, type ReminderPreviewRead } from '@/components/reminders/ReminderDetailView'
 import { CreateReminderListModal } from '@/components/reminders/CreateReminderListModal'
 import { ReminderGroupListSheet } from '@/components/reminders/ReminderGroupListSheet'
+import { DeletionStatus, type DeletionStatusHandle } from '@/components/reminders/DeletionStatus'
 import { useRealtimeSync } from '@/hooks/useRealtimeSync'
 import type { DeleteReminderGroupResult, ReminderListWithPreview, ListType, ReminderItem, ReminderGroup } from '@/lib/reminder-lists'
 import { toDisplayColor } from '@/lib/label-colors'
 
-type Props = AuthState
+type Props = AuthState & { isActive?: boolean }
 type ReminderGroupFilter = 'all' | 'family' | string
 
 function matchesReminderGroupFilter(
@@ -52,7 +53,7 @@ export function ReminderTab(props: Props) {
   return <ScopedReminderTab key={scope ?? 'unscoped'} {...props} />
 }
 
-function ScopedReminderTab({ user, familyId }: Props) {
+function ScopedReminderTab({ user, familyId, isActive = true }: Props) {
   const router = useRouter()
   const searchParams = useSearchParams()
   // Keep-alive tabs retain list state. A new account/family episode must read it again.
@@ -64,6 +65,7 @@ function ScopedReminderTab({ user, familyId }: Props) {
   const [mutationError, setMutationError] = useState<string | null>(null)
   const [showModal, setShowModal] = useState(false)
   const [showGroupList, setShowGroupList] = useState(false)
+  const deletionStatusRef = useRef<DeletionStatusHandle>(null)
   const [activeGroupId, setActiveGroupId] = useState<ReminderGroupFilter>('all')
   const [listRefreshVersion, setListRefreshVersion] = useState(0)
   const [itemRefreshVersion, setItemRefreshVersion] = useState(0)
@@ -239,13 +241,22 @@ function ScopedReminderTab({ user, familyId }: Props) {
   }
 
   const handleDelete = async (listId: string) => {
+    if (!familyId) return
+    const currentStatus = deletionStatusRef.current
     setMutationError(null)
     const previousLists = lists
     updateLists((prev) => prev.filter((l) => l.id !== listId))
 
     try {
-      await deleteReminderList(listId)
+      const deleted = await deleteReminderList(familyId, listId)
+      if (!scopeActiveRef.current) return
+      if (!deleted) {
+        // Zero matches are not a deletion, and old rows may no longer be readable.
+        refresh(true)
+        return
+      }
       broadcast()
+      if (currentStatus === deletionStatusRef.current) currentStatus?.announce('목록을 삭제했어요')
     } catch (e) {
       console.error('[ReminderTab] deleteReminderList failed:', e)
       updateLists(previousLists)
@@ -438,6 +449,10 @@ function ScopedReminderTab({ user, familyId }: Props) {
         />
       </div>
 
+      {isActive && !activeListId && !showGroupList && !showModal && (
+        <DeletionStatus ref={deletionStatusRef} position="tab" />
+      )}
+
       {showModal && (
         <CreateReminderListModal groups={groups} onClose={() => setShowModal(false)} onCreate={handleCreate} />
       )}
@@ -466,6 +481,7 @@ function ScopedReminderTab({ user, familyId }: Props) {
         <ReminderDetailView
           key={activeListId}
           listId={activeListId}
+          isActive={isActive}
           user={user}
           groups={groups}
           onClose={closeReminderDetail}
@@ -523,11 +539,12 @@ function ReminderListView({
   onDragEnd,
   onOpen,
 }: ReminderListViewProps) {
+  const headingRef = useRef<HTMLHeadingElement>(null)
   return (
     <>
       <div className="flex items-center justify-between mb-6">
         <div>
-          <h1 className="text-2xl font-bold text-stone-800 dark:text-stone-100">리마인더</h1>
+          <h1 ref={headingRef} tabIndex={-1} className="text-2xl font-bold text-stone-800 dark:text-stone-100">리마인더</h1>
           {(loading || lists.length > 0) && (
             <p className="mt-0.5 text-sm text-stone-600 dark:text-stone-400">
               {loading ? '목록을 불러오는 중이에요' : `${lists.length}개의 목록`}
@@ -651,6 +668,7 @@ function ReminderListView({
                   onDelete={onDelete}
                   onRename={onRename}
                   onOpen={onOpen}
+                  fallbackFocus={() => headingRef.current}
                 />
               ))}
             </div>

@@ -1,4 +1,4 @@
-import { render, screen, fireEvent } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { ReminderListCard } from '@/components/reminders/ReminderListCard'
 import type { ReminderList, ItemPreview } from '@/lib/reminder-lists'
@@ -237,8 +237,10 @@ describe('ReminderListCard', () => {
     expect(screen.queryByText('목록 삭제')).not.toBeInTheDocument()
     selectDelete()
     expect(screen.getByRole('button', { name: '취소' })).toHaveFocus()
+    const trigger = screen.getByLabelText('이마트 더보기')
+    jest.spyOn(trigger, 'getClientRects').mockReturnValue([new DOMRect(0, 0, 44, 44)] as unknown as DOMRectList)
     await user.keyboard('{Escape}')
-    expect(screen.getByRole('button', { name: '이마트 더보기' })).toHaveFocus()
+    await waitFor(() => expect(trigger).toHaveFocus())
     expect(onDelete).not.toHaveBeenCalled()
     expect(mockOnOpen).not.toHaveBeenCalled()
   })

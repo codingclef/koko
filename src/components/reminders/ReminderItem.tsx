@@ -211,7 +211,11 @@ export function ReminderItem({
         </span>
       ) : (
         <button
-          onClick={() => onDelete(item.id)}
+          onClick={(event) => {
+            // Touch browsers do not always focus the button that opened the dialog.
+            event.currentTarget.focus({ preventScroll: true })
+            onDelete(item.id)
+          }}
           className="opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100 -my-2 -mr-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-stone-600 dark:text-stone-400 hover:text-red-700 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors disabled:opacity-30"
           aria-label="삭제"
         >

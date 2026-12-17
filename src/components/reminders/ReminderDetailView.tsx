@@ -1,6 +1,8 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ConfirmationDialog } from '@/components/ConfirmationDialog'
+import { DeletionStatus, type DeletionStatusHandle } from '@/components/reminders/DeletionStatus'
 import { ArrowLeft, ListChecks, Plus } from 'lucide-react'
 import {
   DndContext,
@@ -17,6 +19,7 @@ import {
   addReminderItem,
   checkReminderItem,
   deleteReminderItem,
+  deleteReminderItemWithResult,
   clearReminderItems,
   renameReminderItem,
   reorderReminderItems,
@@ -66,6 +69,7 @@ function restoreRemovedItems(current: DetailItem[], removed: DetailItem[]): Deta
 
 interface Props {
   listId: string
+  isActive?: boolean
   user: User
   groups?: ReminderGroup[]
   onClose: () => void
@@ -80,6 +84,7 @@ interface Props {
 
 export function ReminderDetailView({
   listId,
+  isActive = true,
   user,
   groups = [],
   onClose,
@@ -105,6 +110,8 @@ export function ReminderDetailView({
   const addInputRef = useRef<HTMLInputElement>(null)
   const addWriteRef = useRef(false)
   const shellRef = useRef<HTMLDivElement>(null)
+  const titleRef = useRef<HTMLHeadingElement>(null)
+  const deletionStatusRef = useRef<DeletionStatusHandle>(null)
   const mountedRef = useRef(false)
   const itemSyncRef = useRef({
     latest: 0,
@@ -468,6 +475,7 @@ export function ReminderDetailView({
   }
 
   const handleDelete = async (itemId: string) => {
+    const currentStatus = deletionStatusRef.current
     setDeleteConfirmItem(null)
     const previousItem = items.find((item) => item.id === itemId)
     if (!previousItem || previousItem.pending) return
@@ -481,8 +489,13 @@ export function ReminderDetailView({
     setItems((prev) => prev.filter((item) => item.id !== itemId))
 
     try {
-      await deleteReminderItem(itemId)
+      const deleted = await deleteReminderItemWithResult(listId, itemId)
+      if (!deleted) {
+        itemSyncRef.current.refreshQueued = true
+        return
+      }
       broadcast()
+      if (currentStatus === deletionStatusRef.current) currentStatus?.announce('항목을 삭제했어요')
     } catch (e) {
       console.error('[ReminderDetailView] deleteReminderItem failed:', e)
       setItems((prev) => restoreRemovedItems(prev, [previousItem]))
@@ -773,7 +786,7 @@ export function ReminderDetailView({
               <ArrowLeft size={20} />
             </button>
             <div className="min-w-0 flex-1">
-              <h2 className="text-xl font-bold text-stone-800 dark:text-stone-100">
+              <h2 ref={titleRef} tabIndex={-1} className="text-xl font-bold text-stone-800 dark:text-stone-100">
                 {list?.name ?? '리마인더'}
               </h2>
               <p className="text-xs text-stone-600 dark:text-stone-400 mt-0.5">
@@ -870,39 +883,19 @@ export function ReminderDetailView({
             </button>
           )}
 
+          {isActive && <DeletionStatus ref={deletionStatusRef} position="detail" />}
+
           {deleteConfirmItem && (
-            <div
-              role="dialog"
-              aria-modal="true"
-              aria-labelledby="reminder-item-delete-title"
-              className="fixed inset-0 z-[60] flex items-end justify-center p-4 sm:items-center"
-            >
-              <div className="absolute inset-0 bg-black/40" onClick={handleCancelDelete} />
-              <div className="relative w-full rounded-2xl bg-stone-50 p-6 shadow-xl dark:bg-stone-900 sm:max-w-xs">
-                <p id="reminder-item-delete-title" className="mb-1 font-semibold text-stone-800 dark:text-stone-100">
-                  아이템 삭제
-                </p>
-                <p className="mb-6 text-sm text-stone-500 dark:text-stone-400">
-                  &ldquo;{deleteConfirmItem.name}&rdquo;을(를) 삭제할까요?
-                </p>
-                <div className="flex gap-3">
-                  <button
-                    onClick={handleCancelDelete}
-                    className="flex-1 rounded-xl bg-stone-100 py-2.5 text-sm font-semibold text-stone-700 transition-colors hover:bg-stone-200 dark:bg-stone-800 dark:text-stone-300 dark:hover:bg-stone-700"
-                    aria-label="취소"
-                  >
-                    취소
-                  </button>
-                  <button
-                    onClick={handleConfirmDelete}
-                    className="flex-1 rounded-xl bg-red-500 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-red-600"
-                    aria-label="삭제 확인"
-                  >
-                    삭제
-                  </button>
-                </div>
-              </div>
-            </div>
+            <ConfirmationDialog
+              title="아이템 삭제"
+              description={<>“{deleteConfirmItem.name}”을(를) 삭제할까요?</>}
+              confirmLabel="삭제"
+              confirmAriaLabel="삭제 확인"
+              layout="detail"
+              onCancel={handleCancelDelete}
+              onConfirm={handleConfirmDelete}
+              fallbackFocus={() => titleRef.current}
+            />
           )}
 
           {clearConfirmOpen && (

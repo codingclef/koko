@@ -189,9 +189,11 @@ export async function createReminderList(
   return data
 }
 
-export async function deleteReminderList(listId: string): Promise<void> {
-  const { error } = await supabase.from('shopping_lists').delete().eq('id', listId)
+export async function deleteReminderList(familyId: string, listId: string): Promise<boolean> {
+  const { data, error } = await supabase
+    .from('shopping_lists').delete().eq('family_id', familyId).eq('id', listId).select('id').maybeSingle()
   if (error) throw error
+  return data?.id === listId
 }
 
 export async function getReminderList(listId: string): Promise<ReminderList | null> {
@@ -254,6 +256,14 @@ export async function checkReminderItem(
 export async function deleteReminderItem(itemId: string): Promise<void> {
   const { error } = await supabase.from('shopping_items').delete().eq('id', itemId)
   if (error) throw error
+}
+
+// The explicit confirmation needs evidence of an affected row before announcing success.
+export async function deleteReminderItemWithResult(listId: string, itemId: string): Promise<boolean> {
+  const { data, error } = await supabase
+    .from('shopping_items').delete().eq('list_id', listId).eq('id', itemId).select('id').maybeSingle()
+  if (error) throw error
+  return data?.id === itemId
 }
 
 export async function clearReminderItems(listId: string): Promise<void> {

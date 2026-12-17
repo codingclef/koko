@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { useTheme } from 'next-themes'
 import {
   LogOut, Share2, Check, UsersRound, Pencil, X,
@@ -8,7 +8,7 @@ import {
   CalendarDays, Palette, RefreshCw, Monitor, Sun, Moon, MoonStar,
   type LucideIcon,
 } from 'lucide-react'
-import { useModalFocus } from '@/hooks/useModalFocus'
+import { ConfirmationDialog } from '@/components/ConfirmationDialog'
 import { setDeviceLogoutPending } from '@/lib/device-logout-state'
 import {
   getFamilyInfo,
@@ -100,7 +100,6 @@ function LinkRow({ label, icon, value, onClick, target, dot }: {
 
 export function SettingsTab({ onFamilyJoined, preferences, updatePreferences, user, familyId, appRole, isInitializing }: Props) {
   const { theme = 'system', setTheme } = useTheme()
-  const logoutTitleId = useId()
 
   const [view, setView] = useState<SettingsView>('main')
   const panelRef = useRef<HTMLDivElement>(null)
@@ -180,7 +179,7 @@ export function SettingsTab({ onFamilyJoined, preferences, updatePreferences, us
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false)
 
   const closeLogout = () => setShowLogoutConfirm(false)
-  const logoutDialogRef = useModalFocus(closeLogout, showLogoutConfirm)
+  const logoutButtonRef = useRef<HTMLButtonElement>(null)
 
   const [notifPermission, setNotifPermission] = useState<NotificationPermission | 'unsupported'>(
     () => (typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'unsupported')
@@ -532,7 +531,7 @@ export function SettingsTab({ onFamilyJoined, preferences, updatePreferences, us
               </div>
               {nameError && <p className={`${styles.note} ${styles.warning}`} role="alert">이름을 저장하지 못했어요.</p>}
               <div className={`${styles.card} mt-6`}>
-                <button type="button" className={`${styles.row} ${styles.warning} font-semibold`} onClick={() => setShowLogoutConfirm(true)}>
+                <button type="button" ref={logoutButtonRef} className={`${styles.row} ${styles.warning} font-semibold`} onClick={() => setShowLogoutConfirm(true)}>
                   <LogOut size={19} aria-hidden="true" />로그아웃
                 </button>
               </div>
@@ -748,35 +747,16 @@ export function SettingsTab({ onFamilyJoined, preferences, updatePreferences, us
         </div>
       </div>
       {view === 'account' && showLogoutConfirm && (
-        <div
-          ref={logoutDialogRef}
-          role="dialog"
-          tabIndex={-1}
-          aria-modal="true"
-          aria-labelledby={logoutTitleId}
-          className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center p-4 pb-16 sm:pb-4"
-        >
-          <div className="absolute inset-0 bg-black/40" onClick={closeLogout} />
-          <div className="relative bg-stone-50 dark:bg-stone-900 rounded-2xl w-full sm:max-w-xs p-6 shadow-xl">
-            <p id={logoutTitleId} className="font-semibold text-stone-800 dark:text-stone-100 mb-1">로그아웃</p>
-            <p className="text-sm text-stone-600 dark:text-stone-400 mb-6">이 기기에서 로그아웃할까요? 다른 기기의 로그인과 알림은 그대로 유지돼요.</p>
-            <div className="flex gap-3">
-              <button
-                data-autofocus
-                onClick={closeLogout}
-                className="flex-1 min-h-11 py-2.5 rounded-xl bg-stone-100 dark:bg-stone-800 text-stone-700 dark:text-stone-300 font-semibold text-sm transition-colors hover:bg-stone-200 dark:hover:bg-stone-700"
-              >
-                취소
-              </button>
-              <button
-                onClick={handleLogout}
-                className="flex-1 min-h-11 py-2.5 rounded-xl bg-red-500 hover:bg-red-600 text-white font-semibold text-sm transition-colors"
-              >
-                로그아웃
-              </button>
-            </div>
-          </div>
-        </div>
+        <ConfirmationDialog
+          title="로그아웃"
+          description="이 기기에서 로그아웃할까요? 다른 기기의 로그인과 알림은 그대로 유지돼요."
+          confirmLabel="로그아웃"
+          layout="tab"
+          onCancel={closeLogout}
+          onConfirm={handleLogout}
+          trigger={() => logoutButtonRef.current}
+          restoreAfterConfirm={false}
+        />
       )}
     </div>
   )

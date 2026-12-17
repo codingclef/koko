@@ -210,6 +210,7 @@ export function TabsShell() {
           <div data-testid="reminders-scroll-region" className={`absolute inset-x-0 top-[var(--ios-header-gap)] bottom-0 overflow-y-auto${activeTab !== 'reminders' ? ' hidden' : ''}`}>
             <ReminderTab
               key={familyId ?? 'no-family'}
+              isActive={activeTab === 'reminders'}
               user={user}
               familyId={familyId}
               isInitializing={isInitializing}

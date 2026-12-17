@@ -6,7 +6,7 @@ import { useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import type { ReminderList, ItemPreview, ReminderGroup } from '@/lib/reminder-lists'
 import { toDisplayColor } from '@/lib/label-colors'
-import { useModalFocus } from '@/hooks/useModalFocus'
+import { ConfirmationDialog } from '@/components/ConfirmationDialog'
 
 interface Props {
   list: ReminderList
@@ -15,17 +15,16 @@ interface Props {
   onDelete: (listId: string) => void
   onRename: (listId: string, name: string) => void
   onOpen: (listId: string) => void
+  fallbackFocus?: () => HTMLElement | null
 }
 
-export function ReminderListCard({ list, group, previewItems = [], onDelete, onRename, onOpen }: Props) {
+export function ReminderListCard({ list, group, previewItems = [], onDelete, onRename, onOpen, fallbackFocus }: Props) {
   const [showActions, setShowActions] = useState(false)
   const [confirming, setConfirming] = useState(false)
   const [editing, setEditing] = useState(false)
   const [editValue, setEditValue] = useState(list.name)
   const actionsRef = useRef<HTMLDivElement>(null)
   const moreButtonRef = useRef<HTMLButtonElement>(null)
-  const dialogRef = useModalFocus(() => setConfirming(false), confirming)
-  const modalTitleId = `modal-title-${list.id}`
   const actionsId = `list-actions-${list.id}`
 
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
@@ -180,43 +179,21 @@ export function ReminderListCard({ list, group, previewItems = [], onDelete, onR
       </div>
 
       {confirming && (
-        <div
-          ref={dialogRef}
-          role="dialog"
-          tabIndex={-1}
-          aria-modal="true"
-          aria-labelledby={modalTitleId}
-          className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center p-4 pb-16 sm:pb-4"
-        >
-          <div className="absolute inset-0 bg-black/40" onClick={() => setConfirming(false)} />
-          <div className="relative bg-stone-50 dark:bg-stone-900 rounded-2xl w-full sm:max-w-xs p-6 shadow-xl">
-            <p id={modalTitleId} className="font-semibold text-stone-800 dark:text-stone-100 mb-1">리마인더 삭제</p>
-            <p className="text-sm text-stone-600 dark:text-stone-400 mb-6">
-              &ldquo;{list.name}&rdquo;을(를) 삭제할까요?
-            </p>
-            <div className="flex gap-3">
-              <button
-                type="button"
-                data-autofocus
-                onClick={() => setConfirming(false)}
-                className="flex-1 py-2.5 rounded-xl bg-stone-100 dark:bg-stone-800 text-stone-700 dark:text-stone-300 font-semibold text-sm transition-colors hover:bg-stone-200 dark:hover:bg-stone-700"
-              >
-                취소
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setConfirming(false)
-                  onDelete(list.id)
-                }}
-                className="flex-1 py-2.5 rounded-xl bg-red-700 hover:bg-red-800 text-white font-semibold text-sm transition-colors"
-                aria-label="삭제 확인"
-              >
-                삭제
-              </button>
-            </div>
-          </div>
-        </div>
+        <ConfirmationDialog
+          title="리마인더 삭제"
+          description={<>“{list.name}”을(를) 삭제할까요?</>}
+          confirmLabel="삭제"
+          confirmAriaLabel="삭제 확인"
+          layout="tab"
+          strongDanger
+          trigger={() => moreButtonRef.current}
+          fallbackFocus={fallbackFocus}
+          onCancel={() => setConfirming(false)}
+          onConfirm={() => {
+            setConfirming(false)
+            onDelete(list.id)
+          }}
+        />
       )}
     </>
   )
