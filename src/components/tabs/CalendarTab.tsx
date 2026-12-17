@@ -754,7 +754,7 @@ export function CalendarTab({
     setSelectedDate(null)
   }
 
-  const { onTouchStart, onTouchEnd } = useSwipe({
+  const { onTouchStart, onTouchEnd, onTouchCancel } = useSwipe({
     onSwipeLeft: nextMonth,
     onSwipeRight: prevMonth,
   })
@@ -1232,12 +1232,12 @@ export function CalendarTab({
   return (
     <div
       ref={containerRef}
-      className="relative w-full flex-1 min-h-0 flex flex-col bg-white dark:bg-stone-950 overflow-hidden"
-      style={{ touchAction: isModalOpen ? 'auto' : 'none' }}
+      className={`relative w-full flex-1 min-h-0 flex flex-col bg-white dark:bg-stone-950 overflow-hidden${isModalOpen ? '' : ' calendar-touch-navigation'}`}
       onTouchStart={(event) => { if (!isModalOpen) onTouchStart(event) }}
       onTouchEnd={(event) => {
         if (!isModalOpen && !eventDragGestureRef.current) onTouchEnd(event)
       }}
+      onTouchCancel={onTouchCancel}
     >
       {/* 헤더 */}
       <div

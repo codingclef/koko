@@ -8,17 +8,25 @@ interface UseSwipeOptions {
 }
 
 export function useSwipe({ onSwipeLeft, onSwipeRight, threshold = 50 }: UseSwipeOptions) {
-  const startX = useRef(0)
-  const startY = useRef(0)
+  const start = useRef<{ x: number; y: number } | null>(null)
 
   const onTouchStart = (e: React.TouchEvent) => {
-    startX.current = e.touches[0].clientX
-    startY.current = e.touches[0].clientY
+    // In either display mode a second finger must not change months.
+    const touch = e.touches.length === 1 ? e.touches[0] : null
+    start.current = touch ? { x: touch.clientX, y: touch.clientY } : null
+  }
+
+  const onTouchCancel = () => {
+    start.current = null
   }
 
   const onTouchEnd = (e: React.TouchEvent) => {
-    const deltaX = e.changedTouches[0].clientX - startX.current
-    const deltaY = e.changedTouches[0].clientY - startY.current
+    const point = start.current
+    start.current = null
+    if (!point || e.touches.length > 0 || e.changedTouches.length !== 1) return
+
+    const deltaX = e.changedTouches[0].clientX - point.x
+    const deltaY = e.changedTouches[0].clientY - point.y
 
     if (Math.abs(deltaX) < threshold || Math.abs(deltaX) <= Math.abs(deltaY)) return
 
@@ -26,5 +34,5 @@ export function useSwipe({ onSwipeLeft, onSwipeRight, threshold = 50 }: UseSwipe
     else onSwipeRight?.()
   }
 
-  return { onTouchStart, onTouchEnd }
+  return { onTouchStart, onTouchEnd, onTouchCancel }
 }

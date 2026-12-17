@@ -877,14 +877,14 @@ describe('CalendarTab — touch-action 스크롤 차단', () => {
     expect(callsAfter).toBeGreaterThan(callsBefore)
   })
 
-  it('모달이 없을 때 컨테이너에 touch-action: none이 적용된다', async () => {
+  it('모달이 없을 때 달력 스와이프 전용 터치 규칙이 적용된다', async () => {
     const { container } = render(
       <CalendarTab {...defaultProps} />
     )
     await act(async () => {})
 
     const wrapper = container.firstChild as HTMLElement
-    expect(wrapper.style.touchAction).toBe('none')
+    expect(wrapper).toHaveClass('calendar-touch-navigation')
   })
 
   it('일정 추가는 달력의 날짜와 겹치지 않도록 헤더에 배치한다', async () => {
@@ -1084,7 +1084,7 @@ describe('CalendarTab — touch-action 스크롤 차단', () => {
     })
   })
 
-  it('피커가 열린 상태에서 isModalOpen이 true가 되어 touch-action이 auto로 바뀐다', async () => {
+  it('피커가 열린 상태에서는 달력 스와이프 전용 터치 규칙이 해제된다', async () => {
     const today = new Date()
     const { container } = render(
       <CalendarTab {...defaultProps} />
@@ -1094,7 +1094,7 @@ describe('CalendarTab — touch-action 스크롤 차단', () => {
     fireEvent.click(screen.getByRole('button', { name: new RegExp(`${today.getFullYear()}년`) }))
 
     const wrapper = container.firstChild as HTMLElement
-    expect(wrapper.style.touchAction).toBe('auto')
+    expect(wrapper).not.toHaveClass('calendar-touch-navigation')
   })
 
   it('월 이동 중에도 전체 스피너 대신 캘린더 그리드를 유지한다', async () => {

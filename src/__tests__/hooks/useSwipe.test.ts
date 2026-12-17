@@ -6,7 +6,7 @@ function makeTouchEvent(x: number, y: number) {
 }
 
 function makeChangedTouchEvent(x: number, y: number) {
-  return { changedTouches: [{ clientX: x, clientY: y }] } as unknown as React.TouchEvent
+  return { touches: [], changedTouches: [{ clientX: x, clientY: y }] } as unknown as React.TouchEvent
 }
 
 describe('useSwipe', () => {
@@ -51,6 +51,29 @@ describe('useSwipe', () => {
     result.current.onTouchStart(makeTouchEvent(200, 100))
     result.current.onTouchEnd(makeChangedTouchEvent(80, 300)) // deltaX=-120, deltaY=200
 
+    expect(onSwipeLeft).not.toHaveBeenCalled()
+  })
+
+  it('does not change months after a second finger joins, but accepts the next swipe', () => {
+    const onSwipeLeft = jest.fn()
+    const { result } = renderHook(() => useSwipe({ onSwipeLeft }))
+    result.current.onTouchStart(makeTouchEvent(200, 100))
+    result.current.onTouchStart({ touches: [{ clientX: 200, clientY: 100 }, { clientX: 260, clientY: 100 }] } as unknown as React.TouchEvent)
+    result.current.onTouchEnd(makeChangedTouchEvent(100, 100))
+    expect(onSwipeLeft).not.toHaveBeenCalled()
+    result.current.onTouchStart(makeTouchEvent(200, 100))
+    result.current.onTouchEnd(makeChangedTouchEvent(100, 100))
+    expect(onSwipeLeft).toHaveBeenCalledTimes(1)
+  })
+
+  it('drops cancelled swipes and rejects touchend when another finger remains', () => {
+    const onSwipeLeft = jest.fn()
+    const { result } = renderHook(() => useSwipe({ onSwipeLeft }))
+    result.current.onTouchStart(makeTouchEvent(200, 100))
+    result.current.onTouchCancel()
+    result.current.onTouchEnd(makeChangedTouchEvent(100, 100))
+    result.current.onTouchStart(makeTouchEvent(200, 100))
+    result.current.onTouchEnd({ touches: [{ clientX: 250, clientY: 100 }], changedTouches: [{ clientX: 100, clientY: 100 }] } as unknown as React.TouchEvent)
     expect(onSwipeLeft).not.toHaveBeenCalled()
   })
 

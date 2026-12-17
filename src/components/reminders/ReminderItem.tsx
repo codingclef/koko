@@ -188,7 +188,7 @@ export function ReminderItem({
           onCompositionStart={() => { composingRef.current = true }}
           onCompositionEnd={() => { composingRef.current = false }}
           onKeyDown={handleKeyDown}
-          className="min-w-0 flex-1 text-stone-800 dark:text-stone-100 bg-transparent border-b border-accent-400 outline-none"
+          className="min-w-0 flex-1 pwa-focus-min text-stone-800 dark:text-stone-100 bg-transparent border-b border-accent-400 outline-none"
           aria-label="아이템 이름 수정"
         />
       ) : (

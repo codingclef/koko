@@ -3,6 +3,7 @@ import { ThemeProvider } from 'next-themes'
 import { PreHydrationSplash } from '@/components/PreHydrationSplash'
 import { DevicePrivacyGate } from '@/components/DevicePrivacyGate'
 import './globals.css'
+import './home-screen-touch.css'
 
 export const metadata: Metadata = {
   title: 'Koko',
@@ -25,6 +26,9 @@ export const viewport: Viewport = {
     { media: '(prefers-color-scheme: dark)', color: '#0f0e0d' },
   ],
 }
+
+// navigator.standalone also covers iOS Home Screen apps reporting fullscreen.
+const HOME_SCREEN_TOUCH_SCRIPT = `(function(){var n=window.navigator;var ua=n.userAgent;var coarse=window.matchMedia('(any-pointer: coarse)').matches;var standalone=coarse&&window.matchMedia('(display-mode: standalone)').matches;var ios=/iPhone|iPad|iPod/i.test(ua)||(n.platform==='MacIntel'&&n.maxTouchPoints>1&&coarse);var platform=n.userAgentData&&n.userAgentData.platform;var android=platform?platform.toLowerCase()==='android':/(^|[^a-z])Android([^a-z]|$)/i.test(ua);if((ios&&(n.standalone===true||standalone))||(android&&standalone)){document.documentElement.setAttribute('data-home-screen-touch','');}})();`
 
 // Applies accent theme and dark class before first paint to prevent FOUC.
 // next-themes stores dark/light preference under 'theme' key in localStorage.
@@ -54,6 +58,7 @@ export default function RootLayout({
         />
         <link rel="preload" href="/logo.webp" as="image" />
         <style dangerouslySetInnerHTML={{ __html: `#koko-pre-splash{background:#fafaf9}@media(prefers-color-scheme:dark){#koko-pre-splash{background:#0f0e0d}}.light #koko-pre-splash{background:#fafaf9}.dark #koko-pre-splash{background:#0f0e0d}` }} />
+        <script dangerouslySetInnerHTML={{ __html: HOME_SCREEN_TOUCH_SCRIPT }} />
       </head>
       <body className="min-h-full flex flex-col bg-[var(--background)] text-[var(--foreground)]">
         <PreHydrationSplash />

@@ -1,0 +1,24 @@
+/* Restrict native page zoom in installed touch apps, not browser tabs.
+ * WebKit can restart touch-action at a scroll container. Scope the same
+ * policy to our overflow utilities while still allowing native panning. */
+html[data-home-screen-touch],
+html[data-home-screen-touch] :where(body, .overflow-auto, .overflow-scroll, .overflow-x-auto, .overflow-y-auto, .overflow-x-scroll, .overflow-y-scroll) {
+  touch-action: pan-x pan-y;
+}
+
+/* Calendar swipe and drag already own single-finger movement here.
+ * Allow a browser tab's two-finger page zoom without enabling panning. */
+.calendar-touch-navigation {
+  touch-action: none;
+  touch-action: pinch-zoom;
+}
+
+html[data-home-screen-touch] .calendar-touch-navigation {
+  touch-action: none;
+}
+
+/* Editing controls that otherwise render below iOS's focus-zoom threshold.
+ * Do not cap root text enlargement or use this for a larger input title. */
+html[data-home-screen-touch] .pwa-focus-min {
+  font-size: max(16px, 1rem);
+}
