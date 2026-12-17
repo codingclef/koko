@@ -101,8 +101,8 @@ DB migration -> src/types/database.ts -> src/lib/* -> src/hooks/* -> src/app/* -
 - optimistic UUID를 후속 수정/삭제/정렬 mutation의 기준 ID로 쓰지 않는다.
 - 목록 정렬과 아이템 정렬은 `sort_order`를 명시적으로 저장한다.
 - 재정렬 시 UI를 먼저 갱신하되, 실제 `sort_order` mutation도 즉시 보낸다.
-- 리마인더 탭은 keep-alive 탭 전환과 상세 진입 복귀를 위해 가족별 module-level cache를 사용한다.
-- 이런 캐시는 탭 전환 성능과 초기 스피너 감소가 명확할 때만 추가한다.
+- 리마인더 탭은 keep-alive로 탭과 상세 사이의 상태를 유지한다. 계정·가족 범위를 새로 마운트하면 이전 권한으로 조회한 목록을 재사용하지 않는다.
+- 그룹 필터를 열거나 다시 검증할 때는 최신 목록 조회가 성공하기 전까지 이전 제목이나 미리보기를 보여주지 않는다.
 
 ## 8. Preferences And Theme
 

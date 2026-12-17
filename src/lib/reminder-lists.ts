@@ -84,9 +84,46 @@ export async function updateReminderGroup(
   if (error) throw error
 }
 
-export async function deleteReminderGroup(reminderGroupId: string): Promise<void> {
-  const { error } = await supabase.from('reminder_groups').delete().eq('id', reminderGroupId)
+export type ReminderGroupListSummary = Pick<ReminderList, 'id' | 'name' | 'reminder_group_id'>
+export type DeleteReminderGroupResult = 'deleted' | 'in-use' | 'unavailable'
+
+// Counts and titles use the requester’s RLS, not group-global metadata.
+export async function getReminderGroupListSummaries(familyId: string): Promise<ReminderGroupListSummary[]> {
+  const summaries: ReminderGroupListSummary[] = []
+  const pageSize = 500
+  for (let offset = 0; ; offset += pageSize) {
+    const { data, error } = await supabase
+      .from('shopping_lists')
+      .select('id, name, reminder_group_id')
+      .eq('family_id', familyId)
+      .not('reminder_group_id', 'is', null)
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: true })
+      .range(offset, offset + pageSize - 1)
+    if (error) throw error
+    summaries.push(...(data ?? []))
+    if (!data || data.length < pageSize) return summaries
+  }
+}
+
+export async function deleteReminderGroup(
+  familyId: string,
+  reminderGroupId: string,
+): Promise<DeleteReminderGroupResult> {
+  const { data, error } = await supabase
+    .from('reminder_groups').delete()
+    .eq('family_id', familyId)
+    .eq('id', reminderGroupId)
+    .select('id')
+    .maybeSingle()
+
+  if (error?.code === '23503' && error.message.includes('shopping_lists_reminder_group_family_fkey')) {
+    return 'in-use'
+  }
+  if (error?.code === '42501') return 'unavailable'
   if (error) throw error
+  // Row-level deletion denials and already-absent groups can both return zero rows.
+  return data ? 'deleted' : 'unavailable'
 }
 
 export async function getReminderGroupMembers(

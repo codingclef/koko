@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { Plus, ListChecks, AlertTriangle, ListFilter } from 'lucide-react'
 import {
@@ -18,6 +18,7 @@ import {
   createReminderGroup,
   updateReminderGroup,
   deleteReminderGroup,
+  getReminderGroupListSummaries,
   getReminderListsWithPreviews,
   getReminderItems,
   createReminderList,
@@ -31,20 +32,8 @@ import { ReminderDetailView, type ReminderPreviewRead } from '@/components/remin
 import { CreateReminderListModal } from '@/components/reminders/CreateReminderListModal'
 import { ReminderGroupListSheet } from '@/components/reminders/ReminderGroupListSheet'
 import { useRealtimeSync } from '@/hooks/useRealtimeSync'
-import type { ReminderListWithPreview, ListType, ReminderItem, ReminderGroup } from '@/lib/reminder-lists'
+import type { DeleteReminderGroupResult, ReminderListWithPreview, ListType, ReminderItem, ReminderGroup } from '@/lib/reminder-lists'
 import { toDisplayColor } from '@/lib/label-colors'
-
-// 라우트 이동으로 컴포넌트가 언마운트되어도 데이터를 유지하는 세션 캐시.
-const cachedListsByFamily = new Map<string, ReminderListWithPreview[]>()
-
-function getCachedLists(familyId: string | null): ReminderListWithPreview[] | null {
-  if (!familyId) return null
-  return cachedListsByFamily.get(familyId) ?? null
-}
-
-export function clearReminderTabCache() {
-  cachedListsByFamily.clear()
-}
 
 type Props = AuthState
 type ReminderGroupFilter = 'all' | 'family' | string
@@ -58,14 +47,18 @@ function matchesReminderGroupFilter(
   return list.reminder_group_id === activeGroupId
 }
 
-export function ReminderTab({ user, familyId }: Props) {
+export function ReminderTab(props: Props) {
+  const scope = props.user && props.familyId ? JSON.stringify([props.user.id, props.familyId]) : null
+  return <ScopedReminderTab key={scope ?? 'unscoped'} {...props} />
+}
+
+function ScopedReminderTab({ user, familyId }: Props) {
   const router = useRouter()
   const searchParams = useSearchParams()
-  const [lists, setLists] = useState<ReminderListWithPreview[]>(
-    () => getCachedLists(familyId) ?? []
-  )
+  // Keep-alive tabs retain list state. A new account/family episode must read it again.
+  const [lists, updateLists] = useState<ReminderListWithPreview[]>([])
   const [fetchError, setFetchError] = useState(false)
-  const [listsLoaded, setListsLoaded] = useState(() => getCachedLists(familyId) !== null)
+  const [listsLoaded, setListsLoaded] = useState(false)
   const [groups, setGroups] = useState<ReminderGroup[]>([])
   const [familyMembers, setFamilyMembers] = useState<FamilyMember[]>([])
   const [mutationError, setMutationError] = useState<string | null>(null)
@@ -74,7 +67,7 @@ export function ReminderTab({ user, familyId }: Props) {
   const [activeGroupId, setActiveGroupId] = useState<ReminderGroupFilter>('all')
   const [listRefreshVersion, setListRefreshVersion] = useState(0)
   const [itemRefreshVersion, setItemRefreshVersion] = useState(0)
-  const listRequestsRef = useRef({ latest: 0, applied: 0, firstValid: 1, active: false })
+  const listRequestsRef = useRef({ latest: 0, applied: 0, firstValid: 1, active: false, required: 0 })
   const previewEpochsRef = useRef(new Map<string, number>())
   const appliedPreviewsRef = useRef(new Map<string, {
     order: number
@@ -92,74 +85,88 @@ export function ReminderTab({ user, familyId }: Props) {
 
   const loading = Boolean(familyId) && !listsLoaded && !fetchError
   const groupMap = useMemo(() => new Map(groups.map((group) => [group.id, group])), [groups])
-  const effectiveActiveGroupId =
-    activeGroupId !== 'all' && activeGroupId !== 'family' && !groupMap.has(activeGroupId)
-      ? 'all'
-      : activeGroupId
   const visibleLists = useMemo(() => {
-    return lists.filter((list) => matchesReminderGroupFilter(list, effectiveActiveGroupId))
-  }, [effectiveActiveGroupId, lists])
+    return listsLoaded ? lists.filter((list) => matchesReminderGroupFilter(list, activeGroupId)) : []
+  }, [activeGroupId, lists, listsLoaded])
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 8 } }),
     useSensor(TouchSensor, { activationConstraint: { delay: 200, tolerance: 5 } })
   )
 
-  const updateLists = useCallback((value: ReminderListWithPreview[] | ((prev: ReminderListWithPreview[]) => ReminderListWithPreview[])) => {
-    setLists((prev) => {
-      const base = getCachedLists(familyId) ?? prev
-      const next = typeof value === 'function' ? value(base) : value
-      if (familyId && (typeof value !== 'function' || next !== base)) {
-        cachedListsByFamily.set(familyId, next)
-      }
-      return next
-    })
-  }, [familyId])
-
-  const refresh = useCallback(() => {
+  const readLists = useCallback(() => {
     const requests = listRequestsRef.current
     if (!familyId || !requests.active) return
     const requestId = ++requests.latest
+    if (requests.required !== 0) requests.required = requestId
     const previewOrder = nextPreviewReadOrder()
     getReminderListsWithPreviews(familyId)
       .then((nextLists) => {
-        if (requestId < requests.firstValid || requestId <= requests.applied) return
+        if (requestId < Math.max(requests.firstValid, requests.required) || requestId <= requests.applied) return
         requests.applied = requestId
-        appliedListPreviewOrderRef.current = previewOrder
-        const newerPreviews = new Map<string, ReminderListWithPreview['previewItems']>()
-        for (const [listId, preview] of appliedPreviewsRef.current) {
-          if (preview.order > previewOrder) newerPreviews.set(listId, preview.items)
-          else appliedPreviewsRef.current.delete(listId)
+        if (requestId === requests.required) {
+          requests.required = 0
+          // Do not merge any detail preview that predates the newly authorized list response.
+          appliedListPreviewOrderRef.current = nextPreviewReadOrder()
+          updateLists(nextLists)
+        } else {
+          appliedListPreviewOrderRef.current = previewOrder
+          const newerPreviews = new Map<string, ReminderListWithPreview['previewItems']>()
+          for (const [listId, preview] of appliedPreviewsRef.current) {
+            if (preview.order > previewOrder) newerPreviews.set(listId, preview.items)
+            else appliedPreviewsRef.current.delete(listId)
+          }
+          updateLists(nextLists.map((list) => {
+            const previewItems = newerPreviews.get(list.id)
+            return previewItems ? { ...list, previewItems } : list
+          }))
         }
-        updateLists(nextLists.map((list) => {
-          const previewItems = newerPreviews.get(list.id)
-          return previewItems ? { ...list, previewItems } : list
-        }))
         setFetchError(false)
         setListsLoaded(true)
       })
       .catch((e) => {
         if (requestId < requests.firstValid || requestId !== requests.latest) return
         console.error('[ReminderTab] getReminderListsWithPreviews failed:', e)
-        if (requests.applied < requests.firstValid) {
-          setFetchError(true)
-        }
+        if (requests.required !== 0 || requests.applied < requests.firstValid) setFetchError(true)
       })
-  }, [familyId, nextPreviewReadOrder, updateLists])
+  }, [familyId, nextPreviewReadOrder])
 
+  const refresh = useCallback((requireFresh = false) => {
+    const requests = listRequestsRef.current
+    if (!familyId || !requests.active) return
+    if (requireFresh || requests.required !== 0) {
+      // A new authorization boundary must never fall back to a previous request or snapshot.
+      requests.required = requests.latest + 1
+      setListsLoaded(false)
+      setFetchError(false)
+      appliedPreviewsRef.current.clear()
+    }
+    readLists()
+  }, [familyId, readLists])
+
+  const scopeActiveRef = useRef(false)
+  useLayoutEffect(() => {
+    scopeActiveRef.current = true
+    return () => { scopeActiveRef.current = false }
+  }, [])
+  const groupRequestRef = useRef(0)
   const refreshGroups = useCallback(() => {
     if (!familyId) return Promise.resolve()
+    const request = ++groupRequestRef.current
     return Promise.allSettled([getReminderGroups(familyId), getFamilyMembers(familyId)])
       .then(([groupsResult, membersResult]) => {
+        if (request !== groupRequestRef.current) return
         if (groupsResult.status === 'fulfilled') {
           setGroups(groupsResult.value)
         } else {
+          setGroups([])
           console.error('[ReminderTab] getReminderGroups failed:', groupsResult.reason)
         }
 
         if (membersResult.status === 'fulfilled') {
           setFamilyMembers(membersResult.value)
         } else {
+          setFamilyMembers([])
           console.error('[ReminderTab] getFamilyMembers failed:', membersResult.reason)
         }
       })
@@ -167,9 +174,9 @@ export function ReminderTab({ user, familyId }: Props) {
 
   const refreshReminderData = useCallback(() => {
     setListRefreshVersion((version) => version + 1)
-    refresh()
+    refresh(showGroupList || activeGroupId !== 'all')
     void refreshGroups()
-  }, [refresh, refreshGroups])
+  }, [activeGroupId, refresh, refreshGroups, showGroupList])
 
   const broadcast = useRealtimeSync(
     familyId ? `family_lists_${familyId}` : null,
@@ -181,17 +188,19 @@ export function ReminderTab({ user, familyId }: Props) {
     const previewEpochs = previewEpochsRef.current
     const appliedPreviews = appliedPreviewsRef.current
     requests.active = true
-    refresh()
+    readLists()
     return () => {
       requests.active = false
+      requests.required = 0
       requests.firstValid = requests.latest + 1
       previewEpochs.clear()
       appliedPreviews.clear()
     }
-  }, [refresh])
+  }, [readLists])
 
   useEffect(() => {
     void refreshGroups()
+    return () => { groupRequestRef.current += 1 }
   }, [refreshGroups])
 
   const handleCreate = async (
@@ -284,18 +293,28 @@ export function ReminderTab({ user, familyId }: Props) {
     color: string,
     memberIds: string[] | null
   ): Promise<void> => {
-    if (!user) return
+    if (!user || !scopeActiveRef.current) return
     setMutationError(null)
     await updateReminderGroup(reminderGroupId, user.id, { name, color }, memberIds)
+    if (!scopeActiveRef.current) return
     await refreshGroups()
-    broadcast()
+    if (scopeActiveRef.current) broadcast()
   }
 
-  const handleGroupDelete = async (reminderGroupId: string): Promise<void> => {
+  const readGroupLists = useCallback(() => {
+    if (!familyId || !user?.id) return Promise.reject(new Error('No active reminder scope'))
+    return getReminderGroupListSummaries(familyId)
+  }, [familyId, user?.id])
+
+  const handleGroupDelete = async (reminderGroupId: string): Promise<DeleteReminderGroupResult> => {
+    if (!familyId || !user || !scopeActiveRef.current) return 'unavailable'
     setMutationError(null)
-    await deleteReminderGroup(reminderGroupId)
-    await refreshGroups()
-    broadcast()
+    const result = await deleteReminderGroup(familyId, reminderGroupId)
+    if (result === 'deleted' && scopeActiveRef.current) {
+      await refreshGroups()
+      if (scopeActiveRef.current) broadcast()
+    }
+    return result
   }
 
   const handleDragEnd = async (event: DragEndEvent) => {
@@ -311,7 +330,7 @@ export function ReminderTab({ user, familyId }: Props) {
     let visibleIndex = 0
     const reordered = lists
       .map((list) => {
-        if (!matchesReminderGroupFilter(list, effectiveActiveGroupId)) {
+        if (!matchesReminderGroupFilter(list, activeGroupId)) {
           return list
         }
         const nextVisibleList = reorderedVisibleLists[visibleIndex]
@@ -352,7 +371,7 @@ export function ReminderTab({ user, familyId }: Props) {
   }, [buildReminderHref, router])
 
   const handlePreviewItemsChange = useCallback((listId: string, items: ReminderItem[], order = nextPreviewReadOrder()) => {
-    if (order <= appliedListPreviewOrderRef.current || order <= (appliedPreviewsRef.current.get(listId)?.order ?? 0)) return
+    if (listRequestsRef.current.required !== 0 || order <= appliedListPreviewOrderRef.current || order <= (appliedPreviewsRef.current.get(listId)?.order ?? 0)) return
     const previewItems = items
       .map(({ id, name, is_checked, sort_order }) => ({ id, name, is_checked, sort_order }))
       .sort((a, b) => a.sort_order - b.sort_order)
@@ -365,7 +384,7 @@ export function ReminderTab({ user, familyId }: Props) {
 
   const refreshClosedPreview = useCallback((listId: string, pendingRead?: ReminderPreviewRead) => {
     const requests = listRequestsRef.current
-    if (!requests.active) return
+    if (!requests.active || requests.required !== 0) return
     if (!pendingRead && activeListIdRef.current === listId) {
       setItemRefreshVersion((version) => version + 1)
       return
@@ -392,35 +411,50 @@ export function ReminderTab({ user, familyId }: Props) {
 
   return (
     <div data-testid="reminder-tab-container" className="min-h-full px-4 pt-2 pb-24">
-      <ReminderListView
-        loading={loading}
-        lists={lists}
-        visibleLists={visibleLists}
-        fetchError={fetchError}
-        mutationError={mutationError}
-        groups={groups}
-        groupMap={groupMap}
-        groupCount={groups.length}
-        activeGroupId={effectiveActiveGroupId}
-        sensors={sensors}
-        onGroupManageClick={() => setShowGroupList(true)}
-        onGroupFilterChange={setActiveGroupId}
-        onCreateClick={() => setShowModal(true)}
-        onDelete={handleDelete}
-        onRename={handleRename}
-        onDragEnd={handleDragEnd}
-        onOpen={openReminderDetail}
-      />
+      <div inert={showGroupList}>
+        <ReminderListView
+          loading={loading}
+          lists={listsLoaded ? lists : []}
+          visibleLists={visibleLists}
+          fetchError={fetchError}
+          mutationError={mutationError}
+          groups={groups}
+          groupMap={groupMap}
+          groupCount={groups.length}
+          activeGroupId={activeGroupId}
+          sensors={sensors}
+          onGroupManageClick={() => setShowGroupList(true)}
+          onGroupFilterChange={(groupId) => {
+            setActiveGroupId(groupId)
+            // Refresh non-default filters; selecting another filter cannot bypass a failed read.
+            if (groupId !== 'all' || listRequestsRef.current.required !== 0) refresh(true)
+          }}
+          onRetry={() => refresh(true)}
+          onCreateClick={() => setShowModal(true)}
+          onDelete={handleDelete}
+          onRename={handleRename}
+          onDragEnd={handleDragEnd}
+          onOpen={openReminderDetail}
+        />
+      </div>
 
       {showModal && (
         <CreateReminderListModal groups={groups} onClose={() => setShowModal(false)} onCreate={handleCreate} />
       )}
 
-      {showGroupList && user && (
+      {showGroupList && user && familyId && (
         <ReminderGroupListSheet
           groups={groups}
           familyMembers={familyMembers}
           currentUserId={user.id}
+          listRefreshVersion={listRefreshVersion}
+          onReadGroupLists={readGroupLists}
+          onViewGroupLists={(groupId) => {
+            if (!groupMap.has(groupId)) return
+            setActiveGroupId(groupId)
+            setShowGroupList(false)
+            refresh(true)
+          }}
           onClose={() => setShowGroupList(false)}
           onCreate={handleGroupCreate}
           onSave={handleGroupSave}
@@ -460,6 +494,7 @@ interface ReminderListViewProps {
   activeGroupId: ReminderGroupFilter
   sensors: ReturnType<typeof useSensors>
   onGroupManageClick: () => void
+  onRetry: () => void
   onGroupFilterChange: (groupId: ReminderGroupFilter) => void
   onCreateClick: () => void
   onDelete: (listId: string) => void
@@ -480,6 +515,7 @@ function ReminderListView({
   activeGroupId,
   sensors,
   onGroupManageClick,
+  onRetry,
   onGroupFilterChange,
   onCreateClick,
   onDelete,
@@ -588,7 +624,7 @@ function ReminderListView({
         <div className="flex flex-col items-center justify-center py-24 text-center">
           <AlertTriangle size={40} className="text-stone-300 dark:text-stone-600 mb-4" />
           <p className="text-stone-800 dark:text-stone-100 font-medium">목록을 불러오지 못했어요</p>
-          <p className="text-sm text-stone-600 dark:text-stone-400 mt-1">잠시 후 다시 시도해주세요</p>
+          <button type="button" onClick={onRetry} className="mt-1 min-h-11 px-3 text-sm font-semibold text-accent-700 dark:text-accent-300">다시 시도</button>
         </div>
       ) : lists.length === 0 ? (
         <div className="flex flex-col items-center justify-center py-24 text-center">

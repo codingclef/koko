@@ -3,6 +3,7 @@ import {
   createReminderGroup,
   updateReminderGroup,
   deleteReminderGroup,
+  getReminderGroupListSummaries,
   getReminderGroupMembers,
   getReminderGroupMembersForGroups,
   createReminderList,
@@ -24,7 +25,7 @@ import {
 function makeChain(result: { data: unknown; error: unknown }) {
   const p = Promise.resolve(result)
   const chain: Record<string, unknown> = {}
-  ;['select', 'insert', 'update', 'delete', 'eq', 'neq', 'in', 'ilike', 'order'].forEach((m) => {
+  ;['select', 'insert', 'update', 'delete', 'eq', 'neq', 'in', 'ilike', 'order', 'not', 'range'].forEach((m) => {
     chain[m] = jest.fn().mockReturnValue(chain)
   })
   chain.single = jest.fn().mockReturnValue(p)
@@ -119,10 +120,51 @@ describe('updateReminderGroup', () => {
   })
 })
 
+describe('getReminderGroupListSummaries', () => {
+  it('현재 가족의 그룹 연결 목록만 집계용으로 모두 페이지 조회한다', async () => {
+    const fixture = Array.from({ length: 501 }, (_, i) => ({
+      id: `list-${i}`, name: `목록 ${i}`, reminder_group_id: 'group-1',
+    }))
+    const first = makeChain({ data: fixture.slice(0, 500), error: null })
+    const last = makeChain({ data: fixture.slice(500), error: null })
+    mockFrom.mockReturnValueOnce(first).mockReturnValueOnce(last)
+    await expect(getReminderGroupListSummaries('fam-1')).resolves.toEqual(fixture)
+    expect(first.select).toHaveBeenCalledWith('id, name, reminder_group_id')
+    expect(first.eq).toHaveBeenCalledWith('family_id', 'fam-1')
+    expect(first.not).toHaveBeenCalledWith('reminder_group_id', 'is', null)
+    expect(first.range).toHaveBeenCalledWith(0, 499)
+    expect(last.range).toHaveBeenCalledWith(500, 999)
+  })
+
+  it('조회 실패를 0개로 취급하지 않는다', async () => {
+    mockFrom.mockReturnValue(makeChain({ data: null, error: { message: 'read failed' } }))
+    await expect(getReminderGroupListSummaries('fam-1')).rejects.toEqual({ message: 'read failed' })
+  })
+})
+
 describe('deleteReminderGroup', () => {
-  it('에러 없이 완료된다', async () => {
+  it('현재 가족과 그룹을 지정해 반환된 삭제 행을 확인한다', async () => {
+    const chain = makeChain({ data: { id: 'group-1' }, error: null })
+    mockFrom.mockReturnValue(chain)
+    await expect(deleteReminderGroup('fam-1', 'group-1')).resolves.toBe('deleted')
+    expect(chain.eq).toHaveBeenCalledWith('family_id', 'fam-1')
+    expect(chain.eq).toHaveBeenCalledWith('id', 'group-1')
+    expect(chain.select).toHaveBeenCalledWith('id')
+  })
+
+  it('RLS로 삭제된 행이 없으면 성공이 아니다', async () => {
     mockFrom.mockReturnValue(makeChain({ data: null, error: null }))
-    await expect(deleteReminderGroup('group-1')).resolves.toBeUndefined()
+    await expect(deleteReminderGroup('fam-1', 'group-1')).resolves.toBe('unavailable')
+  })
+
+  it('리마인더 그룹 외래 키만 목록 충돌로 해석한다', async () => {
+    const conflict = { code: '23503', message: 'violates shopping_lists_reminder_group_family_fkey' }
+    const unrelated = { code: '23503', message: 'different relation' }
+    mockFrom
+      .mockReturnValueOnce(makeChain({ data: null, error: conflict }))
+      .mockReturnValueOnce(makeChain({ data: null, error: unrelated }))
+    await expect(deleteReminderGroup('fam-1', 'group-1')).resolves.toBe('in-use')
+    await expect(deleteReminderGroup('fam-1', 'group-1')).rejects.toEqual(unrelated)
   })
 })
 
