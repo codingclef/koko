@@ -18,6 +18,7 @@ import { RecurrenceCustomModal } from './RecurrenceCustomModal'
 import { buildRecurrenceLabel, formatRecurrenceCutoffDate, type RecurrenceRule, type RecurrenceScope } from '@/types/recurrence'
 import { getReminderTriggerAt, getTodayInReminderTimeZone, REMINDER_DATE_FORMAT, usesFixedMorningAllDayReminder } from '@/lib/reminders'
 import { formatReminderOffset, isAllowedReminderOffset } from '@/lib/event-reminder-options'
+import { canOfferEventAlarmPush, dismissEventAlarmPushOffer } from '@/lib/push'
 
 // Date-only ISO strings use UTC, so a daylight-saving change cannot shift the day.
 function shiftDate(date: string, from: string, to: string): string {
@@ -87,6 +88,7 @@ interface Props {
   defaultLabelColorsByCalendar?: Record<string, string | null>
   familyId?: string | null
   userId?: string | null
+  onEnableEventAlarmPush?: (expectedUserId: string, expectedFamilyId: string) => Promise<void>
   calendars: Calendar[]
   onClose: () => void
   onSave: (params: {
@@ -130,6 +132,7 @@ export function EventFormModal({
   defaultLabelColorsByCalendar,
   familyId,
   userId,
+  onEnableEventAlarmPush,
   calendars,
   onClose,
   onSave,
@@ -176,6 +179,10 @@ export function EventFormModal({
   const [editingReminder, setEditingReminder] = useState<number | null>()
   const [reminderError, setReminderError] = useState<string | null>(null)
   const [openedAt] = useState(Date.now)
+  const [alarmOfferOffsets, setAlarmOfferOffsets] = useState<number[]>([])
+  const [alarmOfferNow, setAlarmOfferNow] = useState(openedAt)
+  const [alarmOfferHidden, setAlarmOfferHidden] = useState(false)
+  const alarmOfferTitleId = useId()
   const reminderSectionRef = useRef<HTMLDivElement>(null)
   const [labelColor, setLabelColor] = useState<string | null>(
     initial
@@ -433,6 +440,24 @@ export function EventFormModal({
     return isAllDay && !initial?.is_all_day && !usesFixedMorningAllDayReminder(true, offset)
   })
 
+  const reminderStartAt = startDate
+    ? (isAllDay ? buildAllDayISO(startDate) : buildISO(startDate, startTime))
+    : null
+  const liveAlarmOfferDueAt = reminderStartAt && !alarmOfferHidden &&
+    onEnableEventAlarmPush && userId && familyId && canOfferEventAlarmPush()
+    ? Math.max(0, ...alarmOfferOffsets
+      .filter((offset) => reminderMinutes.has(offset) && !incompatibleReminders.includes(offset))
+      .map((offset) => Date.parse(getReminderTriggerAt(reminderStartAt, isAllDay, offset))))
+    : 0
+  const showAlarmOffer = liveAlarmOfferDueAt > alarmOfferNow
+
+  useEffect(() => {
+    if (!showAlarmOffer) return
+    const delay = Math.max(0, liveAlarmOfferDueAt - Date.now())
+    const timeout = window.setTimeout(() => setAlarmOfferNow(Date.now()), Math.min(delay, 2_147_483_647))
+    return () => window.clearTimeout(timeout)
+  }, [alarmOfferNow, liveAlarmOfferDueAt, showAlarmOffer])
+
   const addReminder = (offset: number) => {
     if (reminderMinutes.has(offset) && editingReminder !== offset) {
       setReminderError('같은 시각의 알람이 이미 있어요.')
@@ -441,6 +466,18 @@ export function EventFormModal({
     const next = new Set(reminderMinutes)
     if (typeof editingReminder === 'number') next.delete(editingReminder)
     next.add(offset)
+    if (typeof editingReminder !== 'number' && !reminderMinutes.has(offset) &&
+        !alarmOfferHidden && onEnableEventAlarmPush && userId && familyId &&
+        reminderStartAt && isAllowedReminderOffset(offset, isAllDay) && canOfferEventAlarmPush()) {
+      const now = Date.now()
+      if (Date.parse(getReminderTriggerAt(reminderStartAt, isAllDay, offset)) > now) {
+        setAlarmOfferNow(now)
+        setAlarmOfferOffsets((current) => [...current, offset])
+      }
+    }
+    if (typeof editingReminder === 'number' && editingReminder !== offset) {
+      setAlarmOfferOffsets((current) => current.filter((item) => item !== editingReminder))
+    }
     setReminderMinutes(next)
     setEditingReminder(undefined)
     setReminderError(null)
@@ -476,6 +513,7 @@ export function EventFormModal({
     setReminderMinutes(new Set(
       suggestion.event_reminders.map((reminder) => reminder.remind_minutes_before)
     ))
+    setAlarmOfferOffsets([])
     setEditingReminder(undefined)
     setReminderError(null)
     setIsAllDay(suggestion.is_all_day)
@@ -575,9 +613,6 @@ export function EventFormModal({
   const dateBtnCls = 'relative grid min-h-10 min-w-0 place-items-center overflow-hidden rounded-xl bg-stone-200/65 px-1 text-center text-[clamp(0.75rem,3.7vw,0.875rem)] font-semibold text-stone-800 focus-within:ring-2 focus-within:ring-accent-700 dark:bg-stone-800 dark:text-stone-100 dark:focus-within:ring-accent-300 sm:min-h-11 sm:px-4'
   const reminderBtnCls = 'min-h-11 rounded-xl border border-stone-300 px-2 text-xs font-semibold text-stone-700 disabled:opacity-50 dark:border-stone-700 dark:text-stone-200 sm:px-3'
   const reminderPresets = isAllDay ? [1440, 2880, 10080] : [10, 60, 1440]
-  const reminderStartAt = startDate
-    ? (isAllDay ? buildAllDayISO(startDate) : buildISO(startDate, startTime))
-    : null
 
   return (
     <div className={`fixed inset-0 z-[70] bg-stone-950/35 dark:bg-black/60 flex items-end sm:items-center justify-center sm:p-6 motion-reduce:animate-none ${isClosing ? 'modal-slide-down pointer-events-none' : 'modal-slide-up'}`}>
@@ -1008,6 +1043,7 @@ export function EventFormModal({
                           disabled={editingReminder !== undefined}
                           onClick={() => {
                             setReminderMinutes(new Set([...reminderMinutes].filter((value) => value !== offset)))
+                            setAlarmOfferOffsets((current) => current.filter((item) => item !== offset))
                             setReminderError(null)
                           }}
                           className="grid size-11 shrink-0 place-items-center rounded-xl text-stone-600 hover:bg-stone-200 dark:text-stone-300 dark:hover:bg-stone-800"
@@ -1018,6 +1054,35 @@ export function EventFormModal({
                     )
                   })}
                 </ul>
+              )}
+              {showAlarmOffer && editingReminder === undefined && (
+                <div role="group" aria-labelledby={alarmOfferTitleId}
+                  className="mt-2 space-y-1 rounded-2xl border border-accent-300/45 bg-accent-50 p-3 dark:border-accent-700/35 dark:bg-accent-950/45">
+                  <p id={alarmOfferTitleId} className="text-sm font-semibold text-stone-900 dark:text-stone-100">알림을 받아볼까요?</p>
+                  <p className="text-xs leading-snug text-stone-600 dark:text-stone-400">
+                    이 기기에서 일정 알림을 받으려면 알림을 허용해 주세요.<br />
+                    알림 설정은 나중에도 바꿀 수 있어요.
+                  </p>
+                  <div className="flex flex-wrap items-center gap-x-3">
+                    <button type="button"
+                      className="min-h-11 min-w-[106px] rounded-xl bg-accent-700 px-6 text-xs font-semibold text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-700 dark:bg-accent-300 dark:text-stone-950 dark:focus-visible:outline-accent-300"
+                      onClick={() => {
+                        setAlarmOfferHidden(true)
+                        if (!userId || !familyId || liveAlarmOfferDueAt <= Date.now() || !canOfferEventAlarmPush()) return
+                        void onEnableEventAlarmPush?.(userId, familyId)
+                      }}>
+                      알림 허용
+                    </button>
+                    <button type="button"
+                      className="min-h-11 rounded-xl px-4 text-xs font-semibold text-stone-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-700 dark:text-stone-300 dark:focus-visible:outline-accent-300"
+                      onClick={() => {
+                        dismissEventAlarmPushOffer()
+                        setAlarmOfferHidden(true)
+                      }}>
+                      나중에
+                    </button>
+                  </div>
+                </div>
               )}
               {editingReminder !== undefined && (
                 <EventReminderPicker
