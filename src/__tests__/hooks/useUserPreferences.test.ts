@@ -3,6 +3,15 @@ import { useUserPreferences } from '@/hooks/useUserPreferences'
 import * as preferencesLib from '@/lib/preferences'
 import type { User } from '@supabase/supabase-js'
 
+jest.mock('@/lib/supabase', () => ({
+  supabase: {
+    auth: {
+      onAuthStateChange: jest.fn(),
+      getSession: jest.fn().mockResolvedValue({ data: { session: { user: { id: 'user-1' } } } }),
+    },
+  },
+}))
+
 jest.mock('@/lib/preferences', () => ({
   getUserPreferences: jest.fn(),
   upsertUserPreferences: jest.fn(),
@@ -139,6 +148,41 @@ describe('useUserPreferences', () => {
     })
 
     expect(mockPersistTheme).toHaveBeenCalledWith('violet')
+  })
+
+  it('늦은 라벨 응답은 새 테마나 변경된 계정의 설정을 덮어쓰지 않는다', async () => {
+    const original = {
+      user_id: 'user-1', holiday_countries: ['KR'], app_theme: 'ocean', show_lunar: false,
+      last_label_color: null, created_at: '', updated_at: '',
+    }
+    const changed = { ...original, app_theme: 'celadon' }
+    const other = { ...original, user_id: 'user-2', app_theme: 'rose' }
+    const saved = { ...original, last_label_color: '#3b82f6' }
+    let resolveFirst!: (row: typeof saved) => void
+    let resolveSecond!: (row: typeof saved) => void
+    mockGetUserPreferences.mockResolvedValueOnce(original)
+    mockUpsertUserPreferences
+      .mockReturnValueOnce(new Promise((resolve) => { resolveFirst = resolve }))
+      .mockResolvedValueOnce(changed)
+
+    const { result, rerender } = renderHook((user) => useUserPreferences(user), { initialProps: mockUser })
+    await waitFor(() => expect(result.current.preferences).toEqual(original))
+    const slow = result.current.updatePreferences({ last_label_color: '#3b82f6' })
+    await waitFor(() => expect(mockUpsertUserPreferences).toHaveBeenCalledTimes(1))
+    await act(async () => result.current.updatePreferences({ app_theme: 'celadon' }))
+    await act(async () => { resolveFirst(saved); await slow })
+    expect(result.current.preferences).toEqual({ ...changed, last_label_color: '#3b82f6' })
+    expect(mockPersistTheme).toHaveBeenLastCalledWith('celadon')
+
+    mockGetUserPreferences.mockResolvedValueOnce(other)
+    mockUpsertUserPreferences.mockReturnValueOnce(new Promise((resolve) => { resolveSecond = resolve }))
+    const previous = result.current.updatePreferences({ last_label_color: '#3b82f6' })
+    await waitFor(() => expect(mockUpsertUserPreferences).toHaveBeenCalledTimes(3))
+    rerender({ id: 'user-2' } as User)
+    await waitFor(() => expect(result.current.preferences).toEqual(other))
+    await act(async () => { resolveSecond(saved); await previous })
+    expect(result.current.preferences).toEqual(other)
+    expect(mockPersistTheme).toHaveBeenLastCalledWith('rose')
   })
 
   it('user가 없을 때 updatePreferences를 호출해도 upsert하지 않는다', async () => {

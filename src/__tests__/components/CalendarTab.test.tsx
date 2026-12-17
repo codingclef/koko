@@ -52,6 +52,10 @@ jest.mock('@/lib/calendar-label-preferences', () => ({
 }))
 jest.mock('@/lib/supabase', () => ({
   supabase: {
+    auth: {
+      onAuthStateChange: jest.fn(),
+      getSession: jest.fn().mockResolvedValue({ data: { session: { user: { id: 'user-1' } } } }),
+    },
     channel: jest.fn(() => ({
       on: jest.fn().mockReturnThis(),
       subscribe: jest.fn().mockReturnThis(),
@@ -185,8 +189,9 @@ jest.mock('@/components/calendar/EventDetailSheet', () => ({
   ),
 }))
 jest.mock('@/components/calendar/EventFormModal', () => ({
-  EventFormModal: ({ initialRecurrence, defaultLabelColorsByCalendar, onClose, onSave }: {
+  EventFormModal: ({ initialRecurrence, defaultLabelColor, defaultLabelColorsByCalendar, onClose, onSave }: {
     initialRecurrence?: import('@/types/recurrence').RecurrenceRule | null
+    defaultLabelColor?: string | null
     defaultLabelColorsByCalendar?: Record<string, string | null>
     onClose: () => void
     onSave: (params: {
@@ -215,6 +220,7 @@ jest.mock('@/components/calendar/EventFormModal', () => ({
     return <>
     <div
       data-testid="event-form-modal"
+      data-default-label-color={defaultLabelColor ?? ''}
       data-calendar-label-color={defaultLabelColorsByCalendar?.['cal-1'] ?? ''}
     />
     <button
@@ -576,6 +582,67 @@ describe('CalendarTab — touch-action 스크롤 차단', () => {
     await waitFor(() => expect(screen.queryByTestId('event-form-modal')).not.toBeInTheDocument())
   })
 
+  it('일정 저장 후 늦게 조회한 색상과 실패한 설정 저장은 다음 일정의 색상을 되돌리지 않는다', async () => {
+    let resolveRead!: (rows: Awaited<ReturnType<typeof getUserCalendarPreferences>>) => void
+    mockGetUserCalendarPreferences.mockReturnValueOnce(new Promise((resolve) => {
+      resolveRead = resolve
+    }))
+    mockPostJsonWithAuth.mockResolvedValueOnce({ seriesId: 'series-1', eventCount: 2 })
+    mockUpsertUserCalendarLabelColor.mockRejectedValueOnce(new Error('preference failed'))
+    defaultProps.updatePreferences.mockRejectedValueOnce(new Error('preference failed'))
+
+    render(<CalendarTab {...defaultProps} />)
+    await screen.findByTestId('calendar-grid')
+    const add = screen.getByRole('button', { name: '일정 추가' })
+    fireEvent.click(add)
+    fireEvent.click(await screen.findByTestId('event-form-save-convert-recurrence'))
+    await waitFor(() => expect(screen.queryByTestId('event-form-modal')).not.toBeInTheDocument())
+    await act(async () => {
+      resolveRead([{
+        user_id: 'user-1', calendar_id: 'cal-1', last_label_color: '#10b981',
+        created_at: '', updated_at: '',
+      }])
+    })
+
+    fireEvent.click(add)
+    const form = await screen.findByTestId('event-form-modal')
+    expect(form).toHaveAttribute('data-calendar-label-color', '#f97316')
+    expect(form).toHaveAttribute('data-default-label-color', '#f97316')
+    expect(mockGetUserCalendarPreferences).toHaveBeenCalledTimes(1)
+  })
+
+  it('느린 색상 저장 중에도 폼을 다시 열고 같은 캘린더의 다음 선택은 순서대로 저장한다', async () => {
+    let rejectWrite!: (error: Error) => void
+    mockUpsertUserCalendarLabelColor.mockReturnValueOnce(new Promise((_, reject) => {
+      rejectWrite = reject
+    }))
+    mockPostJsonWithAuth
+      .mockResolvedValueOnce({ seriesId: 'series-1', eventCount: 2 })
+      .mockResolvedValueOnce(buildEvent())
+
+    const { rerender } = render(<CalendarTab {...defaultProps} />)
+    await screen.findByTestId('calendar-grid')
+    const add = screen.getByRole('button', { name: '일정 추가' })
+    fireEvent.click(add)
+    fireEvent.click(await screen.findByTestId('event-form-save-convert-recurrence'))
+    await waitFor(() => expect(screen.queryByTestId('event-form-modal')).not.toBeInTheDocument())
+    fireEvent.click(add)
+    expect(await screen.findByTestId('event-form-modal')).toHaveAttribute('data-calendar-label-color', '#f97316')
+    fireEvent.click(screen.getByTestId('event-form-save-new-single'))
+    await waitFor(() => expect(screen.queryByTestId('event-form-modal')).not.toBeInTheDocument())
+    expect(mockUpsertUserCalendarLabelColor).toHaveBeenCalledTimes(1)
+    await act(async () => { rejectWrite(new Error('first preference failed')) })
+    expect(mockUpsertUserCalendarLabelColor).toHaveBeenLastCalledWith('user-1', 'cal-1', null)
+    expect(defaultProps.updatePreferences).toHaveBeenCalledTimes(1)
+    fireEvent.click(add)
+    const form = await screen.findByTestId('event-form-modal')
+    expect(form).toHaveAttribute('data-calendar-label-color', '')
+    expect(form).toHaveAttribute('data-default-label-color', '#f97316')
+
+    rerender(<CalendarTab {...defaultProps} user={{ id: 'user-2' } as User} />)
+    expect(form).toHaveAttribute('data-default-label-color', '')
+  })
+
   it('반복 신규 일정은 발생 행을 추측하지 않고 목록 재조회와 별개로 폼을 닫는다', async () => {
     let resolveRefresh: ((events: CalendarEvent[]) => void) | null = null
     const refreshPromise = new Promise<CalendarEvent[]>((resolve) => {
@@ -669,6 +736,7 @@ describe('CalendarTab — touch-action 스크롤 차단', () => {
     })
 
     expect(screen.queryByText('이전 가족 일정')).not.toBeInTheDocument()
+    expect(mockUpsertUserCalendarLabelColor).not.toHaveBeenCalled()
   })
 
   it('저장 후 목록 재조회가 실패해도 기존 일정과 생성 행을 유지하고 동기화 경고를 표시한다', async () => {
@@ -704,6 +772,8 @@ describe('CalendarTab — touch-action 스크롤 차단', () => {
     expect(await screen.findByText('일정을 저장하지 못했어요')).toBeInTheDocument()
     expect(screen.getByTestId('event-form-modal')).toBeInTheDocument()
     expect(mockGetEventsByRange).toHaveBeenCalledTimes(1)
+    expect(mockUpsertUserCalendarLabelColor).not.toHaveBeenCalled()
+    expect(defaultProps.updatePreferences).not.toHaveBeenCalled()
   })
 
   it('기존 일정 수정도 목록 재조회 전에 폼을 닫는다', async () => {
