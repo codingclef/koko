@@ -882,7 +882,7 @@ describe('칩 variant', () => {
     const chip = screen.getByText('종일일정')
     // #f97316 → toEventLabelDisplayColor → #e79f75 = rgb(231, 159, 117)
     expect(chip.style.backgroundColor).toBe('rgb(231, 159, 117)')
-    expect(chip.style.color).toBe('rgb(0, 0, 0)')
+    expect(chip.style.color).toBe('rgb(89, 38, 12)')
     expect(chip).not.toHaveClass('calendar-tinted-label')
   })
 
@@ -903,11 +903,35 @@ describe('칩 variant', () => {
 
     const allDayChip = screen.getByText('종일')
     expect(allDayChip.style.backgroundColor).toBe('rgb(231, 159, 117)')
-    expect(allDayChip.style.color).toBe('rgb(0, 0, 0)')
+    expect(allDayChip.style.color).toBe('rgb(89, 38, 12)')
 
     const timedChip = screen.getByText('시간')
     expect(timedChip.style.backgroundColor).toBe('rgba(231, 159, 117, 0.15)')
     expect(timedChip.style.getPropertyValue('--calendar-label-color')).toBe('#e79f75')
+  })
+
+  it('선명한 색의 종일·시간·여러 날 칩에 같은 테마 쌍을 전달한다', () => {
+    const allDay = makeEvent({ id: 'v1', title: '선명한 종일', label_color: '#ffaccf', is_all_day: true })
+    const timed = makeEvent({ id: 'v2', title: '선명한 시간', label_color: '#ffaccf', is_all_day: false })
+    const multi = makeEvent({
+      id: 'v3',
+      title: '선명한 여러 날',
+      label_color: '#ffaccf',
+      is_all_day: true,
+      start_at: '2025-06-21T00:00:00Z',
+      end_at: '2025-06-23T00:00:00Z',
+    })
+    render(<CalendarGrid {...defaultProps} events={[allDay, timed, multi]} />)
+    for (const title of ['선명한 종일', '선명한 시간', '선명한 여러 날']) {
+      const chip = screen.getAllByRole('button', { name: title })[0]
+      expect(chip.style.getPropertyValue('--event-label-dark-fill')).toBe('#542138')
+      expect(chip.style.getPropertyValue('--event-label-dark-ink')).toBe('#ffd4e6')
+      expect(chip.style.getPropertyValue('--event-label-light-fill')).toBe('#ffaccf')
+      expect(chip.style.color).toBe('var(--event-label-ink)')
+      expect(chip.style.backgroundColor).toBe(title === '선명한 시간'
+        ? 'color-mix(in srgb, var(--event-label-fill) 55%, transparent)'
+        : 'var(--event-label-fill)')
+    }
   })
 
   it('같은 날의 종일·시간 일정 칩을 가운데 정렬한다', () => {

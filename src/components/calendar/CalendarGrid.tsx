@@ -34,7 +34,7 @@ import {
   splitSegmentsByHolidayOffsets,
   type CalendarDayCell as DayCell,
 } from '@/lib/calendar-grid'
-import { getSolidLabelInk, resolveEventDisplayColor } from '@/lib/label-colors'
+import { getEventLabelSolidInk, getVividEventLabelStyle, resolveEventDisplayColor } from '@/lib/label-colors'
 import type { Holiday } from '@/types/holidays'
 
 const DOW = ['일', '월', '화', '수', '목', '금', '토']
@@ -42,8 +42,10 @@ const DATE_HEADER_HEIGHT = 28  // px – date circle (h-6=24) + mb-0.5 (2) + bor
 const LUNAR_DATE_HEIGHT = 12   // px – text-[9px] leading-tight (9 × 1.25 ≈ 12)
 const WEEKDAY_HEADER_HEIGHT = 24
 
-function getChipStyle(isAllDay: boolean, color: string): CSSProperties {
-  if (isAllDay) return { backgroundColor: color, color: getSolidLabelInk(color) }
+function getChipStyle(isAllDay: boolean, color: string, labelColor: string | null): CSSProperties {
+  const vividStyle = getVividEventLabelStyle(labelColor, !isAllDay)
+  if (vividStyle) return vividStyle
+  if (isAllDay) return { backgroundColor: color, color: getEventLabelSolidInk(labelColor, color) }
   return { backgroundColor: color + '26', '--calendar-label-color': color } as CSSProperties
 }
 
@@ -143,8 +145,8 @@ function DraggableEventChip({
       title={event.title}
       data-event-id={event.id}
       data-draggable={!disabled}
-      className={`relative z-10 block h-[17px] w-full select-none overflow-hidden text-clip whitespace-nowrap rounded-sm px-0.5 text-center text-[10px] font-medium leading-[17px] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent-700 dark:focus-visible:outline-accent-300${event.is_all_day ? '' : ' calendar-tinted-label'}${isDragging ? ' opacity-30' : ''}`}
-      style={{ ...getChipStyle(event.is_all_day, color), WebkitTouchCallout: 'none' }}
+      className={`event-label-tone relative z-10 block h-[17px] w-full select-none overflow-hidden text-clip whitespace-nowrap rounded-sm px-0.5 text-center text-[10px] font-medium leading-[17px] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent-700 dark:focus-visible:outline-accent-300${event.is_all_day ? '' : ' calendar-tinted-label'}${isDragging ? ' opacity-30' : ''}`}
+      style={{ ...getChipStyle(event.is_all_day, color, event.label_color), WebkitTouchCallout: 'none' }}
       onContextMenu={(event) => {
         if (!disabled) event.preventDefault()
       }}
@@ -631,9 +633,9 @@ export function CalendarGrid({
                           segmentStart={row[seg.colStart].date}
                           segmentDayCount={seg.colSpan}
                           disabled={Boolean(seg.event.series_id) || Boolean(movingEventId)}
-                          className="w-full h-full flex items-center justify-center gap-0.5 text-[10px] font-medium overflow-hidden whitespace-nowrap pointer-events-auto focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-stone-950 dark:focus-visible:outline-white"
+                          className="event-label-tone w-full h-full flex items-center justify-center gap-0.5 text-[10px] font-medium overflow-hidden whitespace-nowrap pointer-events-auto focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-stone-950 dark:focus-visible:outline-white"
                           style={{
-                            ...getChipStyle(true, color),
+                            ...getChipStyle(true, color, seg.event.label_color),
                             borderRadius,
                             paddingLeft: seg.isStart ? 4 : 0,
                             paddingRight: seg.isEnd ? 4 : 0,
@@ -656,8 +658,8 @@ export function CalendarGrid({
       <DragOverlay>
         {draggedEvent ? (
           <div
-            className="max-w-36 truncate rounded-sm px-2 py-1 text-[11px] font-medium leading-tight shadow-lg"
-            style={getChipStyle(true, getEventColor(draggedEvent))}
+            className="event-label-tone max-w-36 truncate rounded-sm px-2 py-1 text-[11px] font-medium leading-tight shadow-lg"
+            style={getChipStyle(true, getEventColor(draggedEvent), draggedEvent.label_color)}
           >
             {draggedEvent.title}
           </div>
