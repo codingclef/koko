@@ -29,22 +29,9 @@ export async function dispatchPushNotifications(
         )
         successIds.push(sub.id)
       } catch (err: unknown) {
-        const error = err as {
-          statusCode?: number
-          body?: string
-          message?: string
-        }
-        const status = error.statusCode
+        const status = (err as { statusCode?: number } | null)?.statusCode
         if (status === 404 || status === 410) staleIds.push(sub.id)
         else failed += 1
-
-        console.error('[push-utils] sendNotification failed:', {
-          subscriptionId: sub.id,
-          endpointHost: getEndpointHost(sub.endpoint),
-          statusCode: status ?? null,
-          message: error.message ?? 'unknown error',
-          body: error.body ?? null,
-        })
       }
     })
   )
@@ -61,6 +48,7 @@ export async function dispatchPushNotifications(
       : Promise.resolve(),
   ])
 
+  if (failed > 0) console.error('[push-utils] delivery_failed', { count: failed })
   return { sent: successIds.length, removed: staleIds.length, failed }
 }
 
@@ -114,14 +102,6 @@ export async function sendEventNotification(params: EventNotificationParams): Pr
   })
 
   await dispatchPushNotifications(subs, payload)
-}
-
-function getEndpointHost(endpoint: string): string {
-  try {
-    return new URL(endpoint).host
-  } catch {
-    return 'invalid-endpoint'
-  }
 }
 
 function buildEventNotificationTitle(action: EventAction): string {
