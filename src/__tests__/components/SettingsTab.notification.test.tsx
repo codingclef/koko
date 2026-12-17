@@ -185,6 +185,16 @@ describe('SettingsTab 앱 서브뷰 — 알림', () => {
     expect(mockSetTheme).toHaveBeenCalledWith('dark')
   })
 
+  it('테마 색상 6개 중 현재 선택을 표시하고 변경한 키를 저장한다', async () => {
+    await navigateToApp()
+    const colors = within(screen.getByRole('group', { name: '테마 색상' }))
+    expect(colors.getAllByRole('button')).toHaveLength(6)
+    expect(colors.getByRole('button', { pressed: true })).toHaveAccessibleName('탠저린')
+    fireEvent.click(colors.getByRole('button', { name: '세이지', pressed: false }))
+    expect(defaultProps.updatePreferences).toHaveBeenCalledWith({ app_theme: 'sage' })
+    expect(mockSetTheme).not.toHaveBeenCalled()
+  })
+
   it('권한이 granted일 때 실제 구독을 동기화하고 연결 상태를 표시한다', async () => {
     Object.defineProperty(window, 'Notification', {
       value: { permission: 'granted' },

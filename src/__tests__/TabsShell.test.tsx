@@ -294,6 +294,7 @@ describe('TabsShell', () => {
     expect(screen.getByTestId('app-splash')).toBeInTheDocument()
     expect(screen.getByRole('alertdialog')).toBeInTheDocument()
     expect(screen.getByText('앱을 시작하지 못했어요')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '앱 새로고침' })).toBeInTheDocument()
   })
 
   it('가족 초기 로딩 다시 시도 시 가족과 캘린더 로드를 모두 재시도한다', async () => {

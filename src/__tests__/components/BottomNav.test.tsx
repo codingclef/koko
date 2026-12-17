@@ -27,28 +27,28 @@ describe('BottomNav', () => {
     mockUsePathname.mockReturnValue('/reminders')
     render(<BottomNav />)
     const reminderLink = screen.getByText('리마인더').closest('a')
-    expect(reminderLink).toHaveClass('text-accent-500')
+    expect(reminderLink).toHaveAttribute('aria-current', 'page')
   })
 
   it('/reminders/list-1 경로에서도 리마인더 탭이 활성화된다', () => {
     mockUsePathname.mockReturnValue('/reminders/list-1')
     render(<BottomNav />)
     const reminderLink = screen.getByText('리마인더').closest('a')
-    expect(reminderLink).toHaveClass('text-accent-500')
+    expect(reminderLink).toHaveAttribute('aria-current', 'page')
   })
 
   it('/settings 경로에서 설정 탭이 활성화된다', () => {
     mockUsePathname.mockReturnValue('/settings')
     render(<BottomNav />)
     const settingsLink = screen.getByText('설정').closest('a')
-    expect(settingsLink).toHaveClass('text-accent-500')
+    expect(settingsLink).toHaveAttribute('aria-current', 'page')
   })
 
   it('활성화되지 않은 탭은 기본 색상이다', () => {
     mockUsePathname.mockReturnValue('/reminders')
     render(<BottomNav />)
     const settingsLink = screen.getByText('설정').closest('a')
-    expect(settingsLink).not.toHaveClass('text-accent-500')
+    expect(settingsLink).not.toHaveAttribute('aria-current', 'page')
   })
 
   it('링크의 href가 올바르다', () => {

@@ -151,20 +151,20 @@ export function TabsShell() {
                 id="startup-error-description"
                 className="mt-2 text-sm leading-6 text-stone-600 dark:text-stone-300"
               >
-                네트워크 또는 서버 상태를 확인한 뒤 다시 시도해주세요.
+                연결을 확인하고 다시 시도해 주세요. 계속 문제가 생기면 앱을 새로고침해 주세요.
               </p>
               <div className="mt-5 flex gap-2">
                 <button
                   onClick={() => void handleStartupRetry()}
-                  className="flex-1 rounded-2xl bg-accent-400 px-4 py-3 text-sm font-semibold text-white transition-colors hover:bg-accent-500"
+                  className="flex-1 rounded-xl bg-accent-700 px-2 py-3 text-sm font-semibold text-white transition-colors dark:bg-accent-300 dark:text-stone-950"
                 >
                   다시 시도
                 </button>
                 <button
                   onClick={() => window.location.reload()}
-                  className="flex-1 rounded-2xl border border-stone-200 px-4 py-3 text-sm font-semibold text-stone-700 transition-colors hover:bg-stone-50 dark:border-stone-700 dark:text-stone-200 dark:hover:bg-stone-800"
+                  className="flex-1 rounded-xl border border-stone-200 px-2 py-3 text-sm font-semibold text-stone-700 transition-colors hover:bg-stone-50 dark:border-stone-700 dark:text-stone-200 dark:hover:bg-stone-800"
                 >
-                  새로고침
+                  앱 새로고침
                 </button>
               </div>
             </div>

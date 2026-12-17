@@ -52,6 +52,9 @@ const DISPLAY_THEMES = [
   { key: 'dark', label: '어둡게', icon: Moon },
 ] as const
 
+const themeOptionClasses =
+  'flex min-h-[72px] flex-col items-center justify-center gap-1.5 rounded-xl border border-transparent text-xs font-medium text-stone-600 transition-colors hover:bg-stone-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-700 aria-pressed:border-accent-600 aria-pressed:bg-accent-50 aria-pressed:font-semibold aria-pressed:text-accent-700 dark:text-stone-400 dark:hover:bg-stone-800 dark:focus-visible:outline-accent-300 dark:aria-pressed:border-accent-400 dark:aria-pressed:bg-accent-950/60 dark:aria-pressed:text-accent-300'
+
 interface Props extends AuthState {
   onFamilyJoined: (familyId: string) => void
   preferences: UserPreferences | null
@@ -72,7 +75,7 @@ function SubHeader({ title, onBack }: { title: string; onBack: () => void }) {
     <div className="flex items-center gap-1 mb-6">
       <button
         onClick={onBack}
-        className="flex items-center justify-center min-h-[44px] min-w-[44px] -ml-2.5 rounded-xl text-stone-500 dark:text-stone-400 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors"
+        className="flex items-center justify-center min-h-[44px] min-w-[44px] -ml-2.5 rounded-xl text-stone-600 dark:text-stone-400 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors"
         aria-label="뒤로"
       >
         <ChevronLeft size={22} />
@@ -358,13 +361,13 @@ export function SettingsTab({ onFamilyJoined, preferences, updatePreferences, us
         <SubHeader title="계정" onBack={() => setView('main')} />
 
         <div className="rounded-2xl bg-white dark:bg-stone-900 border border-stone-100 dark:border-stone-800 p-4 mb-4">
-          <p className="text-xs font-semibold text-stone-400 dark:text-stone-500 uppercase tracking-wide mb-2">이메일</p>
+          <p className="text-xs font-semibold text-stone-600 dark:text-stone-400 uppercase tracking-wide mb-2">이메일</p>
           <p className="text-sm text-stone-700 dark:text-stone-300">{user?.email}</p>
         </div>
 
         {myDisplayName !== null && (
           <div className="rounded-2xl bg-white dark:bg-stone-900 border border-stone-100 dark:border-stone-800 p-4 mb-4">
-            <p className="text-xs font-semibold text-stone-400 dark:text-stone-500 uppercase tracking-wide mb-3">내 이름</p>
+            <p className="text-xs font-semibold text-stone-600 dark:text-stone-400 uppercase tracking-wide mb-3">내 이름</p>
             {editingName ? (
               <div className="flex gap-2">
                 <input
@@ -378,7 +381,7 @@ export function SettingsTab({ onFamilyJoined, preferences, updatePreferences, us
                 <button
                   onClick={handleSaveName}
                   disabled={savingName || !nameInput.trim()}
-                  className="px-4 py-2 rounded-xl bg-accent-400 hover:bg-accent-500 disabled:opacity-50 text-white font-semibold text-sm transition-colors"
+                  className="px-4 py-2 rounded-xl bg-accent-700 hover:bg-accent-700/95 disabled:opacity-50 text-white dark:bg-accent-300 dark:text-stone-950 dark:hover:bg-accent-200 font-semibold text-sm transition-colors"
                 >
                   저장
                 </button>
@@ -421,7 +424,7 @@ export function SettingsTab({ onFamilyJoined, preferences, updatePreferences, us
             <div className="absolute inset-0 bg-black/40" onClick={() => setShowLogoutConfirm(false)} />
             <div className="relative bg-stone-50 dark:bg-stone-900 rounded-2xl w-full sm:max-w-xs p-6 shadow-xl">
               <p id={logoutTitleId} className="font-semibold text-stone-800 dark:text-stone-100 mb-1">로그아웃</p>
-              <p className="text-sm text-stone-500 dark:text-stone-400 mb-6">정말 로그아웃 하시겠어요?</p>
+              <p className="text-sm text-stone-600 dark:text-stone-400 mb-6">정말 로그아웃 하시겠어요?</p>
               <div className="flex gap-3">
                 <button
                   onClick={() => setShowLogoutConfirm(false)}
@@ -455,7 +458,7 @@ export function SettingsTab({ onFamilyJoined, preferences, updatePreferences, us
 
         {/* 가족 이름 */}
         <div className="rounded-2xl bg-white dark:bg-stone-900 border border-stone-100 dark:border-stone-800 p-4 mb-4">
-          <p className="text-xs font-semibold text-stone-400 dark:text-stone-500 uppercase tracking-wide mb-3">가족 이름</p>
+          <p className="text-xs font-semibold text-stone-600 dark:text-stone-400 uppercase tracking-wide mb-3">가족 이름</p>
           {editingFamilyName ? (
             <div className="flex gap-2">
               <input
@@ -469,7 +472,7 @@ export function SettingsTab({ onFamilyJoined, preferences, updatePreferences, us
               <button
                 onClick={handleSaveFamilyName}
                 disabled={savingFamilyName || !familyNameInput.trim()}
-                className="px-4 py-2 rounded-xl bg-accent-400 hover:bg-accent-500 disabled:opacity-50 text-white font-semibold text-sm transition-colors"
+                className="px-4 py-2 rounded-xl bg-accent-700 hover:bg-accent-700/95 disabled:opacity-50 text-white dark:bg-accent-300 dark:text-stone-950 dark:hover:bg-accent-200 font-semibold text-sm transition-colors"
               >
                 저장
               </button>
@@ -507,7 +510,7 @@ export function SettingsTab({ onFamilyJoined, preferences, updatePreferences, us
               </h2>
             </div>
             {currentFamilyMembersState.status === 'ready' && (
-              <span className="text-xs font-medium text-stone-400 dark:text-stone-500">
+              <span className="text-xs font-medium text-stone-600 dark:text-stone-400">
                 {currentFamilyMembersState.members.length}명
               </span>
             )}
@@ -524,7 +527,7 @@ export function SettingsTab({ onFamilyJoined, preferences, updatePreferences, us
 
           {currentFamilyMembersState.status === 'error' && (
             <div className="flex items-center justify-between gap-3 border-t border-stone-100 px-4 py-3.5 dark:border-stone-800">
-              <p className="text-sm text-stone-500 dark:text-stone-400">구성원을 불러오지 못했어요</p>
+              <p className="text-sm text-stone-600 dark:text-stone-400">구성원을 불러오지 못했어요</p>
               <button
                 type="button"
                 onClick={() => setFamilyMembersReloadKey((key) => key + 1)}
@@ -561,7 +564,7 @@ export function SettingsTab({ onFamilyJoined, preferences, updatePreferences, us
                       aria-hidden="true"
                       className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-sm font-bold ${
                         isCurrentUser
-                          ? 'bg-accent-100 text-accent-600 dark:bg-accent-950/50 dark:text-accent-300'
+                          ? 'bg-accent-100 text-accent-700 dark:bg-accent-950/50 dark:text-accent-300'
                           : 'bg-stone-100 text-stone-500 dark:bg-stone-800 dark:text-stone-400'
                       }`}
                     >
@@ -582,20 +585,20 @@ export function SettingsTab({ onFamilyJoined, preferences, updatePreferences, us
 
         {/* 가족 초대 코드 */}
         <div className="rounded-2xl bg-white dark:bg-stone-900 border border-stone-100 dark:border-stone-800 p-4 mb-4">
-          <p className="text-xs font-semibold text-stone-400 dark:text-stone-500 uppercase tracking-wide mb-3">내 가족에 초대</p>
+          <p className="text-xs font-semibold text-stone-600 dark:text-stone-400 uppercase tracking-wide mb-3">내 가족에 초대</p>
           <div className="flex items-center gap-3">
             <span className="min-w-0 flex-1 break-all text-sm font-bold text-stone-800 dark:text-stone-100 font-mono">
               {inviteCode ?? '------'}
             </span>
             <button
               onClick={handleShare}
-              className="flex shrink-0 items-center gap-1.5 px-3 py-2 rounded-xl bg-accent-400 hover:bg-accent-500 text-white text-sm font-semibold transition-colors shadow-sm"
+              className="flex shrink-0 items-center gap-1.5 px-3 py-2 rounded-xl bg-accent-700 hover:bg-accent-700/95 text-white dark:bg-accent-300 dark:text-stone-950 dark:hover:bg-accent-200 text-sm font-semibold transition-colors shadow-sm"
             >
               {copied ? <Check size={14} /> : <Share2 size={14} />}
               {copied ? '복사됨' : '초대하기'}
             </button>
           </div>
-          <p className="text-xs text-stone-400 dark:text-stone-500 mt-2">
+          <p className="text-xs text-stone-600 dark:text-stone-400 mt-2">
             이 코드로 초대받은 사람은 현재 가족에 합류합니다
           </p>
         </div>
@@ -603,11 +606,11 @@ export function SettingsTab({ onFamilyJoined, preferences, updatePreferences, us
         {/* 앱 초대 (admin only) */}
         {appRole === 'admin' && (
           <div className="rounded-2xl bg-white dark:bg-stone-900 border border-stone-100 dark:border-stone-800 p-4 mb-4">
-            <p className="text-xs font-semibold text-stone-400 dark:text-stone-500 uppercase tracking-wide mb-1">
+            <p className="text-xs font-semibold text-stone-600 dark:text-stone-400 uppercase tracking-wide mb-1">
               <UserPlus size={12} className="inline mr-1" />
               앱 초대
             </p>
-            <p className="text-xs text-stone-400 dark:text-stone-500 mb-3">
+            <p className="text-xs text-stone-600 dark:text-stone-400 mb-3">
               새 가족을 만들어 앱을 시작하도록 초대합니다. 초대 링크는 1회용이며 7일간 유효합니다.
             </p>
             {appInviteCode ? (
@@ -618,14 +621,14 @@ export function SettingsTab({ onFamilyJoined, preferences, updatePreferences, us
                   </span>
                   <button
                     onClick={handleShareAppInvite}
-                    className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-accent-400 hover:bg-accent-500 text-white text-sm font-semibold transition-colors shadow-sm shrink-0"
+                    className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-accent-700 hover:bg-accent-700/95 text-white dark:bg-accent-300 dark:text-stone-950 dark:hover:bg-accent-200 text-sm font-semibold transition-colors shadow-sm shrink-0"
                   >
                     {appInviteCopied ? <Check size={14} /> : <Share2 size={14} />}
                     {appInviteCopied ? '복사됨' : '공유'}
                   </button>
                 </div>
                 {appInviteExpiry && (
-                  <p className="text-xs text-stone-400 dark:text-stone-500">
+                  <p className="text-xs text-stone-600 dark:text-stone-400">
                     만료: {new Date(appInviteExpiry).toLocaleDateString('ko-KR')}
                   </p>
                 )}
@@ -640,7 +643,7 @@ export function SettingsTab({ onFamilyJoined, preferences, updatePreferences, us
               <button
                 onClick={handleCreateAppInvite}
                 disabled={creatingAppInvite}
-                className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-accent-400 hover:bg-accent-500 disabled:opacity-50 text-white font-semibold text-sm transition-colors"
+                className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-accent-700 hover:bg-accent-700/95 disabled:opacity-50 text-white dark:bg-accent-300 dark:text-stone-950 dark:hover:bg-accent-200 font-semibold text-sm transition-colors"
               >
                 <UserPlus size={15} />
                 {creatingAppInvite ? '생성 중...' : '초대 코드 만들기'}
@@ -651,7 +654,7 @@ export function SettingsTab({ onFamilyJoined, preferences, updatePreferences, us
 
         {/* 가족 합류 */}
         <div className="rounded-2xl bg-white dark:bg-stone-900 border border-stone-100 dark:border-stone-800 p-4 mb-4">
-          <p className="text-xs font-semibold text-stone-400 dark:text-stone-500 uppercase tracking-wide mb-3">
+          <p className="text-xs font-semibold text-stone-600 dark:text-stone-400 uppercase tracking-wide mb-3">
             <Users size={12} className="inline mr-1" />
             가족 합류
           </p>
@@ -675,14 +678,14 @@ export function SettingsTab({ onFamilyJoined, preferences, updatePreferences, us
               <button
                 onClick={handleJoin}
                 disabled={joining || joinCode.length < 6}
-                className="px-4 py-2 rounded-xl bg-accent-400 hover:bg-accent-500 disabled:opacity-50 text-white font-semibold text-sm transition-colors"
+                className="px-4 py-2 rounded-xl bg-accent-700 hover:bg-accent-700/95 disabled:opacity-50 text-white dark:bg-accent-300 dark:text-stone-950 dark:hover:bg-accent-200 font-semibold text-sm transition-colors"
               >
                 {joining ? '합류 중...' : '합류'}
               </button>
             </div>
           </div>
           {joinError && <p className="text-xs text-red-400 mt-2">{joinError}</p>}
-          <p className="text-xs text-stone-400 dark:text-stone-500 mt-2">합류하면 현재 내 가족에서 나가고 새 가족으로 이동합니다</p>
+          <p className="text-xs text-stone-600 dark:text-stone-400 mt-2">합류하면 현재 내 가족에서 나가고 새 가족으로 이동합니다</p>
         </div>
       </div>
     )
@@ -695,7 +698,7 @@ export function SettingsTab({ onFamilyJoined, preferences, updatePreferences, us
         <SubHeader title="캘린더" onBack={() => setView('main')} />
 
         <div className="rounded-2xl bg-white dark:bg-stone-900 border border-stone-100 dark:border-stone-800 p-4 mb-4">
-          <p className="text-xs font-semibold text-stone-400 dark:text-stone-500 uppercase tracking-wide mb-3">캘린더 표시</p>
+          <p className="text-xs font-semibold text-stone-600 dark:text-stone-400 uppercase tracking-wide mb-3">캘린더 표시</p>
           <div className="flex items-center justify-between py-2">
             <span className="text-sm text-stone-700 dark:text-stone-300">음력</span>
             <button
@@ -716,8 +719,8 @@ export function SettingsTab({ onFamilyJoined, preferences, updatePreferences, us
         </div>
 
         <div className="rounded-2xl bg-white dark:bg-stone-900 border border-stone-100 dark:border-stone-800 p-4 mb-4">
-          <p className="text-xs font-semibold text-stone-400 dark:text-stone-500 uppercase tracking-wide mb-3">휴일 표시</p>
-          <p className="text-xs text-stone-400 dark:text-stone-500 mb-3">캘린더에 표시할 나라의 공휴일을 선택하세요</p>
+          <p className="text-xs font-semibold text-stone-600 dark:text-stone-400 uppercase tracking-wide mb-3">휴일 표시</p>
+          <p className="text-xs text-stone-600 dark:text-stone-400 mb-3">캘린더에 표시할 나라의 공휴일을 선택하세요</p>
           <div className="space-y-2">
             {SUPPORTED_HOLIDAY_COUNTRIES.map(({ code, label }) => {
               const selected = preferences?.holiday_countries?.includes(code) ?? false
@@ -761,7 +764,7 @@ export function SettingsTab({ onFamilyJoined, preferences, updatePreferences, us
 
         {notifPermission !== 'unsupported' && (
           <div className="rounded-2xl bg-white dark:bg-stone-900 border border-stone-100 dark:border-stone-800 p-4 mb-4">
-            <p className="text-xs font-semibold text-stone-400 dark:text-stone-500 uppercase tracking-wide mb-3">알림</p>
+            <p className="text-xs font-semibold text-stone-600 dark:text-stone-400 uppercase tracking-wide mb-3">알림</p>
             {notifPermission === 'granted' && (
               <div className="space-y-3">
                 <div className="flex items-center gap-2 text-sm text-stone-600 dark:text-stone-400">
@@ -788,11 +791,11 @@ export function SettingsTab({ onFamilyJoined, preferences, updatePreferences, us
             )}
             {notifPermission === 'denied' && (
               <div className="space-y-2">
-                <div className="flex items-center gap-2 text-sm text-stone-500 dark:text-stone-400">
+                <div className="flex items-center gap-2 text-sm text-stone-600 dark:text-stone-400">
                   <BellOff size={15} />
                   알림이 차단되어 있습니다
                 </div>
-                <p className="text-xs text-stone-400 dark:text-stone-500">
+                <p className="text-xs text-stone-600 dark:text-stone-400">
                   브라우저 설정에서 이 사이트의 알림 권한을 허용으로 변경해주세요
                 </p>
               </div>
@@ -801,7 +804,7 @@ export function SettingsTab({ onFamilyJoined, preferences, updatePreferences, us
               <button
                 onClick={handleEnableNotifications}
                 disabled={enablingNotif}
-                className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-accent-400 hover:bg-accent-500 disabled:opacity-50 text-white font-semibold text-sm transition-colors"
+                className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-accent-700 hover:bg-accent-700/95 disabled:opacity-50 text-white dark:bg-accent-300 dark:text-stone-950 dark:hover:bg-accent-200 font-semibold text-sm transition-colors"
               >
                 <Bell size={15} />
                 {enablingNotif ? '설정 중...' : '알림 허용하기'}
@@ -811,7 +814,7 @@ export function SettingsTab({ onFamilyJoined, preferences, updatePreferences, us
         )}
 
         <div className="rounded-2xl bg-white dark:bg-stone-900 border border-stone-100 dark:border-stone-800 p-4 mb-4">
-          <p className="text-xs font-semibold text-stone-400 dark:text-stone-500 uppercase tracking-wide mb-3">화면 테마</p>
+          <p className="text-xs font-semibold text-stone-600 dark:text-stone-400 uppercase tracking-wide mb-3">화면 테마</p>
           <div role="group" aria-label="화면 테마" className="grid grid-cols-3 gap-2">
             {DISPLAY_THEMES.map(({ key, label, icon: Icon }) => {
               const selected = theme === key
@@ -821,13 +824,9 @@ export function SettingsTab({ onFamilyJoined, preferences, updatePreferences, us
                   type="button"
                   aria-pressed={selected}
                   onClick={() => setTheme(key)}
-                  className={`flex min-h-[72px] flex-col items-center justify-center gap-1.5 rounded-xl border text-xs font-semibold transition-colors ${
-                    selected
-                      ? 'border-accent-400 bg-accent-50 text-accent-700 dark:bg-accent-950/50 dark:text-accent-300'
-                      : 'border-stone-200 text-stone-500 hover:bg-stone-50 dark:border-stone-700 dark:text-stone-400 dark:hover:bg-stone-800'
-                  }`}
+                  className={themeOptionClasses}
                 >
-                  <Icon size={20} />
+                  <Icon size={20} aria-hidden="true" />
                   {label}
                 </button>
               )
@@ -836,34 +835,32 @@ export function SettingsTab({ onFamilyJoined, preferences, updatePreferences, us
         </div>
 
         <div className="rounded-2xl bg-white dark:bg-stone-900 border border-stone-100 dark:border-stone-800 p-4 mb-4">
-          <p className="text-xs font-semibold text-stone-400 dark:text-stone-500 uppercase tracking-wide mb-3">테마 색상</p>
-          <div className="grid grid-cols-3 gap-2">
+          <p className="text-xs font-semibold text-stone-600 dark:text-stone-400 uppercase tracking-wide mb-3">테마 색상</p>
+          <div role="group" aria-label="테마 색상" className="grid grid-cols-3 gap-2">
             {APP_THEMES.map(({ key, label, color }) => {
               const selected = (preferences?.app_theme ?? DEFAULT_THEME) === key
               return (
                 <button
                   key={key}
+                  type="button"
+                  aria-pressed={selected}
                   onClick={() => updatePreferences({ app_theme: key })}
-                  className={`flex flex-col items-center gap-2 py-3 px-2 rounded-xl border transition-all ${
-                    selected
-                      ? 'border-stone-400 bg-stone-50 dark:bg-stone-800'
-                      : 'border-stone-100 dark:border-stone-800 hover:bg-stone-50 dark:hover:bg-stone-800/60'
-                  }`}
+                  className={themeOptionClasses}
                 >
                   <span
-                    className="w-8 h-8 rounded-full flex items-center justify-center shadow-sm"
+                    className="flex h-8 w-8 items-center justify-center rounded-full"
                     style={{ backgroundColor: color }}
                   >
-                    {selected && <Check size={14} strokeWidth={3} className="text-white" />}
+                    {selected && <Check size={16} strokeWidth={2.5} className="text-stone-950" aria-hidden="true" />}
                   </span>
-                  <span className="text-xs text-stone-600 dark:text-stone-400 font-medium">{label}</span>
+                  {label}
                 </button>
               )
             })}
           </div>
         </div>
 
-        <p className="text-center text-xs text-stone-400 dark:text-stone-500">
+        <p className="text-center text-xs text-stone-600 dark:text-stone-400">
           버전 {packageInfo.version}
         </p>
       </div>
@@ -909,14 +906,14 @@ export function SettingsTab({ onFamilyJoined, preferences, updatePreferences, us
       <div className="mt-5 flex items-center gap-3 border-b border-stone-200 pb-5 dark:border-stone-800">
         <div
           aria-hidden="true"
-          className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-accent-100 text-lg font-bold text-accent-600 dark:bg-accent-950/50 dark:text-accent-300"
+          className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-accent-100 text-lg font-bold text-accent-700 dark:bg-accent-950/50 dark:text-accent-300"
         >
           {profileInitial}
         </div>
         <div className="min-w-0">
           <p className="truncate text-base font-semibold text-stone-800 dark:text-stone-100">{profileName}</p>
           {user?.email && (
-            <p className="mt-0.5 truncate text-xs text-stone-500 dark:text-stone-400">{user.email}</p>
+            <p className="mt-0.5 truncate text-xs text-stone-600 dark:text-stone-400">{user.email}</p>
           )}
         </div>
       </div>
@@ -926,7 +923,7 @@ export function SettingsTab({ onFamilyJoined, preferences, updatePreferences, us
           <section key={section.id} aria-labelledby={`settings-${section.id}`}>
             <h2
               id={`settings-${section.id}`}
-              className="mb-2 px-1 text-xs font-semibold text-stone-500 dark:text-stone-400"
+              className="mb-2 px-1 text-xs font-semibold text-stone-600 dark:text-stone-400"
             >
               {section.label}
             </h2>
@@ -935,18 +932,18 @@ export function SettingsTab({ onFamilyJoined, preferences, updatePreferences, us
                 <button
                   key={target}
                   onClick={() => setView(target)}
-                  className={`flex min-h-[72px] w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-stone-50 active:bg-stone-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-300 dark:hover:bg-stone-800/70 dark:active:bg-stone-800 ${
+                  className={`flex min-h-[72px] w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-stone-50 active:bg-stone-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-700 dark:focus-visible:ring-accent-300 dark:hover:bg-stone-800/70 dark:active:bg-stone-800 ${
                     index < section.items.length - 1 ? 'border-b border-stone-100 dark:border-stone-800' : ''
                   }`}
                 >
-                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-accent-50 text-accent-500 dark:bg-accent-950/40 dark:text-accent-300">
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-accent-50 text-accent-700 dark:bg-accent-950/40 dark:text-accent-300">
                     <Icon size={19} strokeWidth={1.9} aria-hidden="true" />
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="block text-[15px] font-semibold text-stone-800 dark:text-stone-100">{label}</span>
-                    <span className="mt-0.5 block truncate text-xs leading-5 text-stone-500 dark:text-stone-400">{subtitle}</span>
+                    <span className="mt-0.5 block truncate text-xs leading-5 text-stone-600 dark:text-stone-400">{subtitle}</span>
                   </span>
-                  <ChevronRight size={18} strokeWidth={1.8} className="shrink-0 text-stone-400 dark:text-stone-500" aria-hidden="true" />
+                  <ChevronRight size={18} strokeWidth={1.8} className="shrink-0 text-stone-600 dark:text-stone-400" aria-hidden="true" />
                 </button>
               ))}
             </div>

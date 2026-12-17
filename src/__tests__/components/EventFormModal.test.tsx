@@ -81,12 +81,12 @@ describe('EventFormModal', () => {
     expect(sheet).toHaveStyle({ paddingTop: 'env(safe-area-inset-top, 0px)' })
   })
 
-  it('데스크톱에서는 시트가 더 넓고 높게 렌더링된다', () => {
+  it('데스크톱에서는 입력창 너비를 640px로 제한한다', () => {
     const { container } = render(<EventFormModal {...defaultProps} />)
     const sheet = container.querySelector('.h-dvh') as HTMLElement
 
-    expect(sheet).toHaveClass('sm:h-[min(960px,calc(100dvh-24px))]')
-    expect(sheet).toHaveClass('sm:w-[min(1200px,calc(100vw-32px))]')
+    expect(sheet).toHaveClass('sm:max-w-[640px]')
+    expect(sheet).toHaveAccessibleName('일정 추가')
   })
 
   it('종일 모드에서 날짜 input만 렌더링된다', () => {
@@ -463,6 +463,89 @@ describe('EventFormModal', () => {
       jest.advanceTimersByTime(300)
     })
     expect(defaultProps.onClose).toHaveBeenCalled()
+  })
+
+  it('작성 중인 내용을 보호하고 확인창에서 Escape로 돌아간 후에만 명시적으로 버린다', () => {
+    render(<EventFormModal {...defaultProps} />)
+    const title = screen.getByPlaceholderText('제목')
+    fireEvent.change(title, { target: { value: '병원 진료' } })
+    fireEvent.keyDown(title, { key: 'Escape' })
+    const prompt = screen.getByRole('alertdialog', { name: '작성을 취소할까요?' })
+    expect(within(prompt).getByText('계속 작성')).toHaveFocus()
+    fireEvent.keyDown(prompt, { key: 'Escape' })
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(title).toHaveFocus()
+    expect(title).toHaveValue('병원 진료')
+    fireEvent.click(screen.getByRole('button', { name: '닫기' }))
+    fireEvent.click(screen.getByText('계속 작성'))
+    expect(title).toHaveValue('병원 진료')
+    expect(defaultProps.onClose).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '닫기' }))
+    fireEvent.click(screen.getByText('작성 취소'))
+    act(() => { jest.advanceTimersByTime(300) })
+    expect(defaultProps.onClose).toHaveBeenCalledTimes(1)
+    expect(defaultProps.onSave).not.toHaveBeenCalled()
+  })
+
+  it('수정한 값을 원래대로 되돌리면 경고 없이 닫는다', () => {
+    render(<EventFormModal {...defaultProps} initial={appointment} initialReminderMinutes={[60, 10]} />)
+    const title = screen.getByPlaceholderText('제목')
+    fireEvent.change(title, { target: { value: '치과' } })
+    fireEvent.click(screen.getByRole('button', { name: '닫기' }))
+    expect(screen.getByRole('alertdialog', { name: '수정 사항을 버릴까요?' })).toBeVisible()
+    fireEvent.click(screen.getByText('계속 수정'))
+    fireEvent.change(title, { target: { value: appointment.title } })
+    fireEvent.click(screen.getByRole('button', { name: '1시간 전 삭제' }))
+    fireEvent.click(screen.getByRole('button', { name: '1시간 전 추가' }))
+    fireEvent.click(screen.getByRole('button', { name: '닫기' }))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    act(() => { jest.advanceTimersByTime(300) })
+    expect(defaultProps.onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    ['종일', () => fireEvent.click(screen.getByRole('button', { name: '종일' }))],
+    ['시작일', () => fireEvent.change(screen.getByLabelText(/^시작 날짜/), { target: { value: '2027-05-20' } })],
+    ['알람', () => fireEvent.click(screen.getByRole('button', { name: '1주 전 추가' }))],
+    ['메모', () => fireEvent.change(screen.getByPlaceholderText('메모 (선택)'), { target: { value: '진료 카드' } })],
+    ['캘린더', () => fireEvent.click(screen.getByText('개인'))],
+    ['라벨', () => { fireEvent.click(screen.getByText('라벨')); fireEvent.click(screen.getByTitle('파란색')) }],
+    ['반복', () => { fireEvent.click(screen.getByText('안 함')); fireEvent.click(screen.getByText('매주')) }],
+  ] as const)('제목 없이 %s만 변경해도 닫기 전에 확인한다', (_, change) => {
+    render(<EventFormModal {...defaultProps} calendars={multipleCalendars} initialDate={new Date(2027, 3, 1)} />)
+    change()
+    fireEvent.click(screen.getByRole('button', { name: '닫기' }))
+    expect(screen.getByRole('alertdialog')).toBeVisible()
+    expect(defaultProps.onClose).not.toHaveBeenCalled()
+  })
+
+  it('반복 설정의 Escape는 일정 폼을 닫지 않는다', () => {
+    render(<EventFormModal {...defaultProps} />)
+    fireEvent.change(screen.getByPlaceholderText('제목'), { target: { value: '회의' } })
+    fireEvent.click(screen.getByText('안 함'))
+    fireEvent.keyDown(screen.getByRole('dialog', { name: '반복 선택' }), { key: 'Escape' })
+    expect(screen.queryByRole('dialog', { name: '반복 선택' })).toBeNull()
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(screen.getByPlaceholderText('제목')).toHaveValue('회의')
+  })
+
+  it('저장에 실패한 내용도 닫기 전에 확인하고 재시도 성공 시 바로 닫는다', async () => {
+    const onSave = jest.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(undefined)
+    const error = jest.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      render(<EventFormModal {...defaultProps} onSave={onSave} />)
+      fireEvent.change(screen.getByPlaceholderText('제목'), { target: { value: '진료' } })
+      await act(async () => { fireEvent.click(screen.getByText('저장')) })
+      expect(screen.getByRole('alert')).toHaveTextContent('저장에 실패')
+      fireEvent.click(screen.getByRole('button', { name: '닫기' }))
+      fireEvent.click(screen.getByText('계속 작성'))
+      expect(screen.getByPlaceholderText('제목')).toHaveValue('진료')
+      await act(async () => { fireEvent.click(screen.getByText('저장')) })
+      expect(defaultProps.onClose).toHaveBeenCalledTimes(1)
+      expect(screen.queryByRole('alertdialog')).toBeNull()
+    } finally {
+      error.mockRestore()
+    }
   })
 
   it('initial event가 있을 때 편집 타이틀이 표시된다', () => {

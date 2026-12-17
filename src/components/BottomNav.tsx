@@ -21,7 +21,7 @@ export function BottomNav({ activeTab, onTabChange }: Props) {
   const tabMode = !!onTabChange
 
   return (
-    <nav className="shrink-0 bg-white dark:bg-stone-950 border-t border-stone-100 dark:border-stone-800">
+    <nav aria-label="주 메뉴" className="shrink-0 bg-white dark:bg-stone-950 border-t border-stone-100 dark:border-stone-800">
       <div className="max-w-lg mx-auto flex">
         {navItems.map(({ href, icon: Icon, label }) => {
           const tabId = href.slice(1) // '/calendar' → 'calendar'
@@ -30,12 +30,14 @@ export function BottomNav({ activeTab, onTabChange }: Props) {
             : pathname.startsWith(href)
           const className = `flex-1 flex flex-col items-center gap-1 py-2.5 text-xs font-medium transition-colors ${
             active
-              ? 'text-accent-500'
-              : 'text-stone-400 dark:text-stone-500 hover:text-stone-600 dark:hover:text-stone-300'
+              ? 'font-semibold text-accent-700 dark:text-accent-300'
+              : 'text-stone-600 dark:text-stone-400 hover:text-stone-800 dark:hover:text-stone-200'
           }`
           return tabMode ? (
             <button
               key={href}
+              type="button"
+              aria-current={active ? 'page' : undefined}
               onClick={() => onTabChange(tabId as Tab)}
               className={className}
             >
@@ -43,7 +45,7 @@ export function BottomNav({ activeTab, onTabChange }: Props) {
               {label}
             </button>
           ) : (
-            <Link key={href} href={href} className={className}>
+            <Link key={href} href={href} className={className} aria-current={active ? 'page' : undefined}>
               <Icon size={22} strokeWidth={active ? 2.5 : 1.8} />
               {label}
             </Link>
