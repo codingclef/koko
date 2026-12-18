@@ -18,6 +18,84 @@ const EXPECTED = {
 
 const hash = text => createHash('sha256').update(text).digest('hex')
 const log = (stage, detail) => console.log(JSON.stringify({ stage, detail }))
+// Provider, Playwright, SQL, CDP, and parse failures can contain real response
+// snippets. Only errors minted here may contribute a fixed code or label.
+const PUBLIC_FAILURE_LABELS=Object.freeze({
+  UNEXPECTED_FIXTURE_ERROR:'unexpected synthetic fixture error',
+  FIXTURE_GATE_TIMEOUT:'synthetic fixture gate timed out',
+  ROOM_JOIN_TIMEOUT:'mounted app item broadcast subscription timed out',
+  OWNER_RPC_TIMEOUT:'owner matching exact successful RPC timed out',
+  OWNER_REFRESH_TIMEOUT:'owner fresh outbound refresh after successful save timed out',
+  PEER_FENCE_TIMEOUT:'matching broker refresh reached peer network fence timed out',
+  PEER_WIRE_TIMEOUT:'peer genuine incoming wire refresh timed out',
+  PEER_HTTP_TIMEOUT:'peer exact-list HTTP reread after releasing its held refresh timed out',
+  PEER_STALE_READ_TIMEOUT:'earlier peer reads settled timed out',
+  PEER_CDP_READ_UNAVAILABLE:'peer CDP response body could not be read',
+  PEER_BODY_ENCODING_INVALID:'peer response body encoding was invalid',
+  PEER_BODY_LENGTH_INVALID:'peer response body size was invalid',
+  PEER_BODY_JSON_INVALID:'peer response body was not valid JSON',
+  PEER_BODY_SHAPE_INVALID:'peer response body was not a valid row array',
+  OWNER_RPC_NOT_EXACTLY_ONE:'expected exactly one owner reminder RPC',
+  OWNER_REFRESH_NOT_EXACTLY_ONE:'expected one exact owner refresh',
+  PEER_FENCE_NOT_EXACTLY_ONE:'peer received more than one matching refresh',
+  PEER_VISIBLE_BEFORE_RELEASE:'peer showed mutation before receipt of its refresh',
+  EARLY_PEER_READ_WITH_ROW:'an earlier peer read already contained the synthetic item',
+  PEER_CLOCK_ORDER_INVALID:'browser release clock preceded its wire receipt',
+  BROWSER_READ_SCOPE_AMBIGUOUS:'ambiguous paired write or browser reread',
+  DUPLICATE_BROADCAST_OBSERVED:'unexpected duplicate refresh in exercised window',
+  PUBLICATION_INVENTORY_INVALID:'unexpected old/new relation publication inventory',
+  PUBLICATION_MEMBERSHIP_CHANGED:'Realtime publication membership or relation identity changed',
+})
+const TYPED_FAILURES=new WeakMap()
+function proofFault(code) {
+  const key=Object.hasOwn(PUBLIC_FAILURE_LABELS,code)?code:'UNEXPECTED_FIXTURE_ERROR'
+  const e=new Error(PUBLIC_FAILURE_LABELS[key])
+  TYPED_FAILURES.set(e,key)
+  return e
+}
+const TIMER_GATE_KINDS=new Map([
+  ['mounted app item broadcast subscription','ROOM_JOIN_TIMEOUT'],
+  ['owner matching exact successful RPC','OWNER_RPC_TIMEOUT'],
+  ['owner fresh outbound refresh after successful save','OWNER_REFRESH_TIMEOUT'],
+  ['matching broker refresh reached peer network fence','PEER_FENCE_TIMEOUT'],
+  ['peer genuine incoming wire refresh','PEER_WIRE_TIMEOUT'],
+  ['peer exact-list HTTP reread after releasing its held refresh','PEER_HTTP_TIMEOUT'],
+  ['earlier peer reads settled','PEER_STALE_READ_TIMEOUT'],
+])
+const timeoutFault=name=>proofFault(TIMER_GATE_KINDS.get(name)??'FIXTURE_GATE_TIMEOUT')
+function proofDemand(condition,code) { if(!condition)throw proofFault(code) }
+function publicFailureRecord(error) {
+  const kind=TYPED_FAILURES.get(error)??'UNEXPECTED_FIXTURE_ERROR'
+  return {stage:'public rehearsal stopped',kind,message:PUBLIC_FAILURE_LABELS[kind]}
+}
+function reportPublicFailure(error) {
+  console.error(JSON.stringify(publicFailureRecord(error)))
+}
+function decodeExactPeerRows(body) {
+  if(!body||typeof body.body!=='string'||typeof body.base64Encoded!=='boolean')throw proofFault('PEER_BODY_ENCODING_INVALID')
+  const wire=body.body
+  if(wire.length<1||wire.length>1048576)throw proofFault('PEER_BODY_LENGTH_INVALID')
+  let raw=wire
+  if(body.base64Encoded){
+    if(!/^[a-z0-9+/]+={0,2}$/i.test(wire))throw proofFault('PEER_BODY_ENCODING_INVALID')
+    const bytes=Buffer.from(wire,'base64')
+    if(bytes.toString('base64')!==wire)throw proofFault('PEER_BODY_ENCODING_INVALID')
+    raw=bytes.toString('utf8')
+  }
+  let rows
+  try { rows=JSON.parse(raw) } catch { throw proofFault('PEER_BODY_JSON_INVALID') }
+  if(!Array.isArray(rows)||!rows.every(x=>x&&typeof x==='object'&&!Array.isArray(x)&&uuid(x.id)&&uuid(x.list_id)&&typeof x.name==='string')){
+    throw proofFault('PEER_BODY_SHAPE_INVALID')
+  }
+  return rows
+}
+async function readExactPeerRows(cdp,requestId) {
+  let body
+  try {body=await cdp.send('Network.getResponseBody',{requestId})}
+  catch {throw proofFault('PEER_CDP_READ_UNAVAILABLE')}
+  return decodeExactPeerRows(body)
+}
+
 const uuid = s => typeof s === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(s)
 const mail = s => typeof s === 'string' && /^[a-z0-9._+-]+@example\.invalid$/i.test(s)
 function demand(condition, message) { assert.ok(condition, message) }
@@ -31,7 +109,7 @@ function loopback(raw, protocols=['http:']) {
 }
 function timebox(promise, ms, phase) {
   let id
-  const abort = new Promise((_,reject)=>{ id=setTimeout(()=>reject(Error(phase+' timed out')),ms) })
+  const abort = new Promise((_,reject)=>{ id=setTimeout(()=>reject(timeoutFault(phase)),ms) })
   return Promise.race([promise,abort]).finally(()=>clearTimeout(id))
 }
 async function poll(task, { time=7000, gap=125, name='poll' }={}) {
@@ -41,7 +119,7 @@ async function poll(task, { time=7000, gap=125, name='poll' }={}) {
     if(r) return r
     if(performance.now()<until) await wait(gap)
   } while (performance.now()<until)
-  throw Error(name+' timed out')
+  throw timeoutFault(name)
 }
 async function bind(server) {
   await new Promise((ok,no)=>{server.once('error',no);server.listen(0,'127.0.0.1',ok)})
@@ -154,20 +232,43 @@ async function phaseReady(clients,prefix,absent,listId) {
     return live.ok&&live.value&&!dead.ok&&['PGRST205','42P01','PGRST200'].includes(dead.code)?live.value:false
   },{name:'PostgREST schema cache transition '+prefix,time:12000})
 }
-async function watch(client, table, listId) {
+async function observeAuxiliaryCdc(client, table, listId) {
   const events=[]
   const channel=client.channel('koko-rehearsal-'+randomUUID())
-    .on('postgres_changes',{event:'INSERT',schema:'public',table,filter:'list_id=eq.'+listId},payload=>events.push(payload))
+    .on('postgres_changes',{event:'INSERT',schema:'public',table,filter:'list_id=eq.'+listId},payload=>{if(events.length<64)events.push(payload)})
   try {
     await timebox(new Promise((ok,no)=>channel.subscribe(status=>{
       if(status==='SUBSCRIBED')ok()
-      if(['TIMED_OUT','CHANNEL_ERROR','CLOSED'].includes(status))no(Error('table Realtime '+status))
-    })),6000,'table subscribe '+table)
+      if(['TIMED_OUT','CHANNEL_ERROR','CLOSED'].includes(status))no(Error('auxiliary CDC unavailable'))
+    })),5500,'optional table subscription')
     return {
-      waitFor: id=>poll(()=>events.find(e=>e.new?.id===id&&e.table===table),{name:'published INSERT '+table,time:8000}),
-      done:()=>client.removeChannel(channel),
+      subscription:'confirmed',
+      async result(id){
+        try {
+          await poll(()=>events.find(e=>e.new?.id===id&&e.table===table),{name:'optional table WAL event',time:2500})
+          return 'event-observed'
+        }catch{return 'subscription-confirmed-event-not-observed'}
+      },
+      close:()=>client.removeChannel(channel),
     }
-  } catch(e) {await client.removeChannel(channel);throw e}
+  } catch {
+    await client.removeChannel(channel).catch(()=>{})
+    return {subscription:'unavailable',result:async()=> 'subscription-unavailable',close:async()=>{}}
+  }
+}
+async function publicationIdentity(db,prefix,absent,expected) {
+  demand(['shopping','reminder'].includes(prefix)&&['shopping','reminder'].includes(absent)&&prefix!==absent,'unsupported publication phase')
+  const { rows }=await db.query(
+    "select c.oid::text as oid, c.relname, exists (select from pg_publication_tables p where p.pubname='supabase_realtime' and p.schemaname='public' and p.tablename=c.relname) as published from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname='public' and c.relname=any($1::text[])",
+    [[prefix+'_lists',prefix+'_items',absent+'_lists',absent+'_items']])
+  proofDemand(rows.length===2,'PUBLICATION_INVENTORY_INVALID')
+  const identity={}
+  for(const key of ['lists','items']){
+    const a=rows.find(x=>x.relname===prefix+'_'+key)
+    proofDemand(a?.published&&(!expected||a.oid===expected[key]),'PUBLICATION_MEMBERSHIP_CHANGED')
+    identity[key]=a.oid
+  }
+  return identity
 }
 async function verifyDbGate(db,cfg) {
   demand(uuid(cfg.runId) && typeof cfg.database?.name==='string' && cfg.database.name==='postgres', 'invalid fixture marker configuration')
@@ -193,16 +294,76 @@ function phoenixFrame(frame) {
   }catch{}
   return null
 }
+function exactRefreshFrame(frame) {
+  try {
+    const empty = p => !!p && typeof p==='object' && !Array.isArray(p) && Object.keys(p).length===0
+    if (frame.opcode===1) {
+      const a=JSON.parse(frame.payloadData)
+      const m=Array.isArray(a)?{join:a[0],ref:a[1],topic:a[2],event:a[3],payload:a[4]}:
+        {join:a.join_ref,ref:a.ref,topic:a.topic,event:a.event,payload:a.payload}
+      if(m.event==='broadcast'&&m.payload?.event==='refresh'&&empty(m.payload.payload))return {wire:'text',topic:m.topic,join:m.join,ref:m.ref}
+      return null
+    }
+    if(frame.opcode!==2||typeof frame.payloadData!=='string'||frame.payloadData.length>1920)return null
+    const b=Buffer.from(frame.payloadData,'base64')
+    if(b.length<5)return null
+    const kind=b[0], push=kind===3
+    if(!push&&kind!==4)return null
+    const h=push?7:5
+    if(b.length<h)return null
+    const lengths=push?Array.from(b.subarray(1,6)):[0,0,...b.subarray(1,4)]
+    const [j,r,t,e,meta]=lengths
+    const offset=h+j+r+t+e+meta
+    if(offset>=b.length||b[h-1]!==1)return null
+    let cursor=h
+    const take=n=>{const v=b.subarray(cursor,cursor+n).toString('utf8');cursor+=n;return v}
+    const join=take(j), ref=take(r), topic=take(t), event=take(e)
+    if(event!=='refresh'||!empty(JSON.parse(b.subarray(offset).toString('utf8'))))return null
+    return {wire:push?'push':'delivery',topic,join,ref}
+  } catch {return null}
+}
+function routeFrame(message) {
+  return typeof message==='string'?{opcode:1,payloadData:message}:
+    {opcode:2,payloadData:Buffer.from(message).toString('base64')}
+}
+function createPeerRefreshFence() {
+  let current
+  const attach=(browser,upstream)=>upstream.onMessage(value=>{
+    const m=exactRefreshFrame(routeFrame(value))
+    if(current && !current.released && m?.topic===current.topic && m.wire!=='push') {
+      current.received++
+      if(current.received===1)current.forward=()=>browser.send(value)
+      return
+    }
+    browser.send(value)
+  })
+  function arm(topic) {
+    demand(!current,'peer refresh fence already armed')
+    const state={topic,received:0,released:false}
+    current=state
+    return {
+      count:()=>state.received,
+      release:()=>{
+        demand(current===state&&!state.released&&state.received===1&&state.forward,'expected one exact refresh to release')
+        state.released=true
+        state.forward()
+      },
+      close:()=>{if(current===state)current=undefined},
+    }
+  }
+  return {attach,arm}
+}
 const normalRef = value => typeof value==='string' && /^[0-9]{1,24}$/.test(value) ? value : null
 function createDetailJoinWitness(api) {
   let activeDocument
-  let serial=0
+  let serial=0, broadcastSerial=0
+  const refreshes=[]
   let unscoped=false
   const sockets=new Map(), answers=new Map()
   const counts={documents:0,routeChanges:0,opened:0,closed:0,offScope:0,joins:0,acks:0,wrongTopic:0,wrongJoinRef:0,unmatched:0,rejected:0,oldDocument:0}
   const belongs=topic=>typeof topic==='string'&&topic.startsWith('realtime:list_items_')&&uuid(topic.slice('realtime:list_items_'.length))
   const mainDocument=id=>{
-    if(typeof id==='string'&&id&&id!==activeDocument){activeDocument=id;answers.clear();counts.documents++}
+    if(typeof id==='string'&&id&&id!==activeDocument){activeDocument=id;answers.clear();refreshes.splice(0);counts.documents++}
   }
   const routeChange=()=>{counts.routeChanges++}
   const rejectScope=()=>{unscoped=true;counts.offScope++}
@@ -220,9 +381,20 @@ function createDetailJoinWitness(api) {
       for(const perSocket of answers.values())perSocket.delete(id)
     }
   }
-  function track(id,frame,direction) {
+  function track(id,frame,direction,timestamp) {
     const socket=sockets.get(id)
     if(!socket)return
+    const refresh=exactRefreshFrame(frame)
+    if(refresh&&belongs(refresh.topic)&&socket.document===activeDocument&&Number.isFinite(timestamp)){
+      const joined=answers.get(refresh.topic)?.get(id)
+      const directionOK=direction==='send'
+        ? (refresh.wire==='push'||refresh.wire==='text')&&joined&&normalRef(refresh.join)===joined.join&&!!normalRef(refresh.ref)
+        : (refresh.wire==='delivery'||refresh.wire==='text')&&joined
+      if(directionOK){
+        refreshes.push({id,topic:refresh.topic,document:activeDocument,direction,timestamp,serial:++broadcastSerial})
+        if(refreshes.length>64)refreshes.shift()
+      }
+    }
     const m=phoenixFrame(frame)
     if(!m)return
     if(socket.document!==activeDocument){
@@ -246,10 +418,10 @@ function createDetailJoinWitness(api) {
     let perSocket=answers.get(m.topic)
     if(!perSocket){perSocket=new Map();answers.set(m.topic,perSocket)}
     const prior=perSocket.get(id)
-    if(!prior||prior.number<p.number)perSocket.set(id,{document:activeDocument,number:p.number})
+    if(!prior||prior.number<p.number)perSocket.set(id,{document:activeDocument,number:p.number,join:p.join})
     counts.acks++
   }
-  const checkpoint=()=>({document:activeDocument,serial})
+  const checkpoint=()=>({document:activeDocument,serial,broadcastSerial})
   const accepted=(id,floor)=>{
     if(unscoped||!floor?.document||activeDocument!==floor.document)return false
     const perSocket=answers.get(detailTopic(id))
@@ -257,8 +429,10 @@ function createDetailJoinWitness(api) {
     for(const [socket,a] of perSocket)if(a.document===floor.document&&sockets.has(socket)&&a.number>floor.serial)return true
     return false
   }
+  const observedRefresh=(listId,floor,direction)=>unscoped||floor.document!==activeDocument?[]:
+    refreshes.filter(x=>x.document===activeDocument&&x.serial>floor.broadcastSerial&&x.topic===detailTopic(listId)&&x.direction===direction&&sockets.has(x.id))
   const trace=()=>({...counts,scopeClean:!unscoped})
-  return {mainDocument,routeChange,rejectScope,opened,closed,track,checkpoint,accepted,trace}
+  return {mainDocument,routeChange,rejectScope,opened,closed,track,checkpoint,accepted,observedRefresh,trace}
 }
 async function connectDetailJoinWitness(ctx,page,api) {
   const cdp=await ctx.newCDPSession(page)
@@ -274,15 +448,54 @@ async function connectDetailJoinWitness(ctx,page,api) {
   page.on('worker',()=>witness.rejectScope())
   cdp.on('Network.webSocketCreated',({requestId,url})=>witness.opened(requestId,url))
   cdp.on('Network.webSocketClosed',({requestId})=>witness.closed(requestId))
-  cdp.on('Network.webSocketFrameSent',({requestId,response})=>witness.track(requestId,response,'send'))
-  cdp.on('Network.webSocketFrameReceived',({requestId,response})=>witness.track(requestId,response,'receive'))
+  cdp.on('Network.webSocketFrameSent',({requestId,response,timestamp})=>witness.track(requestId,response,'send',timestamp))
+  cdp.on('Network.webSocketFrameReceived',({requestId,response,timestamp})=>witness.track(requestId,response,'receive',timestamp))
+  const requests=new Set()
+  cdp.on('Network.requestWillBeSent',e=>{for(const t of requests)t.request(e)})
+  cdp.on('Network.responseReceived',e=>{for(const t of requests)t.response(e)})
+  cdp.on('Network.loadingFinished',({requestId})=>{for(const t of requests)t.finish(requestId)})
+  cdp.on('Network.loadingFailed',({requestId})=>{for(const t of requests)t.finish(requestId)})
   await cdp.send('Page.enable')
   const {frameTree}=await cdp.send('Page.getFrameTree')
   topFrame=frameTree.frame.id
   witness.mainDocument(frameTree.frame.loaderId)
   if((frameTree.childFrames?.length??0)>0 || page.workers().length>0)witness.rejectScope()
-  await cdp.send('Network.enable')
-  return witness
+  await cdp.send('Network.enable',{maxPostDataSize:4096})
+  await cdp.send('Performance.enable')
+  async function monotonicTimestamp() {
+    const {metrics}=await cdp.send('Performance.getMetrics')
+    const value=metrics.find(m=>m.name==='Timestamp')?.value
+    demand(Number.isFinite(value),'missing browser monotonic clock')
+    return value
+  }
+  function requestProbe(floor,match,eligible=()=>true) {
+    const found=new Map()
+    let overflow=false
+    const listener={
+      request({requestId,loaderId,request,timestamp,redirectResponse}){
+        if(loaderId!==floor.document||!match(request))return
+        if(redirectResponse||found.has(requestId)||found.size>=32){overflow=true;return}
+        found.set(requestId,{id:requestId,start:timestamp,eligible:eligible(request)})
+      },
+      response({requestId,timestamp,response}){
+        const hit=found.get(requestId)
+        if(hit){hit.reply=timestamp;hit.status=response.status;hit.cached=!!(response.fromDiskCache||response.fromServiceWorker)}
+      },
+      finish(id){const hit=found.get(id);if(hit)hit.finished=true},
+    }
+    requests.add(listener)
+    return {
+      entries:()=>[...found.values()],
+      overflow:()=>overflow,
+      async includes(entry,item){
+        if(!entry.finished||entry.status!==200||entry.cached)return false
+        const rows=await readExactPeerRows(cdp,entry.id)
+        return rows.some(x=>x.id===item.id&&x.list_id===item.list_id&&x.name===item.name)
+      },
+      close:()=>requests.delete(listener),
+    }
+  }
+  return {...witness,requestProbe,monotonicTimestamp}
 }
 async function sessionContext(browser,app,api,storageKey,session,role) {
   const ctx=await browser.newContext({
@@ -297,10 +510,13 @@ async function sessionContext(browser,app,api,storageKey,session,role) {
     return [app,api].includes(target.origin) ? route.continue() : route.abort()
   })
   demand(typeof ctx.routeWebSocket==='function','Playwright WebSocket routing is required')
+  const fence=role==='peer'?createPeerRefreshFence():null
   await ctx.routeWebSocket('**/*',socket=>{
       const w=new URL(socket.url())
-      if(w.protocol==='ws:' && 'http://'+w.host===api) socket.connectToServer()
-      else socket.close()
+      if(w.protocol==='ws:' && 'http://'+w.host===api && w.pathname==='/realtime/v1/websocket'){
+        const upstream=socket.connectToServer()
+        if(fence)fence.attach(socket,upstream)
+      }else socket.close()
   })
   const page=await ctx.newPage()
   page.setDefaultTimeout(6500)
@@ -314,7 +530,7 @@ async function sessionContext(browser,app,api,storageKey,session,role) {
       throw err
     }
   }
-  return {ctx,page,checkpoint:witness.checkpoint,expectDetailJoin}
+  return {ctx,page,witness,fence,checkpoint:witness.checkpoint,expectDetailJoin}
 }
 async function openList(session, origin, name) {
   const {page}=session
@@ -351,20 +567,73 @@ async function named(clients,prefix,listId,name) {
   demand(hits.length===1,'ordinary app mutation not a single exact item')
   return hits[0]
 }
-async function smokeApp(prefix,{clients,owner,member,listId,listName,app,api,tag}){
+function matchingRequest(request,api,expected,method,listId) {
+  try {const u=new URL(request.url);return u.origin===api&&u.pathname===expected&&request.method===method&&(!listId||u.searchParams.get('list_id')==='eq.'+listId)}
+  catch {return false}
+}
+async function proveRefreshPropagation({owner,peer,listId,phase,name,api,prefix,action,readCommitted}) {
+  const ownerMark=owner.checkpoint(), peerMark=peer.checkpoint()
+  const ownerWrites=owner.witness.requestProbe(ownerMark,request=>matchingRequest(request,api,'/rest/v1/rpc/add_'+prefix+'_item_authorized','POST'),request=>{
+    try {const x=JSON.parse(request.postData);return x.p_list_id===listId&&x.p_name===name}catch{return false}
+  })
+  const peerReads=peer.witness.requestProbe(peerMark,request=>matchingRequest(request,api,'/rest/v1/'+prefix+'_items','GET',listId))
+  const fence=peer.fence.arm(detailTopic(listId))
+  try{
+    demand(fence.count()===0&&await peer.page.getByText(name,{exact:true}).count()===0,'peer already had this synthetic mutation')
+    await action()
+    const row={...await readCommitted(),list_id:listId}
+    const mutation=await poll(()=>ownerWrites.entries().find(x=>x.eligible&&x.status>=200&&x.status<300&&Number.isFinite(x.reply)),{name:'owner matching exact successful RPC',time:2500})
+    proofDemand(!ownerWrites.overflow()&&ownerWrites.entries().length===1,'OWNER_RPC_NOT_EXACTLY_ONE')
+    log('app-broadcast-owner-write',{phase,rpcCount:1,ownedRowConfirmed:true})
+    await poll(()=>owner.witness.observedRefresh(listId,ownerMark,'send').some(x=>x.timestamp>=mutation.reply),{name:'owner fresh outbound refresh after successful save',time:5000})
+    proofDemand(owner.witness.observedRefresh(listId,ownerMark,'send').length===1,'OWNER_REFRESH_NOT_EXACTLY_ONE')
+    log('app-broadcast-owner-refresh',{phase,outboundCount:1})
+    await poll(()=>fence.count()>0,{name:'matching broker refresh reached peer network fence',time:5000})
+    proofDemand(fence.count()===1,'PEER_FENCE_NOT_EXACTLY_ONE')
+    // Fresh synthetic row may not appear on the peer before the actual broker
+    // message is released. Do not call reload, refresh, inject data or poll the
+    // backend from the browser. Release the real held frame byte-for-byte.
+    const received=await poll(()=>peer.witness.observedRefresh(listId,peerMark,'receive')[0],{name:'peer genuine incoming wire refresh',time:5000})
+    await wait(280)
+    proofDemand(await peer.page.getByText(name,{exact:true}).count()===0,'PEER_VISIBLE_BEFORE_RELEASE')
+    // CDP sees the genuine upstream frame while routing still holds it. Only
+    // this same target's monotonic release barrier counts for the peer reread.
+    const releasedAt=await peer.witness.monotonicTimestamp()
+    proofDemand(releasedAt>=received.timestamp,'PEER_CLOCK_ORDER_INVALID')
+    fence.release()
+    log('app-broadcast-peer-refresh',{phase,wireObserved:true,releasedAfterBlockedWindow:true,inboundCount:1})
+    const confirmed=await poll(async()=>{
+      for(const x of peerReads.entries()) if(x.start>=releasedAt&&await peerReads.includes(x,row))return x
+      return false
+    },{name:'peer exact-list HTTP reread after releasing its held refresh',time:7000})
+    await peer.page.getByText(name,{exact:true}).waitFor({timeout:7000})
+    const earlier=peerReads.entries().filter(x=>x.start<releasedAt)
+    await poll(()=>earlier.every(x=>x.finished),{name:'earlier peer reads settled',time:2200})
+    for(const x of earlier)proofDemand(!await peerReads.includes(x,row),'EARLY_PEER_READ_WITH_ROW')
+    proofDemand(confirmed.start>=releasedAt&&!peerReads.overflow()&&ownerWrites.entries().length===1&&!ownerWrites.overflow(),'BROWSER_READ_SCOPE_AMBIGUOUS')
+    proofDemand(owner.witness.observedRefresh(listId,ownerMark,'send').length===1&&peer.witness.observedRefresh(listId,peerMark,'receive').length===1,'DUPLICATE_BROADCAST_OBSERVED')
+    log('app-broadcast-peer-read-display',{phase,exactHttpRow:true,visibleAfterRefresh:true,earlierReadsDidNotContainRow:true})
+    return row
+  } finally {fence.close();peerReads.close();ownerWrites.close()}
+}
+async function smokeApp(prefix,{clients,owner,member,listId,listName,app,api,tag,phase}){
   const name=tag+'-'+prefix
   const ownerFloor=await openList(owner,app,listName)
   const memberFloor=await openList(member,app,listName)
   await Promise.all([owner.expectDetailJoin(listId,ownerFloor),member.expectDetailJoin(listId,memberFloor)])
-  const realtime=await watch(clients[1],prefix+'_items',listId)
+  const auxiliary=await observeAuxiliaryCdc(clients[1],prefix+'_items',listId)
   try {
-    await appAdd(owner.page,api,prefix,name)
-    const item=await named(clients,prefix,listId,name)
-    await realtime.waitFor(item.id)
-    // Distinguishes a received app broadcast -> reread -> new UI from table publication.
-    await member.page.getByText(name,{exact:true}).waitFor({timeout:8000})
+    const item=await proveRefreshPropagation({
+      owner,peer:member,listId,phase,name,api,prefix,
+      action:()=>appAdd(owner.page,api,prefix,name),
+      readCommitted:()=>named(clients,prefix,listId,name),
+    })
+    log('auxiliary-table-cdc',{phase,subscription:auxiliary.subscription,result:await auxiliary.result(item.id),appAcceptanceGate:false})
     return item
-  } finally { await realtime.done() }
+  }catch(error){
+    log('auxiliary-table-cdc',{phase,subscription:auxiliary.subscription,result:'not-evaluated-product-gate-stopped',appAcceptanceGate:false})
+    throw error
+  }finally{await auxiliary.close().catch(()=>{})}
 }
 const stableRows = r => r.items
 async function cutoverCore(h) {
@@ -439,11 +708,17 @@ async function runReal(configName) {
       const forward=await readFile(resolve(cfg.forwardFile),'utf8')
       demand(hash(forward)===EXPECTED.forward,'bad published provisional forward SQL hash')
       const restoreFixture=await captureDisposableSchema(db,cfg.runId)
+      const originalPublication=await publicationIdentity(db,'shopping','reminder')
+      log('publication-inventory',{phase:'initial',memberTables:2,exactRelationIdentityPreserved:true})
       const existing=await phaseReady(clients,'shopping','reminder',listId)
       demand(!existing.items.some(i=>i.name.startsWith(tag)),'this run ID was already used; refuse repeat writes')
       const result=await cutoverCore({
-        ready: (p,o)=>phaseReady(clients,p,o,listId),
-        smoke: (p,point)=>smokeApp(p,{...launch,tag:tag+'-'+point}),
+        ready: async (p,o)=>{
+          await publicationIdentity(db,p,o,originalPublication)
+          log('publication-inventory',{phase:p==='reminder'?'renamed':'original-name',memberTables:2,exactRelationIdentityPreserved:true})
+          return phaseReady(clients,p,o,listId)
+        },
+        smoke: (p,point)=>smokeApp(p,{...launch,phase:point,tag:tag+'-'+point}),
         forward: ()=>transaction(db,forward,EXPECTED.forward),
         inverse: restoreFixture,
         switchBuild: async p=>gw.select(p==='reminder'?nextApp:oldApp),
@@ -455,7 +730,7 @@ async function runReal(configName) {
           log('stale-browser-proof',`stale ${previous} bundle browser GET ${id} before same-origin reload; no stale writes exercised or UX pass implied`)
         },
       })
-      log('rename',`passed stock HTTP, browser, authored synthetic fixture restoration, table Realtime and peer refresh; NOT an operational rollback: two synthetic IDs verified (${result.old.length} / ${result.fresh.length} chars)`)
+      log('rename',`passed stock HTTP and app room refresh + peer read/display, retained publication identity, and synthetic fixture restoration; NOT an operational rollback: two synthetic IDs verified (${result.old.length} / ${result.fresh.length} chars)`)
 
     }
   } finally {
@@ -463,12 +738,11 @@ async function runReal(configName) {
   }
 }
 
-export { runReal, cutoverCore, createDetailJoinWitness, connectDetailJoinWitness }
+export { runReal, cutoverCore, createDetailJoinWitness, connectDetailJoinWitness, exactRefreshFrame, createPeerRefreshFence, proveRefreshPropagation, publicationIdentity, sessionContext, reportPublicFailure, publicFailureRecord, readExactPeerRows }
 if(process.argv[1]===fileURLToPath(import.meta.url)){
   try { await runReal(process.argv[2]) }
   catch(e) {
-    // Never dump HTTP/SQL values, session tokens, cookies, fixture.env or remote logs to Actions.
-    console.error(JSON.stringify({stage:'public rehearsal stopped',kind:e?.code??e?.name??'unknown',message:String(e?.message??'failure').split('\n')[0].replace(/https?:\/\/[^ ]+/g,'[URL]').slice(0,150)}))
+    reportPublicFailure(e)
     process.exitCode=1
   }
 }
