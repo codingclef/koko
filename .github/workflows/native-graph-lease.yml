@@ -1,0 +1,129 @@
+name: Stock native synthetic graph
+
+# This file belongs ONLY to the reviewed pinned-parent first-ref carrier; inherited files are never checked out.
+'on':
+  push:
+    branches:
+      - feature/qa-native-graph-lease-a6d27c68
+
+permissions: {}
+
+concurrency:
+  group: stock-graph-lease-a6d27c68
+  cancel-in-progress: false
+
+jobs:
+  native-graph-concurrency:
+    if: >-
+      ${{ github.repository == 'codingclef/koko' &&
+          github.repository_id == '1194577651' &&
+          github.event_name == 'push' &&
+          github.ref == 'refs/heads/feature/qa-native-graph-lease-a6d27c68' &&
+          github.event.created == true && github.event.deleted == false &&
+          github.event.forced == false && github.run_attempt == 1 &&
+          github.event.before == '0000000000000000000000000000000000000000' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Validate the exact public ref and run the five isolated graph lock cases and ordinary teardown
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          umask 077
+          PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+          export PATH
+          [[ $RUNNER_ENVIRONMENT == github-hosted && $GITHUB_REF_TYPE == branch ]]
+          [[ $GITHUB_REF == 'refs/heads/feature/qa-native-graph-lease-a6d27c68' ]]
+          [[ $GITHUB_SHA =~ ^[0-9a-f]{40}$ && $GITHUB_RUN_ATTEMPT == 1 ]]
+          python3 - "$GITHUB_EVENT_PATH" "$GITHUB_REF" "$GITHUB_SHA" <<'FIRST_EVENT'
+          import json, pathlib, sys
+          file, ref, sha = sys.argv[1:]
+          p = pathlib.Path(file)
+          def unique(pairs):
+              result={}
+              for key,value in pairs:
+                  if key in result: raise ValueError('duplicate event field')
+                  result[key]=value
+              return result
+          def invalid(_): raise ValueError('invalid JSON constant')
+          try:
+              x=json.loads(p.read_text(encoding='utf-8',errors='strict'),
+                           object_pairs_hook=unique,parse_constant=invalid) if p.is_file() and p.stat().st_size<=8*1024*1024 else None
+              repo=x.get('repository') if type(x) is dict else None
+              ok=(type(repo) is dict and type(repo.get('id')) is int and repo.get('id')==1194577651
+                  and repo.get('full_name')=='codingclef/koko'
+                  and x.get('ref')==ref and x.get('after')==sha and x.get('before')=='0'*40
+                  and x.get('created') is True and x.get('deleted') is False and x.get('forced') is False)
+          except (OSError,UnicodeError,ValueError,RecursionError):
+              ok=False
+          if not ok: raise SystemExit('BLOCKED: not a first non-forced exact carrier push')
+          print('PHASE GITHUB_EVENT_FIRST_EDGE_VERIFIED')
+          FIRST_EVENT
+          work=$(mktemp -d "${RUNNER_TEMP:?}/stock-carrier.XXXXXXXX")
+          trap 'rm -rf -- "$work"' EXIT
+          mkdir -m 700 -p "$work/home" "$work/git" "$work/payload"
+          clean_git=(env -i "PATH=$PATH" "HOME=$work/home" GIT_CONFIG_NOSYSTEM=1
+            GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 git -C "$work/git"
+            -c credential.helper= -c core.hooksPath=/dev/null -c http.followRedirects=false)
+          "${clean_git[@]}" init -q
+          timeout -k 3s 25s "${clean_git[@]}" fetch --quiet --depth=2 --no-tags --no-recurse-submodules \
+            https://github.com/codingclef/koko.git "$GITHUB_SHA"
+          [[ $("${clean_git[@]}" rev-parse FETCH_HEAD) == "$GITHUB_SHA" ]]
+          base=a6d27c682810a666cc97b8c82639458e5d9c3875
+          base_tree=21f0a6068bb89463114d1bc161515ebbbff07f1a
+          [[ $GITHUB_WORKFLOW_SHA == "$GITHUB_SHA" ]]
+          [[ $GITHUB_WORKFLOW_REF == 'codingclef/koko/.github/workflows/native-graph-lease.yml@refs/heads/feature/qa-native-graph-lease-a6d27c68' ]]
+          [[ $("${clean_git[@]}" rev-parse "$base^{tree}") == "$base_tree" ]]
+          headers=$("${clean_git[@]}" cat-file -p "$GITHUB_SHA" | sed '/^$/q')
+          parents=$(printf '%s\n' "$headers" | sed -n 's/^parent //p')
+          [[ $parents == "$base" ]]
+          [[ $("${clean_git[@]}" rev-parse "$base:.github/workflows/ci.yml") == cf9e64492777116b96a8e2601ef7b557f186250b ]]
+          qa_files=(
+            .github/synthetic-graph/network-audit.py
+            .github/synthetic-graph/prepare-native-graph.sh
+            .github/synthetic-graph/native-psql.py
+            .github/synthetic-graph/graph-model.sql
+            .github/workflows/native-graph-lease.yml
+          )
+          expected=$({ printf 'A\t%s\n' "${qa_files[@]}"; printf 'M\tvercel.json\n'; } | LC_ALL=C sort)
+          actual=$("${clean_git[@]}" diff-tree --no-commit-id --name-status --no-renames -r "$base" "$GITHUB_SHA" | LC_ALL=C sort)
+          [[ $actual == "$expected" ]]
+          for file in "${qa_files[@]}" vercel.json; do
+            entry=$("${clean_git[@]}" ls-tree "$GITHUB_SHA" -- "$file")
+            IFS=$'\t' read -r descriptor label <<< "$entry"
+            read -r mode type object <<< "$descriptor"
+            [[ $label == "$file" && $mode == 100644 && $type == blob && $object =~ ^[0-9a-f]{40}$ ]]
+          done
+          for file in prepare-native-graph.sh network-audit.py native-psql.py graph-model.sql; do
+            "${clean_git[@]}" show "$GITHUB_SHA:.github/synthetic-graph/$file" > "$work/payload/$file"
+          done
+          "${clean_git[@]}" show "$GITHUB_SHA:vercel.json" > "$work/payload/vercel.json"
+          (
+            cd "$work/payload"
+            sha256sum --check --strict --status <<'PINS'
+          2f9cee7d65a0bd8cb09e0fbb450e3766b70a8a84db29c201112fa135d04c77bc  prepare-native-graph.sh
+          407c9a8b9bb07621e953e0a1acb3d0ec497de1e64ef6d5c6211d7785d58a6068  network-audit.py
+          05636c62a171bf6966dd31378f04b0bdf68be50a014d2f467f255805191cd45b  native-psql.py
+          a89fa61ce24c5b95293c701b8427455c83afe31434d624c9d5cad5217277ef86  graph-model.sql
+          a4c74ab9cdf7d04862adb8490baddd069cffba592b6c8aa08405159a608e4a42  vercel.json
+          PINS
+          )
+          "${clean_git[@]}" show "$base:vercel.json" >"$work/payload/vercel-parent.json"
+          python3 - "$work/payload/vercel-parent.json" "$work/payload/vercel.json" <<'VERCEL'
+          import json, pathlib, sys
+          branch='feature/qa-native-graph-lease-a6d27c68'
+          try:
+              p,v=(json.loads(pathlib.Path(x).read_text(encoding='utf-8',errors='strict')) for x in sys.argv[1:])
+              g=p.get('git', {})
+              d=g.get('deploymentEnabled', {})
+              ok=(type(d) is dict and branch not in d and v=={**p,'git':{**g,'deploymentEnabled':{**d,branch:False}}})
+          except (OSError,UnicodeError,ValueError,TypeError,AttributeError,RecursionError):
+              ok=False
+          if not ok: raise SystemExit('BLOCKED: exact branch-only Vercel exclusion unavailable')
+          print('PHASE EXACT_BRANCH_ROOT_VERCEL_EXCLUSION_VERIFIED')
+          VERCEL
+          printf 'PHASE FIRST_REF_PINNED_PARENT_EXACT_SIX_DIFF_AND_PAYLOAD_OK\n'
+          env -i PATH="$PATH" GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted \
+            GITHUB_REPOSITORY=codingclef/koko GITHUB_EVENT_NAME=push GITHUB_RUN_ATTEMPT=1 "GITHUB_REF=$GITHUB_REF" \
+            RUNNER_TEMP="$RUNNER_TEMP" KOKO_SYNTHETIC_OPERATOR_ACK=reviewed-isolated-graph-only \
+            bash "$work/payload/prepare-native-graph.sh" "$work/payload/native-psql.py" "$work/payload/network-audit.py" "$work/payload/graph-model.sql"
