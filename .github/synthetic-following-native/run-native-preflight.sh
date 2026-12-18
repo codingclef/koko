@@ -1,0 +1,201 @@
+#!/usr/bin/env bash
+# KoKo #116 standalone review-only native preflight; no production or app code.
+set -Eeuo pipefail
+umask 077
+PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+[[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted && $(id -u) != 0 && $(uname -m) == x86_64 ]]
+[[ ${GITHUB_REPOSITORY:-} == codingclef/koko && ${GITHUB_EVENT_NAME:-} == push && ${GITHUB_RUN_ATTEMPT:-} == 1 ]]
+[[ ${GITHUB_REF:-} == refs/heads/feature/qa-following-native-preflight-a6d27c68 ]]
+[[ ${KOKO_SYNTHETIC_OPERATOR_ACK:-} == reviewed-native-preflight-only && $# == 2 && -f $1 && -f $2 ]]
+test -x /usr/bin/psql
+probe=$(realpath "$1"); audit=$(realpath "$2")
+printf '%s  %s\n' '2911bef05672c5ec0c75c6cd180cb3f11472ac95b49c88a2871f4bd7fdcae574' "$probe" '407c9a8b9bb07621e953e0a1acb3d0ec497de1e64ef6d5c6211d7785d58a6068' "$audit" | sha256sum --check --strict --status
+work=$(mktemp -d "${RUNNER_TEMP:?}/following-preflight.XXXXXXXX")
+owner=$(id -un); nsjob=; scope_started=0; scope_verified=0; nonce=
+cleanup() {
+  local rc=$?
+  trap - EXIT
+  if [[ -n $nsjob ]]; then
+    # Only signal our direct, still-registered timeout job. Never signal a PID
+    # found in procfs, a process group, Docker, or a name/pattern.
+    if [[ "$(jobs -pr)" == "$nsjob" ]]; then kill -TERM "$nsjob" 2>/dev/null || true; fi
+    wait "$nsjob" >/dev/null 2>&1 || true
+    nsjob=
+  fi
+  if [[ $scope_started == 1 && $scope_verified == 0 ]]; then
+    if [[ -s $work/boot.json ]] && verify_scope_stopped; then
+      scope_verified=1
+    else
+      printf 'PHASE SCOPED_TEARDOWN_UNVERIFIED_REQUIRE_RUNNER_DISCARD_READBACK\n'
+      rc=42
+    fi
+  fi
+  rm -rf -- "$work"
+  exit "$rc"
+}
+verify_scope_stopped() {
+  # Read only exact launched PID/net namespace membership. The audit cannot
+  # kill tasks; kill-child/PID namespace handles termination.
+  for _ in $(seq 1 8); do
+    if timeout -k 1s 2s sudo -n env -i PATH="$PATH" /usr/bin/python3 "$work/audit.py" no-scoped-processes --marker "$work/boot.json" --nonce "$nonce" >"$work/scope-stop.log" 2>&1; then
+      printf 'PHASE SCOPED_PID_AND_NET_NAMESPACE_ZERO_PROCESSES\n'
+      return 0
+    fi
+    sleep 1
+  done
+  return 42
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
+printf 'PHASE PREPARE_OFFICIAL_BEGIN\n'
+mkdir -m 700 -p "$work"/{project/supabase,localhome,stack,bin}
+curl --proto '=https' --tlsv1.2 --fail --location --silent --show-error --max-time 55 \
+   https://github.com/supabase/cli/releases/download/v3.7.0/supabase_3.7.0_linux_amd64.tar.gz -o "$work/cli.tar.gz"
+printf '%s  %s\n' d2e87eaf79f96dce47c3fbfb116e0e83afdd8d4bc8c5ef83261d4eb074e6b3c1 "$work/cli.tar.gz" | sha256sum --check --strict --status
+tar -xzf "$work/cli.tar.gz" -C "$work/bin" supabase
+"$work/bin/supabase" --version > "$work/cli-version" 2>&1
+grep -Eq '(^|[[:space:]])(v?3\.7\.0)($|[[:space:]])' "$work/cli-version"
+cat >"$work/project/supabase/config.toml" <<'TOML'
+project_id = "synthetic-following-native-preflight"
+
+[experimental.stack]
+enabled = true
+
+[api]
+enabled = true
+port = 54321
+
+[db]
+port = 54322
+major_version = 17
+
+[db.seed]
+enabled = false
+
+[storage]
+enabled = true
+file_size_limit = "50MiB"
+
+[local.services]
+default = { version = "bundled" }
+TOML
+cp -- "$probe" "$work/probe.py"
+cp -- "$audit" "$work/audit.py"
+env -i PATH="$PATH" python3 "$work/probe.py" --self-test
+env -i PATH="$PATH" python3 "$work/audit.py" self-test
+clean_env=(env -i "PATH=$PATH" "HOME=$work/localhome" "SUPABASE_HOME=$work/stack" SUPABASE_EXPERIMENTAL_STACK_ENABLED=1)
+(
+  cd "$work/project"
+  timeout -k 5s 170s "${clean_env[@]}" "$work/bin/supabase" stack install --runtime native --output-format text > "$work/install.log" 2>&1
+  test -s "$work/project/supabase/supabase.lock"
+  sha256sum "$work/project/supabase/supabase.lock" | awk '{print $1}' > "$work/locked.sha"
+)
+printf 'PHASE PREPARE_OFFICIAL_OK\n'
+# The official prefetch only warmed native archives. Baseline before creating the scoped runtime.
+env -i PATH="$PATH" python3 "$work/audit.py" host-baseline --baseline "$work/baseline.json"
+parent_ns=$(stat -Lc '%i' /proc/self/ns/net)
+nonce=$(openssl rand -hex 16)
+cat >"$work/isolated.sh" <<'INNER'
+#!/usr/bin/env bash
+set -Eeuo pipefail
+umask 077
+WORK=$1 PARENT_NS=$2 NONCE=$3
+cd "$WORK/project"
+CLI="$WORK/bin/supabase"
+stop() {
+  local rc=$?
+  trap - EXIT
+  if timeout -k 2s 14s "$CLI" stack stop > "$WORK/stop.log" 2>&1; then
+    printf 'PHASE STOCK_STOP_OK\n'
+  else
+    printf 'PHASE STOCK_STOP_UNVERIFIED\n'; rc=42
+  fi
+  exit "$rc"
+}
+python3 "$WORK/audit.py" boot-marker --baseline "$WORK/baseline.json" --marker "$WORK/boot.json" --pid "$$" --nonce "$NONCE"
+printf 'PHASE SCOPED_PID_AND_NET_NAMESPACE_WAIT_ANCESTRY\n'
+boot_checked=0
+for _ in $(seq 1 18); do
+  if [[ -f $WORK/boot-receipt.json ]]; then
+    python3 "$WORK/audit.py" boot-verify --baseline "$WORK/baseline.json" --marker "$WORK/boot.json" --receipt "$WORK/boot-receipt.json" --nonce "$NONCE"
+    boot_checked=1
+    break
+  fi
+  sleep 1
+done
+[[ $boot_checked == 1 ]] || { printf 'PHASE STOCK_NOT_STARTED_SCOPE_RECEIPT_MISSING\n'; exit 42; }
+trap stop EXIT
+printf 'PHASE STOCK_NATIVE_BEGIN\n'
+timeout -k 5s 115s "$CLI" stack start --frozen --runtime native --eager --output-format text > "$WORK/start.log" 2>&1
+[[ "$(sha256sum "$WORK/project/supabase/supabase.lock" | awk '{print $1}')" == "$(cat "$WORK/locked.sha")" ]]
+timeout -k 2s 9s "$CLI" stack status --env --output-format json > "$WORK/stock.json" 2>"$WORK/status.log"
+chmod 600 "$WORK/stock.json"
+python3 "$WORK/audit.py" inner-marker --baseline "$WORK/baseline.json" --marker "$WORK/inner.json" --pid "$$" --nonce "$NONCE"
+printf 'PHASE STOCK_READY_WAIT_HOST_PORT_ATTESTATION\n'
+for _ in $(seq 1 26); do
+  if [[ -f $WORK/receipt.json ]]; then
+    python3 "$WORK/audit.py" inner-verify --baseline "$WORK/baseline.json" --marker "$WORK/inner.json" --receipt "$WORK/receipt.json" --nonce "$NONCE"
+    printf 'PHASE FIXTURE_ADMITTED_LOOPBACK_ZERO_PUBLISHED_PORTS\n'
+    timeout -k 2s 30s python3 "$WORK/probe.py" --stock-private-json "$WORK/stock.json" "$PARENT_NS" "$WORK/inner.json" "$NONCE"
+    printf 'PHASE NATIVE_PREFLIGHT_NO_APP_PASS\n'
+    exit 0
+  fi
+  sleep 1
+done
+printf 'PHASE FIXTURE_NOT_STARTED_HOST_RECEIPT_MISSING\n'
+exit 42
+INNER
+chmod 700 "$work/isolated.sh"
+# Parent remains on the official standard GitHub job network. All test services
+# are in a separate network namespace and run non-root with no inherited environment.
+timeout -k 8s 240s sudo -n unshare --net --pid --mount-proc --propagation private --fork --kill-child=KILL -- \
+  /usr/bin/env -i PATH="$PATH" /usr/bin/bash -c '
+    set -e
+    ip link set lo up
+    exec runuser -u "$1" -- env -i PATH="$2" HOME="$3/localhome" SUPABASE_HOME="$3/stack" \
+        SUPABASE_EXPERIMENTAL_STACK_ENABLED=1 bash "$3/isolated.sh" "$3" "$4" "$5"
+  ' bash "$owner" "$PATH" "$work" "$parent_ns" "$nonce" &
+nsjob=$!
+scope_started=1
+boot_admitted=0
+for _ in $(seq 1 15); do
+  if [[ -f $work/boot.json ]]; then
+    if timeout -k 1s 7s sudo -n env -i PATH="$PATH" /usr/bin/python3 "$work/audit.py" boot-authorize --marker "$work/boot.json" --pid "$nsjob" --nonce "$nonce" >"$work/boot-receipt.tmp"; then
+      mv -- "$work/boot-receipt.tmp" "$work/boot-receipt.json"
+      boot_admitted=1
+      printf 'PHASE SCOPED_PID_AND_NET_NAMESPACE_CONFIRMED\n'
+    fi
+    break
+  fi
+  if ! kill -0 "$nsjob" 2>/dev/null; then break; fi
+  sleep 1
+done
+if [[ $boot_admitted != 1 ]]; then
+  printf 'PHASE STOCK_NOT_ADMITTED\n'
+  exit 42
+fi
+admitted=0
+for _ in $(seq 1 145); do
+  if [[ -f $work/inner.json ]]; then
+    if timeout -k 1s 7s sudo -n env -i PATH="$PATH" /usr/bin/python3 "$work/audit.py" live-processes --marker "$work/boot.json" --pid "$nsjob" --nonce "$nonce" &&
+      env -i PATH="$PATH" python3 "$work/audit.py" host-grant --baseline "$work/baseline.json" --marker "$work/inner.json" --receipt "$work/receipt.json" --nonce "$nonce"; then
+      admitted=1
+      printf 'PHASE HOST_LISTENERS_UNCHANGED_AND_NO_DOCKER_PUBLICATIONS\n'
+    else
+      printf 'PHASE HOST_PUBLICATION_GATE_BLOCKED\n'
+    fi
+    break
+  fi
+  if ! kill -0 "$nsjob" 2>/dev/null; then break; fi
+  sleep 1
+done
+native_exit=0
+wait "$nsjob" || native_exit=$?
+nsjob=
+if verify_scope_stopped; then scope_verified=1; else exit 42; fi
+env -i PATH="$PATH" python3 "$work/audit.py" host-post --baseline "$work/baseline.json"
+printf 'PHASE HOST_POST_NO_PUBLICATION\n'
+[[ $admitted == 1 && $native_exit == 0 ]] || exit 42
+printf 'PHASE PRECHECK_PASS_SCOPE_CLOSED\n'
