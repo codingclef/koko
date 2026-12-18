@@ -7,19 +7,27 @@ import { supabase } from '@/lib/supabase'
 import { useAuth } from '@/hooks/useAuth'
 import { AppSplash } from '@/components/AppSplash'
 import { safeNextPath } from '@/lib/auth'
+import { clearFamilyInviteHandoff, FAMILY_INVITE_OAUTH_NEXT, safeFamilyInviteOAuthNext } from '@/lib/family-invite-code'
 
 function LoginInner() {
   const { user, loading } = useAuth()
   const router = useRouter()
   const searchParams = useSearchParams()
-  const next = safeNextPath(searchParams.get('next'))
+  const requestedNext = safeNextPath(searchParams.get('next'))
+  const next = safeFamilyInviteOAuthNext(requestedNext)
   const error = searchParams.get('error')
 
   useEffect(() => {
+    if (next !== requestedNext) {
+      const current = new URL(window.location.href)
+      current.searchParams.set('next', next)
+      window.history.replaceState(window.history.state, '', current.pathname + current.search)
+    }
+    if (next !== FAMILY_INVITE_OAUTH_NEXT) clearFamilyInviteHandoff()
     if (!loading && user) {
       router.replace(next)
     }
-  }, [user, loading, router, next])
+  }, [user, loading, router, next, requestedNext])
 
   const handleGoogleLogin = async () => {
     await supabase.auth.signInWithOAuth({

@@ -6,6 +6,7 @@ import { NextRequest } from 'next/server'
 
 const mockRpc = jest.fn()
 const mockGetAuthenticatedUserId = jest.fn()
+const mockGetAuthenticatedSessionUser = jest.fn()
 
 jest.mock('@supabase/supabase-js', () => ({
   createClient: () => ({ rpc: (...args: unknown[]) => mockRpc(...args) }),
@@ -13,13 +14,14 @@ jest.mock('@supabase/supabase-js', () => ({
 
 jest.mock('@/lib/api-auth', () => ({
   getAuthenticatedUserId: (...args: unknown[]) => mockGetAuthenticatedUserId(...args),
+  getAuthenticatedSessionUser: (...args: unknown[]) => mockGetAuthenticatedSessionUser(...args),
 }))
 
 function makeRequest(body: object = {}) {
   return new NextRequest('http://localhost/api/family/join', {
     method: 'POST',
     body: JSON.stringify(body),
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer synthetic-session' },
   })
 }
 
@@ -28,6 +30,8 @@ beforeEach(() => {
   mockGetAuthenticatedUserId.mockResolvedValue('user-1')
   process.env.NEXT_PUBLIC_SUPABASE_URL = 'http://localhost'
   process.env.SUPABASE_SERVICE_ROLE_KEY = 'test-key'
+  delete process.env.KOKO_FAMILY_INVITE_SCHEMA_READY
+  delete process.env.KOKO_FAMILY_INVITE_ISSUANCE_ENABLED
 })
 
 describe('POST /api/family/join', () => {
@@ -35,6 +39,21 @@ describe('POST /api/family/join', () => {
     mockGetAuthenticatedUserId.mockResolvedValue(null)
     const res = await POST(makeRequest({ inviteCode: 'ABC123' }))
     expect(res.status).toBe(401)
+  })
+
+  it('ignores a request without a bearer before reading the body', async () => {
+    const req = new NextRequest('http://localhost/api/family/join', { method: 'POST', body: '{}' })
+    expect((await POST(req)).status).toBe(401)
+    expect(req.bodyUsed).toBe(false)
+    expect(mockGetAuthenticatedUserId).not.toHaveBeenCalled()
+    expect(mockGetAuthenticatedSessionUser).not.toHaveBeenCalled()
+  })
+
+  it('bounds JSON even when no body length is declared', async () => {
+    const req = makeRequest({ inviteCode: 'ABC123', displayName: 'x'.repeat(4097) })
+    expect(req.headers.has('content-length')).toBe(false)
+    expect((await POST(req)).status).toBe(413)
+    expect(mockRpc).not.toHaveBeenCalled()
   })
 
   it('inviteCode가 없으면 400을 반환한다', async () => {
@@ -90,4 +109,26 @@ describe('POST /api/family/join', () => {
       p_display_name: null,
     })
   })
+})
+
+it('새 초대 가입은 활성 세션만 열어 두고 권한 부여는 단일 서버 RPC에 위임한다', async () => {
+  process.env.KOKO_FAMILY_INVITE_SCHEMA_READY = 'true'
+  mockGetAuthenticatedSessionUser.mockResolvedValue({ id: 'new-user', appRole: null })
+  mockRpc.mockResolvedValueOnce({ data: 'koko-family-invites-v2-20261217', error: null })
+  mockRpc.mockResolvedValueOnce({ data: 'fam-2', error: null })
+  const code = 'K2' + 'ABCDEF'.repeat(4)
+  const res = await POST(makeRequest({ inviteCode: code, displayName: 'はな' }))
+  expect(res.status).toBe(200)
+  expect(mockRpc).toHaveBeenCalledWith('accept_family_invite_v2', {
+    p_actor: 'new-user', p_code: code, p_display_name: 'はな',
+  })
+  expect(mockGetAuthenticatedUserId).not.toHaveBeenCalled()
+})
+
+it('스키마 준비 전 신규 방식이 요청돼도 Supabase를 호출하지 않는다', async () => {
+  process.env.KOKO_FAMILY_INVITE_ISSUANCE_ENABLED = 'true'
+  const res = await POST(makeRequest({ inviteCode: 'K2' + 'ABCDEF'.repeat(4) }))
+  expect(res.status).toBe(503)
+  expect(mockGetAuthenticatedSessionUser).not.toHaveBeenCalled()
+  expect(mockRpc).not.toHaveBeenCalled()
 })

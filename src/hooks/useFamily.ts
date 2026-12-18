@@ -3,10 +3,12 @@
 import type { User } from '@supabase/supabase-js'
 import { postJsonWithAuth } from '@/lib/api-client'
 import { useAsyncData } from '@/hooks/useAsyncData'
+import type { FamilyInviteMode } from '@/lib/family-invite-code'
 
 interface FamilyData {
   familyId: string | null
   appRole: 'admin' | 'member'
+  familyInviteMode?: FamilyInviteMode
 }
 
 export function useFamily(user: User | null) {
@@ -25,6 +27,7 @@ export function useFamily(user: User | null) {
   return {
     familyId: value?.familyId ?? null,
     appRole: value?.appRole ?? 'member',
+    familyInviteMode: value?.familyInviteMode ?? 'hidden',
     setFamilyId: (familyId: string) => setValue((current) => ({ ...current, familyId })),
     loading,
     error,
