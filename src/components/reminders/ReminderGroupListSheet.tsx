@@ -487,7 +487,7 @@ function ReminderGroupDetailScreen({
               onChange={(e) => setName(e.target.value)}
               placeholder="그룹 이름"
               maxLength={30}
-              className="w-full rounded-xl border border-stone-200 bg-stone-50 px-3 py-2.5 text-sm text-stone-800 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-accent-400 dark:border-stone-700 dark:bg-stone-800 dark:text-stone-100"
+              className="w-full rounded-xl border border-stone-200 bg-stone-50 px-3 py-2.5 text-sm pwa-focus-min text-stone-800 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-accent-400 dark:border-stone-700 dark:bg-stone-800 dark:text-stone-100"
             />
           </div>
 
