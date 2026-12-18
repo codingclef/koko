@@ -38,6 +38,8 @@ async function applyEventScopeGuard(sql) {
 try {
   // Emulate only the prerequisites supplied by Supabase, not the app's policies.
   await db.exec(`
+    create schema supabase_migrations;
+    create table supabase_migrations.schema_migrations(version text primary key,name text);
     create role anon;
     create role authenticated;
     create role service_role bypassrls;
@@ -86,7 +88,20 @@ try {
     }
     try {
       if (file === eventScopeGuard) await applyEventScopeGuard(sql)
-      else await db.exec(sql)
+      else if (file === '20261218000000_preserve_following_event_edits.sql') {
+        const { rows: [prior] } = await db.query('show statement_timeout')
+        try {
+          await db.exec("set statement_timeout='0'")
+          await assert.rejects(() => db.exec(sql), /bounded statement_timeout/)
+          await db.exec("set statement_timeout='120s'")
+          await db.exec(sql)
+        } finally {
+          await db.query("select set_config('statement_timeout', $1, false)", [prior.statement_timeout])
+        }
+      } else await db.exec(sql)
+      await db.query('insert into supabase_migrations.schema_migrations(version,name) values ($1,$2)', [
+        file.split('_')[0], file.replace(/^\d+_/, '').replace(/\.sql$/, ''),
+      ])
     } catch (error) {
       throw new Error(`Could not apply ${file}: ${error.message}`, { cause: error })
     }
@@ -94,6 +109,7 @@ try {
 
   await db.exec("set koko.test_fixture = 'ephemeral-pglite'")
   await db.exec(await readFile(fixture, 'utf8'))
+  await db.exec(await readFile(new URL('../following_event_edits.sql', import.meta.url), 'utf8'))
   const { rows: [remaining] } = await db.query(`
     select (
       (select count(*) from public.families where name like 'DB-FIXTURE-171-%') +
