@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase-admin'
-import { dispatchPushNotifications } from '@/lib/push-utils'
+import { createDigestSender, mapDigestRecipients } from '@/lib/daily-digest-delivery'
 import { isAuthorizedCronRequest } from '@/lib/cron-auth'
 import { DigestReadBudget, digestChunks, readDigestPages, type DigestKey } from '@/lib/daily-digest-pagination'
 
@@ -233,51 +233,52 @@ async function runDailyDigest() {
     subsByUser.set(user_id, arr)
   }
 
-  const outcomes = await Promise.all(
-    pendingUserIds.map(async (userId): Promise<PendingOutcome> => {
-      const familyId = userFamilyMap.get(userId)
-      const myCalendarIds = userCalendarMap.get(userId)
-      const userSubs = subsByUser.get(userId)
-      if (!userSubs?.length) return 'noSubscriptions'
+  const send = createDigestSender()
+  const outcomes = await mapDigestRecipients(pendingUserIds, async (userId): Promise<PendingOutcome> => {
+    const familyId = userFamilyMap.get(userId)
+    const myCalendarIds = userCalendarMap.get(userId)
+    const userSubs = subsByUser.get(userId)
+    if (!userSubs?.length) return 'noSubscriptions'
 
-      const visibleEvents = allEvents.filter(
-        (e) => e.family_id === familyId && (e.calendar_id === null || myCalendarIds?.has(e.calendar_id))
-      )
-      if (visibleEvents.length === 0) return 'noEvents'
+    const visibleEvents = allEvents.filter(
+      (e) => e.family_id === familyId && (e.calendar_id === null || myCalendarIds?.has(e.calendar_id))
+    )
+    if (visibleEvents.length === 0) return 'noEvents'
 
-      const payload = JSON.stringify({
-        title: '오늘의 일정',
-        body: buildBody(visibleEvents),
-        tag: 'koko-daily-digest',
-        url: '/',
-      })
-
-      try {
-        const { data: inserted, error: insertError } = await supabaseAdmin
-          .from('daily_digest_log')
-          .upsert({ user_id: userId, sent_date: sentDate }, { onConflict: 'user_id,sent_date', ignoreDuplicates: true })
-          .select('user_id')
-        if (insertError || !Array.isArray(inserted)) return 'claimError'
-        if (inserted.length === 0) return 'claimConflict'
-        // Dispatch only after confirming this user's own newly inserted claim.
-        if (inserted.length !== 1 || inserted[0]?.user_id !== userId) return 'claimError'
-      } catch {
-        return 'claimError'
-      }
-
-      try {
-        const { sent } = await dispatchPushNotifications(userSubs, payload, { digestBatchActiveIds: true })
-        if (sent === 0) {
-          await supabaseAdmin.from('daily_digest_log').delete().eq('user_id', userId).eq('sent_date', sentDate)
-          return 'pushNoDelivery'
-        }
-        return 'sent'
-      } catch {
-        await supabaseAdmin.from('daily_digest_log').delete().eq('user_id', userId).eq('sent_date', sentDate)
-        return 'pushError'
-      }
+    const payload = JSON.stringify({
+      title: '오늘의 일정',
+      body: buildBody(visibleEvents),
+      tag: 'koko-daily-digest',
+      url: '/',
     })
-  )
+
+    try {
+      const { data: inserted, error: insertError } = await supabaseAdmin
+        .from('daily_digest_log')
+        .upsert({ user_id: userId, sent_date: sentDate }, { onConflict: 'user_id,sent_date', ignoreDuplicates: true })
+        .select('user_id')
+      if (insertError || !Array.isArray(inserted)) return 'claimError'
+      if (inserted.length === 0) return 'claimConflict'
+      // Dispatch only after confirming this user's own newly inserted claim.
+      if (inserted.length !== 1 || inserted[0]?.user_id !== userId) return 'claimError'
+    } catch {
+      return 'claimError'
+    }
+
+    try {
+      const { sent, ambiguous, lookupFailed } = await send(userSubs, payload, userId)
+      if (sent > 0) return 'sent'
+      // Even one uncertain provider response can mean it accepted a push.
+      if (ambiguous > 0) return 'pushError'
+      // Only a known-zero attempt can release its claim. Never repeat an
+      // ambiguous DELETE: a concurrent invocation may have claimed it anew.
+      const { error } = await supabaseAdmin.from('daily_digest_log')
+        .delete().eq('user_id', userId).eq('sent_date', sentDate)
+      return error || lookupFailed ? 'pushError' : 'pushNoDelivery'
+    } catch {
+      return 'pushError'
+    }
+  })
 
   let sentUsers = 0
   for (const outcome of outcomes) {
