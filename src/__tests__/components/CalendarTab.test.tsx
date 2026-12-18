@@ -877,14 +877,14 @@ describe('CalendarTab — touch-action 스크롤 차단', () => {
     expect(callsAfter).toBeGreaterThan(callsBefore)
   })
 
-  it('모달이 없을 때 컨테이너에 touch-action: none이 적용된다', async () => {
+  it('달력은 모달이 없을 때 세로 스크롤과 웹 핀치를 허용한다', async () => {
     const { container } = render(
       <CalendarTab {...defaultProps} />
     )
     await act(async () => {})
 
     const wrapper = container.firstChild as HTMLElement
-    expect(wrapper.style.touchAction).toBe('none')
+    expect(wrapper.style.touchAction).toBe('pan-y pinch-zoom')
   })
 
   it('일정 추가는 달력의 날짜와 겹치지 않도록 헤더에 배치한다', async () => {

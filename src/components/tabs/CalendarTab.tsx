@@ -1233,7 +1233,7 @@ export function CalendarTab({
     <div
       ref={containerRef}
       className="relative w-full flex-1 min-h-0 flex flex-col bg-white dark:bg-stone-950 overflow-hidden"
-      style={{ touchAction: isModalOpen ? 'auto' : 'none' }}
+      style={{ touchAction: isModalOpen ? 'auto' : 'pan-y pinch-zoom' }}
       onTouchStart={(event) => { if (!isModalOpen) onTouchStart(event) }}
       onTouchEnd={(event) => {
         if (!isModalOpen && !eventDragGestureRef.current) onTouchEnd(event)
