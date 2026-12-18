@@ -1,0 +1,373 @@
+diff --git a/src/__tests__/app/HomeScreenTouch.test.ts b/src/__tests__/app/HomeScreenTouch.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..5803bad1a3c6a90004b8b6249ce579d11c37df04
+--- /dev/null
++++ b/src/__tests__/app/HomeScreenTouch.test.ts
+@@ -0,0 +1,66 @@
++import fs from 'node:fs'
++import path from 'node:path'
++import vm from 'node:vm'
++
++const layout = fs.readFileSync(path.join(process.cwd(), 'src/app/layout.tsx'), 'utf8')
++const css = fs.readFileSync(path.join(process.cwd(), 'src/app/home-screen-touch.css'), 'utf8')
++const boot = layout.match(/const HOME_SCREEN_TOUCH_SCRIPT = `([^`]+)`/)?.[1]
++
++describe('installed touch zoom', () => {
++  it.each([
++    ['Android phone UAData', { data: 'Android', mobile: true }, 'standalone', true, true],
++    ['Android tablet UAData', { data: 'Android', mobile: false }, 'standalone', true, true],
++    ['Android fallback UA', { ua: 'Mozilla/5.0 (Linux; Android 15)' }, 'standalone', true, true],
++    ['Android fallback with empty UAData', { data: '', ua: 'Mozilla/5.0 (Android 15)' }, 'standalone', true, true],
++    ['iPhone legacy home screen', { ua: 'Mozilla/5.0 (iPhone)', native: true }, 'fullscreen', true, true],
++    ['iPhone standalone media', { ua: 'Mozilla/5.0 (iPhone)' }, 'standalone', true, true],
++    ['iPad desktop UA home screen', { ua: 'Mozilla/5.0 (Macintosh)', platform: 'MacIntel', points: 5, native: true }, 'fullscreen', true, true],
++    ['iPhone browser', { ua: 'Mozilla/5.0 (iPhone)', native: false }, 'browser', true, false],
++    ['iPad desktop UA browser', { ua: 'Mozilla/5.0 (Macintosh)', platform: 'MacIntel', points: 5 }, 'browser', true, false],
++    ['Android browser', { data: 'Android', mobile: true }, 'browser', true, false],
++    ['Android mere fullscreen', { data: 'Android', mobile: true }, 'fullscreen', true, false],
++    ['Android standalone without coarse', { data: 'Android', mobile: false }, 'standalone', false, false],
++    ['Windows touch PWA', { data: 'Windows', platform: 'Win32', points: 10 }, 'standalone', true, false],
++    ['ChromeOS touch PWA', { data: 'Chrome OS', points: 10 }, 'standalone', true, false],
++    ['macOS native standalone flag', { ua: 'Mozilla/5.0 (Macintosh)', platform: 'MacIntel', points: 0, native: true }, 'standalone', false, false],
++    ['macOS native standalone with coarse but no touch display', { ua: 'Mozilla/5.0 (Macintosh)', platform: 'MacIntel', points: 0, native: true }, 'standalone', true, false],
++    ['MacIntel touches but only a fine pointer', { ua: 'Mozilla/5.0 (Macintosh)', platform: 'MacIntel', points: 5, native: true }, 'standalone', false, false],
++    ['UAData takes precedence over contradictory UA', { data: 'Windows', ua: 'unused contradictory Android UA' }, 'standalone', true, false],
++    ['Windows UA fallback', { ua: 'Mozilla/5.0 (Windows NT)' }, 'standalone', true, false],
++    ['bounded Android UA fallback', { ua: 'Mozilla/5.0 (NotAnAndroidClient)' }, 'standalone', true, false],
++  ] as const)('gates %s', (_label, fixture, display, coarse, expected) => {
++    const f = fixture as { data?: string; mobile?: boolean; ua?: string; platform?: string; points?: number; native?: boolean }
++    const setAttribute = jest.fn()
++    expect(boot).toBeDefined()
++    vm.runInNewContext(boot!, {
++      window: {
++        navigator: {
++          standalone: f.native,
++          userAgent: f.ua ?? 'Mozilla/5.0',
++          userAgentData: f.data === undefined ? undefined : { platform: f.data, mobile: f.mobile },
++          platform: f.platform,
++          maxTouchPoints: f.points ?? 0,
++        },
++        matchMedia: (query: string) => ({
++          matches: query === '(any-pointer: coarse)' ? coarse : query === '(display-mode: standalone)' && display === 'standalone',
++        }),
++      },
++      document: { documentElement: { setAttribute } },
++    })
++    if (expected) expect(setAttribute).toHaveBeenCalledWith('data-home-screen-touch', '')
++    else expect(setAttribute).not.toHaveBeenCalled()
++  })
++
++  it('limits calendar zoom only when installed and keeps native vertical panning', () => {
++    const calendar = fs.readFileSync(path.join(process.cwd(), 'src/components/tabs/CalendarTab.tsx'), 'utf8')
++    expect(css).toMatch(/html\[data-home-screen-touch\] :where\(body, [^)]*\.overflow-y-auto[^)]*\) \{\s*touch-action: pan-x pan-y;/)
++    expect(css).toMatch(/^html\[data-home-screen-touch\] \.calendar-touch-navigation,\nhtml\[data-home-screen-touch\] \.calendar-touch-navigation \.overflow-y-auto \{\s*touch-action: pan-y;/m)
++    expect(css).not.toMatch(/^\s*\.calendar-touch-navigation[\s,{]/m)
++    expect(calendar).not.toMatch(/style=\{\{\s*touchAction: isModalOpen/)
++    expect(calendar).toContain("isModalOpen ? '' : ' calendar-touch-navigation'")
++    expect(css).not.toMatch(/!important/)
++    expect(css).toMatch(/html\[data-home-screen-touch\] \.pwa-focus-min \{\s*font-size: max\(16px, 1rem\);/)
++    expect(layout).not.toMatch(/userScalable|maximumScale|minimumScale/)
++    expect(boot).not.toMatch(/preventDefault|touchstart|touchend|gesturestart/)
++  })
++})
+diff --git a/src/__tests__/components/CalendarTab.test.tsx b/src/__tests__/components/CalendarTab.test.tsx
+index 0f7b4be0bed1ac76fd0fed64b1aa498c724a57e2..f62baecfd756e489193b6266ad998b29fd4f989d 100644
+--- a/src/__tests__/components/CalendarTab.test.tsx
++++ b/src/__tests__/components/CalendarTab.test.tsx
+@@ -877,14 +877,14 @@
+     expect(callsAfter).toBeGreaterThan(callsBefore)
+   })
+ 
+-  it('달력은 모달이 없을 때 세로 스크롤과 웹 핀치를 허용한다', async () => {
++  it('모달이 없을 때 달력 스와이프 전용 터치 규칙이 적용된다', async () => {
+     const { container } = render(
+       <CalendarTab {...defaultProps} />
+     )
+     await act(async () => {})
+ 
+     const wrapper = container.firstChild as HTMLElement
+-    expect(wrapper.style.touchAction).toBe('pan-y pinch-zoom')
++    expect(wrapper).toHaveClass('calendar-touch-navigation')
+   })
+ 
+   it('일정 추가는 달력의 날짜와 겹치지 않도록 헤더에 배치한다', async () => {
+@@ -1084,7 +1084,7 @@
+     })
+   })
+ 
+-  it('피커가 열린 상태에서 isModalOpen이 true가 되어 touch-action이 auto로 바뀐다', async () => {
++  it('피커가 열린 상태에서는 달력 스와이프 전용 터치 규칙이 해제된다', async () => {
+     const today = new Date()
+     const { container } = render(
+       <CalendarTab {...defaultProps} />
+@@ -1094,7 +1094,7 @@
+     fireEvent.click(screen.getByRole('button', { name: new RegExp(`${today.getFullYear()}년`) }))
+ 
+     const wrapper = container.firstChild as HTMLElement
+-    expect(wrapper.style.touchAction).toBe('auto')
++    expect(wrapper).not.toHaveClass('calendar-touch-navigation')
+   })
+ 
+   it('월 이동 중에도 전체 스피너 대신 캘린더 그리드를 유지한다', async () => {
+diff --git a/src/__tests__/hooks/useSwipe.test.ts b/src/__tests__/hooks/useSwipe.test.ts
+index 4358ffbf3667e5ba567584f1fea77eb58247664b..1de93ff8af9b87c9d701be2cc1b6cd8cbf4ef640 100644
+--- a/src/__tests__/hooks/useSwipe.test.ts
++++ b/src/__tests__/hooks/useSwipe.test.ts
+@@ -6,7 +6,7 @@ function makeTouchEvent(x: number, y: number) {
+ }
+ 
+ function makeChangedTouchEvent(x: number, y: number) {
+-  return { changedTouches: [{ clientX: x, clientY: y }] } as unknown as React.TouchEvent
++  return { touches: [], changedTouches: [{ clientX: x, clientY: y }] } as unknown as React.TouchEvent
+ }
+ 
+ describe('useSwipe', () => {
+@@ -54,6 +54,29 @@ describe('useSwipe', () => {
+     expect(onSwipeLeft).not.toHaveBeenCalled()
+   })
+ 
++  it('does not change months after a second finger joins, but accepts the next swipe', () => {
++    const onSwipeLeft = jest.fn()
++    const { result } = renderHook(() => useSwipe({ onSwipeLeft }))
++    result.current.onTouchStart(makeTouchEvent(200, 100))
++    result.current.onTouchStart({ touches: [{ clientX: 200, clientY: 100 }, { clientX: 260, clientY: 100 }] } as unknown as React.TouchEvent)
++    result.current.onTouchEnd(makeChangedTouchEvent(100, 100))
++    expect(onSwipeLeft).not.toHaveBeenCalled()
++    result.current.onTouchStart(makeTouchEvent(200, 100))
++    result.current.onTouchEnd(makeChangedTouchEvent(100, 100))
++    expect(onSwipeLeft).toHaveBeenCalledTimes(1)
++  })
++
++  it('drops cancelled swipes and rejects touchend when another finger remains', () => {
++    const onSwipeLeft = jest.fn()
++    const { result } = renderHook(() => useSwipe({ onSwipeLeft }))
++    result.current.onTouchStart(makeTouchEvent(200, 100))
++    result.current.onTouchCancel()
++    result.current.onTouchEnd(makeChangedTouchEvent(100, 100))
++    result.current.onTouchStart(makeTouchEvent(200, 100))
++    result.current.onTouchEnd({ touches: [{ clientX: 250, clientY: 100 }], changedTouches: [{ clientX: 100, clientY: 100 }] } as unknown as React.TouchEvent)
++    expect(onSwipeLeft).not.toHaveBeenCalled()
++  })
++
+   it('커스텀 threshold를 사용한다', () => {
+     const onSwipeLeft = jest.fn()
+     const { result } = renderHook(() => useSwipe({ onSwipeLeft, threshold: 100 }))
+diff --git a/src/app/home-screen-touch.css b/src/app/home-screen-touch.css
+new file mode 100644
+index 0000000000000000000000000000000000000000..2397e53ed18f9098e6cfb96c8df8176204ee54ab
+--- /dev/null
++++ b/src/app/home-screen-touch.css
+@@ -0,0 +1,21 @@
++/* Restrict native page zoom in installed touch apps, not browser tabs.
++ * WebKit can restart touch-action at a scroll container. Scope the same
++ * policy to our overflow utilities while still allowing native panning. */
++html[data-home-screen-touch],
++html[data-home-screen-touch] :where(body, .overflow-auto, .overflow-scroll, .overflow-x-auto, .overflow-y-auto, .overflow-x-scroll, .overflow-y-scroll) {
++  touch-action: pan-x pan-y;
++}
++
++/* Ordinary tabs keep their browser's native zoom gestures.
++ * The installed calendar needs vertical panning when a dense month scrolls.
++ * Repeat the policy at the nearest scroller, where WebKit may resolve it. */
++html[data-home-screen-touch] .calendar-touch-navigation,
++html[data-home-screen-touch] .calendar-touch-navigation .overflow-y-auto {
++  touch-action: pan-y;
++}
++
++/* Editing controls that otherwise render below iOS's focus-zoom threshold.
++ * Do not cap root text enlargement or use this for a larger input title. */
++html[data-home-screen-touch] .pwa-focus-min {
++  font-size: max(16px, 1rem);
++}
+diff --git a/src/app/join/page.tsx b/src/app/join/page.tsx
+index f57dfc9cb3904397030306c9144fa00a80606552..01495970d4e318e9fb29aa0bab88ef53321039b1 100644
+--- a/src/app/join/page.tsx
++++ b/src/app/join/page.tsx
+@@ -73,7 +73,7 @@ function JoinInner() {
+             placeholder="초대 코드 입력"
+             aria-label="초대 코드"
+             maxLength={24}
+-            className="w-full px-4 py-3 rounded-xl border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-800 text-stone-800 dark:text-stone-100 font-mono text-sm text-center focus:outline-none focus:ring-2 focus:ring-accent-300 mb-4"
++            className="w-full px-4 py-3 rounded-xl border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-800 text-stone-800 dark:text-stone-100 font-mono text-sm pwa-focus-min text-center focus:outline-none focus:ring-2 focus:ring-accent-300 mb-4"
+           />
+           {error && <p className="text-xs text-red-400 mb-3">{error}</p>}
+           <button
+diff --git a/src/app/layout.tsx b/src/app/layout.tsx
+index 652ab336980567e744f82cf6e0d2fd159d3177a1..5121678d2f72f9102dc90fc35dfbc3c72874cc38 100644
+--- a/src/app/layout.tsx
++++ b/src/app/layout.tsx
+@@ -3,6 +3,7 @@ import { ThemeProvider } from 'next-themes'
+ import { PreHydrationSplash } from '@/components/PreHydrationSplash'
+ import { DevicePrivacyGate } from '@/components/DevicePrivacyGate'
+ import './globals.css'
++import './home-screen-touch.css'
+ 
+ export const metadata: Metadata = {
+   title: 'Koko',
+@@ -26,6 +27,9 @@ export const viewport: Viewport = {
+   ],
+ }
+ 
++// navigator.standalone also covers iOS Home Screen apps reporting fullscreen.
++const HOME_SCREEN_TOUCH_SCRIPT = `(function(){var n=window.navigator;var ua=n.userAgent;var coarse=window.matchMedia('(any-pointer: coarse)').matches;var standalone=coarse&&window.matchMedia('(display-mode: standalone)').matches;var ios=/iPhone|iPad|iPod/i.test(ua)||(n.platform==='MacIntel'&&n.maxTouchPoints>1&&coarse);var platform=n.userAgentData&&n.userAgentData.platform;var android=platform?platform.toLowerCase()==='android':/(^|[^a-z])Android([^a-z]|$)/i.test(ua);if((ios&&(n.standalone===true||standalone))||(android&&standalone)){document.documentElement.setAttribute('data-home-screen-touch','');}})();`
++
+ // Applies accent theme and dark class before first paint to prevent FOUC.
+ // next-themes stores dark/light preference under 'theme' key in localStorage.
+ const HEAD_SCRIPT = `(function(){var de=document.documentElement;var k='koko_theme';var ls=null;try{ls=localStorage.getItem(k);}catch(e){}if(ls){de.setAttribute('data-theme',ls);}else{var m=document.cookie.match('(?:^|;)\\s*'+k+'=([^;]+)');if(m)de.setAttribute('data-theme',m[1]);}var t=null;try{t=localStorage.getItem('theme');}catch(e){}var dark=(t==='dark')||(t!=='light'&&window.matchMedia('(prefers-color-scheme:dark)').matches);de.classList.add(dark?'dark':'light');})();`
+@@ -54,6 +58,7 @@ export default function RootLayout({
+         />
+         <link rel="preload" href="/logo.webp" as="image" />
+         <style dangerouslySetInnerHTML={{ __html: `#koko-pre-splash{background:#fafaf9}@media(prefers-color-scheme:dark){#koko-pre-splash{background:#0f0e0d}}.light #koko-pre-splash{background:#fafaf9}.dark #koko-pre-splash{background:#0f0e0d}` }} />
++        <script dangerouslySetInnerHTML={{ __html: HOME_SCREEN_TOUCH_SCRIPT }} />
+       </head>
+       <body className="min-h-full flex flex-col bg-[var(--background)] text-[var(--foreground)]">
+         <PreHydrationSplash />
+diff --git a/src/components/calendar/CalendarDetailScreen.tsx b/src/components/calendar/CalendarDetailScreen.tsx
+index 37ed16680e9c1a5fe5985838d4006602a3947f81..635ac22176320d14697438b93b3d2008f02b39ac 100644
+--- a/src/components/calendar/CalendarDetailScreen.tsx
++++ b/src/components/calendar/CalendarDetailScreen.tsx
+@@ -137,7 +137,7 @@ export function CalendarDetailScreen({
+               onChange={(e) => setName(e.target.value)}
+               placeholder="캘린더 이름"
+               maxLength={30}
+-              className="w-full px-3 py-2.5 rounded-xl border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-800 text-stone-800 dark:text-stone-100 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-accent-400 text-sm"
++              className="w-full px-3 py-2.5 rounded-xl border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-800 text-stone-800 dark:text-stone-100 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-accent-400 text-sm pwa-focus-min"
+             />
+           </div>
+ 
+diff --git a/src/components/calendar/EventDatePicker.tsx b/src/components/calendar/EventDatePicker.tsx
+index 26c9abf3877062c2c360a947ffd9365e69d0c8d3..d0051373a9114323dab16b3a16a3db2a64d4a3ab 100644
+--- a/src/components/calendar/EventDatePicker.tsx
++++ b/src/components/calendar/EventDatePicker.tsx
+@@ -120,7 +120,7 @@ export function EventDatePicker({ field, className, value, min, max, disabled =
+             const key = event.target.value
+             if (!recurrence || inRange(key)) onChange(key)
+           }}
+-          className={`absolute inset-0 h-full w-full opacity-0 ${disabled ? 'cursor-default' : 'cursor-pointer'}`}
++          className={`absolute inset-0 h-full w-full pwa-focus-min opacity-0 ${disabled ? 'cursor-default' : 'cursor-pointer'}`}
+         />
+       </label>
+     )
+diff --git a/src/components/calendar/RecurrenceCustomModal.tsx b/src/components/calendar/RecurrenceCustomModal.tsx
+index c46d30bf442bc34623a1e9e93c4df0c6c838ec0f..38d770f11853018b8f4f1f3ffb8e87ddffa93f0b 100644
+--- a/src/components/calendar/RecurrenceCustomModal.tsx
++++ b/src/components/calendar/RecurrenceCustomModal.tsx
+@@ -203,7 +203,7 @@ export function RecurrenceCustomModal({ initial, startDate, onSave, onBack }: Pr
+                   aria-label="반복 간격"
+                   value={interval}
+                   onChange={(e) => handleIntervalChange(e.target.value)}
+-                  className="w-14 rounded-lg border border-stone-200 bg-white px-2 py-1 text-right text-sm text-stone-700 focus:outline-none focus:ring-2 focus:ring-accent-400 dark:border-stone-600 dark:bg-stone-900 dark:text-stone-100"
++                  className="w-14 rounded-lg border border-stone-200 bg-white px-2 py-1 text-right text-sm pwa-focus-min text-stone-700 focus:outline-none focus:ring-2 focus:ring-accent-400 dark:border-stone-600 dark:bg-stone-900 dark:text-stone-100"
+                 />
+                 <span>{intervalUnit}</span>
+               </label>
+diff --git a/src/components/reminders/ReminderDetailView.tsx b/src/components/reminders/ReminderDetailView.tsx
+index 5a4ab86d8dae573357c324cba47ba472336a37ca..fbca97dceac1b6fab323986ae164699f0fab689f 100644
+--- a/src/components/reminders/ReminderDetailView.tsx
++++ b/src/components/reminders/ReminderDetailView.tsx
+@@ -827,7 +827,7 @@ export function ReminderDetailView({
+                 value={list.reminder_group_id ?? ''}
+                 disabled={groupSaving}
+                 onChange={(event) => void handleGroupChange(event.target.value)}
+-                className="min-w-0 flex-1 rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-2 text-sm font-medium text-stone-700 outline-none transition-colors focus:ring-2 focus:ring-accent-300 disabled:opacity-50 dark:border-stone-700 dark:bg-stone-900 dark:text-stone-200"
++                className="min-w-0 flex-1 rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-2 text-sm pwa-focus-min font-medium text-stone-700 outline-none transition-colors focus:ring-2 focus:ring-accent-300 disabled:opacity-50 dark:border-stone-700 dark:bg-stone-900 dark:text-stone-200"
+               >
+                 <option value="">가족 전체</option>
+                 {groups.map((group) => (
+diff --git a/src/components/reminders/ReminderGroupListSheet.tsx b/src/components/reminders/ReminderGroupListSheet.tsx
+index 7b0ae11cd4269a2ea8b746b053c08b36de3a3fe9..ec4d2782b8b2bb3d76b9cd5058fd4379ea51ed39 100644
+--- a/src/components/reminders/ReminderGroupListSheet.tsx
++++ b/src/components/reminders/ReminderGroupListSheet.tsx
+@@ -487,7 +487,7 @@ function ReminderGroupDetailScreen({
+               onChange={(e) => setName(e.target.value)}
+               placeholder="그룹 이름"
+               maxLength={30}
+-              className="w-full rounded-xl border border-stone-200 bg-stone-50 px-3 py-2.5 text-sm text-stone-800 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-accent-400 dark:border-stone-700 dark:bg-stone-800 dark:text-stone-100"
++              className="w-full rounded-xl border border-stone-200 bg-stone-50 px-3 py-2.5 text-sm pwa-focus-min text-stone-800 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-accent-400 dark:border-stone-700 dark:bg-stone-800 dark:text-stone-100"
+             />
+           </div>
+ 
+diff --git a/src/components/reminders/ReminderItem.tsx b/src/components/reminders/ReminderItem.tsx
+index eaf13a146e7b93e05f0d33e0573510dd25148854..dcaf51ca69de4db7998b402230dad10991437ad9 100644
+--- a/src/components/reminders/ReminderItem.tsx
++++ b/src/components/reminders/ReminderItem.tsx
+@@ -188,7 +188,7 @@ export function ReminderItem({
+           onCompositionStart={() => { composingRef.current = true }}
+           onCompositionEnd={() => { composingRef.current = false }}
+           onKeyDown={handleKeyDown}
+-          className="min-w-0 flex-1 text-stone-800 dark:text-stone-100 bg-transparent border-b border-accent-400 outline-none"
++          className="min-w-0 flex-1 pwa-focus-min text-stone-800 dark:text-stone-100 bg-transparent border-b border-accent-400 outline-none"
+           aria-label="아이템 이름 수정"
+         />
+       ) : (
+diff --git a/src/components/tabs/CalendarTab.tsx b/src/components/tabs/CalendarTab.tsx
+index 26a94bfc8eeb847302c7eba798e3d830b6ec3f7c..56ae184f3cc2665172cdd603a62ec632c8fb5d17 100644
+--- a/src/components/tabs/CalendarTab.tsx
++++ b/src/components/tabs/CalendarTab.tsx
+@@ -754,7 +754,7 @@
+     setSelectedDate(null)
+   }
+ 
+-  const { onTouchStart, onTouchEnd } = useSwipe({
++  const { onTouchStart, onTouchEnd, onTouchCancel } = useSwipe({
+     onSwipeLeft: nextMonth,
+     onSwipeRight: prevMonth,
+   })
+@@ -1232,12 +1232,12 @@
+   return (
+     <div
+       ref={containerRef}
+-      className="relative w-full flex-1 min-h-0 flex flex-col bg-white dark:bg-stone-950 overflow-hidden"
+-      style={{ touchAction: isModalOpen ? 'auto' : 'pan-y pinch-zoom' }}
++      className={`relative w-full flex-1 min-h-0 flex flex-col bg-white dark:bg-stone-950 overflow-hidden${isModalOpen ? '' : ' calendar-touch-navigation'}`}
+       onTouchStart={(event) => { if (!isModalOpen) onTouchStart(event) }}
+       onTouchEnd={(event) => {
+         if (!isModalOpen && !eventDragGestureRef.current) onTouchEnd(event)
+       }}
++      onTouchCancel={onTouchCancel}
+     >
+       {/* 헤더 */}
+       <div
+diff --git a/src/hooks/useSwipe.ts b/src/hooks/useSwipe.ts
+index ba1ea5e4ca17d148ff446b46632f2f61cf6e4195..cfa224b6e0baf1ffbe7315c62d1b0952622b1183 100644
+--- a/src/hooks/useSwipe.ts
++++ b/src/hooks/useSwipe.ts
+@@ -8,23 +8,31 @@ interface UseSwipeOptions {
+ }
+ 
+ export function useSwipe({ onSwipeLeft, onSwipeRight, threshold = 50 }: UseSwipeOptions) {
+-  const startX = useRef(0)
+-  const startY = useRef(0)
++  const start = useRef<{ x: number; y: number } | null>(null)
+ 
+   const onTouchStart = (e: React.TouchEvent) => {
+-    startX.current = e.touches[0].clientX
+-    startY.current = e.touches[0].clientY
++    // In either display mode a second finger must not change months.
++    const touch = e.touches.length === 1 ? e.touches[0] : null
++    start.current = touch ? { x: touch.clientX, y: touch.clientY } : null
++  }
++
++  const onTouchCancel = () => {
++    start.current = null
+   }
+ 
+   const onTouchEnd = (e: React.TouchEvent) => {
+-    const deltaX = e.changedTouches[0].clientX - startX.current
+-    const deltaY = e.changedTouches[0].clientY - startY.current
++    const point = start.current
++    start.current = null
++    if (!point || e.touches.length > 0 || e.changedTouches.length !== 1) return
++
++    const deltaX = e.changedTouches[0].clientX - point.x
++    const deltaY = e.changedTouches[0].clientY - point.y
+ 
+     if (Math.abs(deltaX) < threshold || Math.abs(deltaX) <= Math.abs(deltaY)) return
+ 
+     if (deltaX < 0) onSwipeLeft?.()
+     else onSwipeRight?.()
+   }
+ 
+-  return { onTouchStart, onTouchEnd }
++  return { onTouchStart, onTouchEnd, onTouchCancel }
+ }
