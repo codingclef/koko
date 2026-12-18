@@ -6,6 +6,7 @@ import { useModalFocus } from '@/hooks/useModalFocus'
 import type { Calendar, CalendarEvent } from '@/lib/calendar'
 import { resolveEventDisplayColor } from '@/lib/label-colors'
 import { isEventOnDate } from '@/lib/calendar-grid'
+import type { Holiday } from '@/types/holidays'
 
 function formatHHMM(isoString: string): string {
   return new Date(isoString).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', hour12: false })
@@ -26,18 +27,26 @@ function formatDate(date: Date): string {
 interface Props {
   date: Date
   events: CalendarEvent[]
+  holidays?: Holiday[]
   calendars: Calendar[]
   onClose: () => void
   onSelectEvent: (event: CalendarEvent) => void
   onAddEvent: () => void
 }
 
-export function DayEventsSheet({ date, events, calendars, onClose, onSelectEvent, onAddEvent }: Props) {
+export function DayEventsSheet({ date, events, holidays = [], calendars, onClose, onSelectEvent, onAddEvent }: Props) {
   const calendarMap = new Map(calendars.map((c) => [c.id, c]))
   const titleId = useId()
   const dialogRef = useModalFocus(onClose)
 
   const dayEvents = events.filter((e) => isEventOnDate(e, date))
+  const dateKey = [
+    date.getFullYear(),
+    String(date.getMonth() + 1).padStart(2, '0'),
+    String(date.getDate()).padStart(2, '0'),
+  ].join('-')
+  const dayHolidays = holidays.filter((holiday) => holiday.date === dateKey)
+  const holidayTitleId = `${titleId}-holidays`
 
   return (
     <div className="fixed inset-0 z-[60] flex flex-col justify-end bg-stone-950/30 [&[inert]]:opacity-0" onClick={onClose}>
@@ -76,11 +85,28 @@ export function DayEventsSheet({ date, events, calendars, onClose, onSelectEvent
 
         {/* 일정 목록 */}
         <div className="overflow-y-auto flex-1 px-4 pb-4">
-          {dayEvents.length === 0 ? (
+          {dayHolidays.length > 0 && (
+            <section aria-labelledby={holidayTitleId} className={dayEvents.length > 0 ? 'mb-3' : undefined}>
+              <h4 id={holidayTitleId} className="mb-1.5 text-xs font-semibold text-stone-600 dark:text-stone-400">공휴일</h4>
+              <ul role="list" className="space-y-1.5">
+                {dayHolidays.map((holiday) => (
+                  <li
+                    key={`${holiday.countryCode}-${holiday.localName}`}
+                    lang={holiday.countryCode === 'JP' ? 'ja' : holiday.countryCode === 'KR' ? 'ko' : undefined}
+                    className="whitespace-normal [overflow-wrap:anywhere] rounded-lg bg-red-50 px-3 py-2 text-sm font-medium text-red-950 dark:bg-red-950/40 dark:text-red-100"
+                  >
+                    {holiday.localName}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+          {dayEvents.length === 0 && dayHolidays.length === 0 && (
             <div className="flex flex-col items-center justify-center py-10 text-center">
               <p className="text-stone-600 dark:text-stone-400 text-sm">이날은 일정이 없어요.</p>
             </div>
-          ) : (
+          )}
+          {dayEvents.length > 0 && (
             <div className="space-y-2">
               {dayEvents.map((evt) => {
                 const cal = evt.calendar_id ? calendarMap.get(evt.calendar_id) : null

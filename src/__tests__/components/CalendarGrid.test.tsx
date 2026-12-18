@@ -662,6 +662,24 @@ describe('CalendarGrid', () => {
     expect(defaultProps.onSelectDate).toHaveBeenCalledTimes(1)
   })
 
+  it('일정 3개는 전부 표시하고 4개째부터 가운데의 +N으로 같은 날짜를 연다', () => {
+    const events = Array.from({ length: 4 }, (_, index) => makeEvent({
+      id: `overflow-${index}`, title: `일정 ${index + 1}`,
+    }))
+    const moreLabel = '2025년 6월 15일 일정 1개 더 보기'
+    const { rerender } = render(<CalendarGrid {...defaultProps} events={events.slice(0, 3)} />)
+    expect(screen.queryByRole('button', { name: /일정 .*개 더 보기/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '일정 3' })).toBeInTheDocument()
+
+    rerender(<CalendarGrid {...defaultProps} events={events} />)
+    const more = screen.getByRole('button', { name: moreLabel })
+    expect(more).toHaveTextContent('+1')
+    expect(more).toHaveClass('w-full', 'text-center', 'text-stone-600', 'dark:text-stone-400')
+    expect(screen.queryByRole('button', { name: '일정 4' })).not.toBeInTheDocument()
+    fireEvent.click(more)
+    expect(defaultProps.onSelectDate).toHaveBeenCalledWith(new Date(2025, 5, 15))
+  })
+
   it('holidays prop이 있으면 해당 날짜에 공휴일 칩이 렌더링된다', () => {
     const holidays: Holiday[] = [
       { date: '2025-06-06', localName: '현충일', countryCode: 'KR' },
