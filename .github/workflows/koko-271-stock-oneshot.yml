@@ -1,0 +1,27 @@
+name: Stock KoKo #271 synthetic cutover rehearsal
+on:
+  push:
+    branches:
+      - feature/qa-koko-271-stock-rehearsal-20261218
+permissions:
+  contents: read
+concurrency:
+  group: koko-271-stock-fixture
+  cancel-in-progress: false
+jobs:
+  fixture:
+    if: ${{ github.repository == 'codingclef/koko' && github.ref == 'refs/heads/feature/qa-koko-271-stock-rehearsal-20261218' && github.event_name == 'push' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    steps:
+      - name: Obtain only the reviewed branch-only workflow source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Use Node 22 for the disposable stock rehearsal (no cache)
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Verify locally using only synthetic users and storage
+        run: bash tools/qa/koko-271/run.sh
