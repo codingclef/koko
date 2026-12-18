@@ -6,9 +6,13 @@ html[data-home-screen-touch] :where(body, .overflow-auto, .overflow-scroll, .ove
   touch-action: pan-x pan-y;
 }
 
-/* Ordinary tabs keep their browser's native zoom gestures.
- * The installed calendar needs vertical panning when a dense month scrolls.
- * Repeat the policy at the nearest scroller, where WebKit may resolve it. */
+/* Preserve the shipped web calendar's gesture policy on its wrapper only.
+ * The installed calendar still needs vertical panning when a dense month scrolls.
+ * Repeat the installed override at the nearest scroller for WebKit. */
+.calendar-touch-navigation {
+  touch-action: pan-y pinch-zoom;
+}
+
 html[data-home-screen-touch] .calendar-touch-navigation,
 html[data-home-screen-touch] .calendar-touch-navigation .overflow-y-auto {
   touch-action: pan-y;

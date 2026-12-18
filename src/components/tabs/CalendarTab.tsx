@@ -757,6 +757,7 @@ export function CalendarTab({
   const { onTouchStart, onTouchEnd, onTouchCancel } = useSwipe({
     onSwipeLeft: nextMonth,
     onSwipeRight: prevMonth,
+    requireSingleTouch: () => document.documentElement.hasAttribute('data-home-screen-touch'),
   })
 
   const toggleCalendar = (id: string) => {
