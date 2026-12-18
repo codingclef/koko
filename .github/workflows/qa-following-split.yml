@@ -1,0 +1,108 @@
+name: KoKo following recurring edit native browser acceptance
+
+on:
+  push:
+    branches: [feature/qa-following-split-a6d27c68]
+
+permissions:
+  contents: read
+
+jobs:
+  isolated:
+    if: github.run_attempt == 1 && github.repository == 'codingclef/koko'
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    steps:
+      - name: Reject nonstandard or non-Linux executor
+        env:
+          EXPECTED_HOST: ${{ runner.environment }}
+        run: test "$EXPECTED_HOST" = github-hosted && test "$RUNNER_OS" = Linux
+      - name: Checkout exact QA provenance
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 4
+          persist-credentials: false
+      - name: Set up repository Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .nvmrc
+      - name: Verify branch exclusions, fixture bytes and exact public candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=a6d27c682810a666cc97b8c82639458e5d9c3875
+          old=9c963670c40b41d20707d41684c651ac3a2baaf9
+          candidate=75f47381866bf9cca5551318510db2a9c4f17a80
+          test "$(git rev-parse HEAD^^^)" = "$base"
+          test "$(git diff --name-only "$base" HEAD^^)" = vercel.json
+          test "$(git diff --name-only HEAD^^ HEAD^)" = "$(printf '%s\n' qa/following-split/controller.py qa/following-split/run-native.sh)"
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/qa-following-split.yml
+          node - "$base" <<'JS'
+          const assert=require('node:assert/strict')
+          const fs=require('node:fs')
+          const {execFileSync}=require('node:child_process')
+          const base=JSON.parse(execFileSync('git',['show',process.argv[2]+':vercel.json'],{encoding:'utf8'}))
+          assert.equal(typeof base.git?.deploymentEnabled === 'boolean',false)
+          assert.deepStrictEqual(JSON.parse(fs.readFileSync('vercel.json','utf8')),
+            {...base,git:{...base.git,deploymentEnabled:{...base.git?.deploymentEnabled,'feature/qa-following-split-a6d27c68':false}}})
+          JS
+          echo 'b47ba3efcc6f384a66f81b60c6e632315a06ef8a61a47def94ee4fb7a6bfad36  qa/following-split/controller.py' | sha256sum -c --strict
+          echo 'a38943c6cdbb5853f408e5d43711a8b8bb3b7ea4d5ad6603f2feb552b5ee69bd  qa/following-split/run-native.sh' | sha256sum -c --strict
+          git fetch --no-tags --depth=1 https://github.com/codingclef/koko.git "$old" "$candidate"
+          git worktree add --detach "$RUNNER_TEMP/koko-116-app" "$base"
+          git diff --binary "$old" "$candidate" >"$RUNNER_TEMP/koko-116-reviewed.patch"
+          git -C "$RUNNER_TEMP/koko-116-app" apply --check "$RUNNER_TEMP/koko-116-reviewed.patch"
+          git -C "$RUNNER_TEMP/koko-116-app" apply "$RUNNER_TEMP/koko-116-reviewed.patch"
+          git -C "$RUNNER_TEMP/koko-116-app" diff --check
+          python3 - "$RUNNER_TEMP/koko-116-app" "$GITHUB_WORKSPACE/qa/following-split/controller.py" <<'PY'
+          from pathlib import Path
+          import hashlib, os, subprocess, sys, json
+          app=Path(sys.argv[1]).resolve(); controller=Path(sys.argv[2]).resolve()
+          manifest = json.loads('''{"src/__tests__/api/events/recurring.test.ts":"b26ba5a753c4584cc4cf081fbcd6f88f06d6c1e4e62bc501a7d5bbd65f01c1ea","src/__tests__/components/CalendarTab.test.tsx":"56981ad7e3cb94eb06c2206058fb32d6c083c8bbe8bd406ba075ac07f8bec4e7","src/__tests__/lib/lunar-recurrence-sql.test.ts":"28375e4d689df21e6d891975a212cbe8e406ce78e078eff088297ffaf6bffbb9","src/app/api/events/[id]/route.ts":"e3925ddfc3bfdf9656f526fd7688856d3d4577bd31559629920891f55c32d49c","src/components/calendar/EventFormModal.tsx":"5756957db7241aefbbc1c822d1ffea4c197c64577efd09449fa5770c9b536560","src/components/tabs/CalendarTab.tsx":"eca2ccb358d078242de38e90d621676ff323eb83ee2631880fd83fd8a42f3771","src/lib/calendar.ts":"d976adc9fe7659be4faefdc0ae3249bc5049b158a0a49cea82c509746139814c","src/lib/following-edit.ts":"356489ed0519650f5880b1b8b4f48fcdeda8f8eb958fc37f2bd252fd9370a68d","src/types/database.ts":"bd48c78dcb744702e1e71dd4dd8068822c87027a072f5511cc847ec7b99de874","supabase/migrations/20261218000000_preserve_following_event_edits.sql":"19f491c3081b7e053f259d585b226e11a9f827503d5bdf6a53a3edaa050d111b","supabase/tests/following_event_edits.sql":"e65c4001987fb3e399faf078d977fdea466adcf29d49e607cab0fba760e83275","supabase/tests/runner/reminder-group-access.mjs":"4d36196f4d44149b5d5b9e604b0eb6c76a55f8961bdc096ddbbba0f60bb54ad8"}''')
+          assert hashlib.sha256(controller.read_bytes()).hexdigest()=='b47ba3efcc6f384a66f81b60c6e632315a06ef8a61a47def94ee4fb7a6bfad36'
+          for name, sha in manifest.items():
+              p=app/name
+              assert p.is_file() and not p.is_symlink() and p.resolve().is_relative_to(app)
+              assert hashlib.sha256(p.read_bytes()).hexdigest()==sha
+          def paths(args):
+              b=subprocess.check_output(['git','-C',str(app),*args])
+              return {os.fsdecode(s) for s in b.split(b'\0') if s}
+          assert paths(['diff','--name-only','-z','HEAD']) | paths(['ls-files','--others','--exclude-standard','-z']) == set(manifest)
+          for root, dirs, files in os.walk(app,followlinks=False):
+              dirs[:]=[d for d in dirs if d not in {'.git','node_modules'}]
+              assert not any(n=='.env' or n.startswith('.env.') for n in (*files,*dirs))
+          assert not (app/'.next').exists(), 'Expected clean build tree'
+          for n in ('SUPABASE_ACCESS_TOKEN','SUPABASE_DB_PASSWORD','SUPABASE_PROJECT_ID',
+                    'NEXT_PUBLIC_SUPABASE_URL','NEXT_PUBLIC_SUPABASE_ANON_KEY','SUPABASE_SERVICE_ROLE_KEY',
+                    'CRON_SECRET','NEXT_PUBLIC_VAPID_PUBLIC_KEY','VAPID_PRIVATE_KEY','VERCEL_TOKEN','NODE_OPTIONS'):
+              assert not os.getenv(n), 'Externally supplied app configuration is not allowed'
+          PY
+      - name: Install pinned dependencies and verify with synthetic settings
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/koko-116-app"
+          npm ci --no-audit --no-fund
+          npm run lint
+          ./node_modules/.bin/tsc --noEmit
+          export NEXT_PUBLIC_SUPABASE_URL=http://127.0.0.1:54321
+          export NEXT_PUBLIC_SUPABASE_ANON_KEY=synthetic-next-tests-only
+          export SUPABASE_SERVICE_ROLE_KEY=synthetic-next-tests-only
+          keys="$(node -e 'const k=require("web-push").generateVAPIDKeys();process.stdout.write(k.publicKey+" "+k.privateKey+"\n")')"
+          read -r NEXT_PUBLIC_VAPID_PUBLIC_KEY VAPID_PRIVATE_KEY <<< "$keys"
+          export NEXT_PUBLIC_VAPID_PUBLIC_KEY VAPID_PRIVATE_KEY
+          unset keys
+          npm test -- --runInBand src/__tests__/api/events/recurring.test.ts src/__tests__/components/CalendarTab.test.tsx src/__tests__/lib/lunar-recurrence-sql.test.ts
+          npm --prefix supabase/tests/runner ci --ignore-scripts --no-audit --no-fund
+          npm --prefix supabase/tests/runner test
+      - name: Native local Supabase and rendered recurring-edit verification
+        shell: bash
+        env:
+          KOKO_QA_RUNNER_ENV: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test -x /usr/bin/google-chrome || test -x /usr/bin/chromium
+          python3 -m venv "$RUNNER_TEMP/koko-116-python"
+          "$RUNNER_TEMP/koko-116-python/bin/pip" install --disable-pip-version-check 'playwright==1.62.0'
+          export PATH="$RUNNER_TEMP/koko-116-python/bin:$PATH"
+          bash qa/following-split/run-native.sh "$RUNNER_TEMP/koko-116-app" "$GITHUB_WORKSPACE/qa/following-split/controller.py"
