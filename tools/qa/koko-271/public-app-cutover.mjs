@@ -183,7 +183,108 @@ async function transaction(db,sql,expected){
     await db.query('commit')
   } catch (e) {await db.query('rollback').catch(()=>{});throw e}
 }
-async function sessionContext(browser,app,api,storageKey,session) {
+const detailTopic=id=>'realtime:list_items_'+id
+function phoenixFrame(frame) {
+  if (frame.opcode!==1 || typeof frame.payloadData!=='string') return null
+  try {
+    const msg=JSON.parse(frame.payloadData)
+    if(Array.isArray(msg))return {join:msg[0],ref:msg[1],topic:msg[2],event:msg[3],status:msg[4]?.status}
+    if(msg&&typeof msg==='object')return {join:msg.join_ref,ref:msg.ref,topic:msg.topic,event:msg.event,status:msg.payload?.status}
+  }catch{}
+  return null
+}
+const normalRef = value => typeof value==='string' && /^[0-9]{1,24}$/.test(value) ? value : null
+function createDetailJoinWitness(api) {
+  let activeDocument
+  let serial=0
+  let unscoped=false
+  const sockets=new Map(), answers=new Map()
+  const counts={documents:0,routeChanges:0,opened:0,closed:0,offScope:0,joins:0,acks:0,wrongTopic:0,wrongJoinRef:0,unmatched:0,rejected:0,oldDocument:0}
+  const belongs=topic=>typeof topic==='string'&&topic.startsWith('realtime:list_items_')&&uuid(topic.slice('realtime:list_items_'.length))
+  const mainDocument=id=>{
+    if(typeof id==='string'&&id&&id!==activeDocument){activeDocument=id;answers.clear();counts.documents++}
+  }
+  const routeChange=()=>{counts.routeChanges++}
+  const rejectScope=()=>{unscoped=true;counts.offScope++}
+  const opened=(id,raw)=>{
+    try {
+      const w=new URL(raw)
+      if(w.protocol!=='ws:'||'http://'+w.host!==api||w.pathname!=='/realtime/v1/websocket'||w.username||w.password||w.hash||!activeDocument)return
+      counts.opened++
+      sockets.set(id,{document:activeDocument,pending:new Map()})
+    } catch {}
+  }
+  const closed=id=>{
+    if(sockets.delete(id)){
+      counts.closed++
+      for(const perSocket of answers.values())perSocket.delete(id)
+    }
+  }
+  function track(id,frame,direction) {
+    const socket=sockets.get(id)
+    if(!socket)return
+    const m=phoenixFrame(frame)
+    if(!m)return
+    if(socket.document!==activeDocument){
+      if(belongs(m.topic))counts.oldDocument++
+      return
+    }
+    if(direction==='send'&&m.event==='phx_join'&&belongs(m.topic)){
+      const ref=normalRef(m.ref),join=normalRef(m.join)
+      if(!ref||!join||ref!==join||socket.pending.has(ref)){counts.wrongJoinRef++;return}
+      counts.joins++
+      socket.pending.set(ref,{topic:m.topic,join,number:++serial})
+      return
+    }
+    if(direction!=='receive'||m.event!=='phx_reply')return
+    const ref=normalRef(m.ref),p=ref?socket.pending.get(ref):undefined
+    if(!p){if(belongs(m.topic))counts.unmatched++;return}
+    if(m.topic!==p.topic){counts.wrongTopic++;return}
+    if(normalRef(m.join)!==p.join){counts.wrongJoinRef++;return}
+    socket.pending.delete(ref)
+    if(m.status!=='ok'){counts.rejected++;return}
+    let perSocket=answers.get(m.topic)
+    if(!perSocket){perSocket=new Map();answers.set(m.topic,perSocket)}
+    const prior=perSocket.get(id)
+    if(!prior||prior.number<p.number)perSocket.set(id,{document:activeDocument,number:p.number})
+    counts.acks++
+  }
+  const checkpoint=()=>({document:activeDocument,serial})
+  const accepted=(id,floor)=>{
+    if(unscoped||!floor?.document||activeDocument!==floor.document)return false
+    const perSocket=answers.get(detailTopic(id))
+    if(!perSocket)return false
+    for(const [socket,a] of perSocket)if(a.document===floor.document&&sockets.has(socket)&&a.number>floor.serial)return true
+    return false
+  }
+  const trace=()=>({...counts,scopeClean:!unscoped})
+  return {mainDocument,routeChange,rejectScope,opened,closed,track,checkpoint,accepted,trace}
+}
+async function connectDetailJoinWitness(ctx,page,api) {
+  const cdp=await ctx.newCDPSession(page)
+  const witness=createDetailJoinWitness(api)
+  let topFrame
+  cdp.on('Page.frameNavigated',({frame})=>{
+    if(frame.parentId){witness.rejectScope();return}
+    topFrame=frame.id
+    witness.mainDocument(frame.loaderId)
+  })
+  cdp.on('Page.navigatedWithinDocument',({frameId})=>{if(frameId===topFrame)witness.routeChange()})
+  cdp.on('Page.frameAttached',()=>witness.rejectScope())
+  page.on('worker',()=>witness.rejectScope())
+  cdp.on('Network.webSocketCreated',({requestId,url})=>witness.opened(requestId,url))
+  cdp.on('Network.webSocketClosed',({requestId})=>witness.closed(requestId))
+  cdp.on('Network.webSocketFrameSent',({requestId,response})=>witness.track(requestId,response,'send'))
+  cdp.on('Network.webSocketFrameReceived',({requestId,response})=>witness.track(requestId,response,'receive'))
+  await cdp.send('Page.enable')
+  const {frameTree}=await cdp.send('Page.getFrameTree')
+  topFrame=frameTree.frame.id
+  witness.mainDocument(frameTree.frame.loaderId)
+  if((frameTree.childFrames?.length??0)>0 || page.workers().length>0)witness.rejectScope()
+  await cdp.send('Network.enable')
+  return witness
+}
+async function sessionContext(browser,app,api,storageKey,session,role) {
   const ctx=await browser.newContext({
     viewport:{width:393,height:852},
     isMobile:true,
@@ -203,30 +304,27 @@ async function sessionContext(browser,app,api,storageKey,session) {
   })
   const page=await ctx.newPage()
   page.setDefaultTimeout(6500)
-  let generation=0
-  const acknowledgements=new Map()
-  const parse=payload=>{
-    try{
-      const msg=JSON.parse(typeof payload==='string'?payload:payload.toString('utf8'))
-      return Array.isArray(msg)?{topic:msg[2],event:msg[3],payload:msg[4]}:msg
-    }catch{return null}
+  const witness=await connectDetailJoinWitness(ctx,page,api)
+  async function expectDetailJoin(id,floor) {
+    try {
+      await poll(()=>witness.accepted(id,floor),{name:'mounted app item broadcast subscription',time:8000})
+      log('browser-broadcast-observer', {role,result:'matched-fresh-ack',...witness.trace()})
+    }catch(err){
+      log('browser-broadcast-observer', {role,result:'no-fresh-ack',...witness.trace()})
+      throw err
+    }
   }
-  page.on('framenavigated',frame=>{if(frame===page.mainFrame()) generation++})
-  page.on('websocket',socket=>{
-    const current=generation
-    socket.on('framereceived',({payload})=>{
-      const m=parse(payload)
-      if(m?.event==='phx_reply'&&m.payload?.status==='ok') acknowledgements.set(m.topic,current)
-    })
-  })
-  const expectDetailJoin=id=>poll(()=>acknowledgements.get('realtime:list_items_'+id)===generation,{name:'mounted app item broadcast subscription',time:8000})
-  return {ctx,page,expectDetailJoin}
+  return {ctx,page,checkpoint:witness.checkpoint,expectDetailJoin}
 }
-async function openList(page, origin, name) {
+async function openList(session, origin, name) {
+  const {page}=session
   await page.goto(origin,{waitUntil:'domcontentloaded',timeout:8000})
   await page.getByRole('button',{name:'리마인더',exact:true}).or(page.getByRole('link',{name:'리마인더',exact:true})).first().click()
+  const floor=session.checkpoint()
+  demand(floor.document,'main browser document not identified')
   await page.getByText(name,{exact:true}).click()
   await page.getByTestId('reminder-detail-shell').waitFor()
+  return floor
 }
 async function appAdd(page,api,prefix,name) {
   const id='add_'+prefix+'_item_authorized'
@@ -255,9 +353,9 @@ async function named(clients,prefix,listId,name) {
 }
 async function smokeApp(prefix,{clients,owner,member,listId,listName,app,api,tag}){
   const name=tag+'-'+prefix
-  await openList(owner.page,app,listName)
-  await openList(member.page,app,listName)
-  await Promise.all([owner.expectDetailJoin(listId),member.expectDetailJoin(listId)])
+  const ownerFloor=await openList(owner,app,listName)
+  const memberFloor=await openList(member,app,listName)
+  await Promise.all([owner.expectDetailJoin(listId,ownerFloor),member.expectDetailJoin(listId,memberFloor)])
   const realtime=await watch(clients[1],prefix+'_items',listId)
   try {
     await appAdd(owner.page,api,prefix,name)
@@ -331,8 +429,8 @@ async function runReal(configName) {
     const browser=await chromium.launch({executablePath:browserPath,headless:true,
       args:['--disable-background-networking','--disable-sync','--no-first-run','--disable-features=MediaRouter']})
     resources.push(()=>browser.close())
-    const owner=await sessionContext(browser,app,api.origin,storageKey,sessions[0])
-    const member=await sessionContext(browser,app,api.origin,storageKey,sessions[1])
+    const owner=await sessionContext(browser,app,api.origin,storageKey,sessions[0],'owner')
+    const member=await sessionContext(browser,app,api.origin,storageKey,sessions[1],'peer')
     const tag='SYNTH-'+cfg.runId.slice(0,8)
     const launch={clients,owner,member,listId,listName,app,api:api.origin}
     const ownedWrites=[]
@@ -365,7 +463,7 @@ async function runReal(configName) {
   }
 }
 
-export { runReal, cutoverCore }
+export { runReal, cutoverCore, createDetailJoinWitness, connectDetailJoinWitness }
 if(process.argv[1]===fileURLToPath(import.meta.url)){
   try { await runReal(process.argv[2]) }
   catch(e) {
