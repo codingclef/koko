@@ -1,7 +1,17 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "regions": ["hnd1"],
+  "regions": [
+    "hnd1"
+  ],
   "crons": [
-    { "path": "/api/cron/daily-digest", "schedule": "0 23 * * *" }
-  ]
+    {
+      "path": "/api/cron/daily-digest",
+      "schedule": "0 23 * * *"
+    }
+  ],
+  "git": {
+    "deploymentEnabled": {
+      "feature/qa-koko-274-modeled-legacy-off-r2-447efb21": false
+    }
+  }
 }
