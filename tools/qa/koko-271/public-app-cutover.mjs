@@ -43,6 +43,8 @@ const PUBLIC_FAILURE_LABELS=Object.freeze({
   PEER_CLOCK_ORDER_INVALID:'browser release clock preceded its wire receipt',
   BROWSER_READ_SCOPE_AMBIGUOUS:'ambiguous paired write or browser reread',
   DUPLICATE_BROADCAST_OBSERVED:'unexpected duplicate refresh in exercised window',
+  OWNER_DETAIL_ROW_NOT_VISIBLE:'owner item not uniquely visible in reminder detail',
+  PEER_DETAIL_ROW_NOT_VISIBLE:'peer item not uniquely visible in reminder detail',
   PUBLICATION_INVENTORY_INVALID:'unexpected old/new relation publication inventory',
   PUBLICATION_MEMBERSHIP_CHANGED:'Realtime publication membership or relation identity changed',
 })
@@ -542,6 +544,13 @@ async function openList(session, origin, name) {
   await page.getByTestId('reminder-detail-shell').waitFor()
   return floor
 }
+async function waitVisibleDetailRow(page,name,role) {
+  const failure=role==='owner'?'OWNER_DETAIL_ROW_NOT_VISIBLE':'PEER_DETAIL_ROW_NOT_VISIBLE'
+  const timeout=role==='owner'?6500:7000
+  try {
+    await page.getByTestId('reminder-detail-shell').getByText(name,{exact:true}).waitFor({state:'visible',timeout})
+  }catch{throw proofFault(failure)}
+}
 async function appAdd(page,api,prefix,name) {
   const id='add_'+prefix+'_item_authorized'
   await page.getByRole('button',{name:'아이템 추가',exact:true}).click()
@@ -554,7 +563,7 @@ async function appAdd(page,api,prefix,name) {
   await box.press('Enter')
   const response=await sent
   demand(response.ok(),'ordinary app item save not acknowledged')
-  await page.getByText(name,{exact:true}).waitFor()
+  await waitVisibleDetailRow(page,name,'owner')
 }
 async function appRemove(page,name) {
   const row=page.getByText(name,{exact:true}).locator('..')
@@ -606,7 +615,8 @@ async function proveRefreshPropagation({owner,peer,listId,phase,name,api,prefix,
       for(const x of peerReads.entries()) if(x.start>=releasedAt&&await peerReads.includes(x,row))return x
       return false
     },{name:'peer exact-list HTTP reread after releasing its held refresh',time:7000})
-    await peer.page.getByText(name,{exact:true}).waitFor({timeout:7000})
+    log('app-broadcast-peer-read-confirmed',{phase,exactHttpRow:true,requestedAfterRelease:true})
+    await waitVisibleDetailRow(peer.page,name,'peer')
     const earlier=peerReads.entries().filter(x=>x.start<releasedAt)
     await poll(()=>earlier.every(x=>x.finished),{name:'earlier peer reads settled',time:2200})
     for(const x of earlier)proofDemand(!await peerReads.includes(x,row),'EARLY_PEER_READ_WITH_ROW')
