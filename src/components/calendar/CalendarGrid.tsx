@@ -610,7 +610,7 @@ export function CalendarGrid({
                             type="button"
                             onClick={() => onSelectDate(cell.date)}
                             aria-label={`${dateLabel} 일정 ${hiddenSingleEventCount}개 더 보기`}
-                            className="relative z-10 block h-[17px] w-full rounded-sm px-0.5 text-left text-[11px] font-semibold leading-[17px] text-stone-600 hover:bg-stone-100 dark:text-stone-400 dark:hover:bg-stone-800"
+                            className="relative z-10 block h-[17px] w-full rounded-sm px-0.5 text-center text-[11px] font-semibold leading-[17px] text-stone-600 hover:bg-stone-100 dark:text-stone-400 dark:hover:bg-stone-800"
                           >
                             +{hiddenSingleEventCount}
                           </button>
