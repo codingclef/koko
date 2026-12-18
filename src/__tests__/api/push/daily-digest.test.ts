@@ -21,8 +21,9 @@ jest.mock('@/lib/daily-digest-pagination', () => ({
 // ── mocks ────────────────────────────────────────────────────
 
 const mockDispatch = jest.fn()
-jest.mock('@/lib/push-utils', () => ({
-  dispatchPushNotifications: (...args: unknown[]) => mockDispatch(...args),
+jest.mock('@/lib/daily-digest-delivery', () => ({
+  ...jest.requireActual('@/lib/daily-digest-delivery'),
+  createDigestSender: () => (...args: unknown[]) => mockDispatch(...args),
 }))
 jest.mock('@/lib/webpush', () => ({
   __esModule: true,
@@ -545,46 +546,38 @@ describe('POST /api/cron/daily-digest', () => {
       expect(mockFrom).toHaveBeenCalledTimes(8)
     })
 
-    it('미발송 후 삭제 응답 오류에는 새로운 삭제 시도를 추가하지 않는다', async () => {
-      mockDispatch.mockResolvedValue({ sent: 0, removed: 1 })
+    it.each([false, true])('미발송 후 해제 실패는 기록하고 삭제를 재시도하지 않는다 (%s)', async (throws) => {
+      mockDispatch.mockResolvedValue({ sent: 0, ambiguous: 0 })
       setupHappyPath()
-      const cleanup = makeBuilder(fail({ message: 'private-cleanup-marker' }))
+      const cleanup = throws ? rejectedBuilder() : makeBuilder(fail({ message: 'private-cleanup' }))
       mockFrom.mockImplementationOnce(() => cleanup)
-      const res = await POST(makeRequest())
-      expect(res.status).toBe(200)
-      expect(await res.json()).toEqual(digestSummary(0, { pushNoDelivery: 1 }))
-      expect(mockDispatch).toHaveBeenCalledTimes(1)
-      expect(mockFrom).toHaveBeenCalledTimes(8)
-      expect(cleanup.delete).toHaveBeenCalledTimes(1)
-      expect(cleanup.eq).toHaveBeenNthCalledWith(1, 'user_id', 'u1')
-      expect(cleanup.eq).toHaveBeenNthCalledWith(2, 'sent_date', TODAY_KST)
-    })
-
-    it('미발송 후 첫 삭제가 예외를 던지면 기존과 동일하게 한번만 더 삭제한다', async () => {
-      mockDispatch.mockResolvedValue({ sent: 0, removed: 1 })
-      setupHappyPath()
-      const first = rejectedBuilder()
-      const second = makeBuilder({ data: null, error: null })
-      mockFrom.mockImplementationOnce(() => first).mockImplementationOnce(() => second)
       const log = jest.spyOn(console, 'error').mockImplementation(() => {})
       try {
         const res = await POST(makeRequest())
-        expect(res.status).toBe(200)
         expect(await res.json()).toEqual(digestSummary(0, { pushError: 1 }))
-        expect(mockDispatch).toHaveBeenCalledTimes(1)
-        expect(mockFrom).toHaveBeenCalledTimes(9)
-        for (const cleanup of [first, second]) {
-          expect(cleanup.delete).toHaveBeenCalledTimes(1)
-          expect(cleanup.eq).toHaveBeenNthCalledWith(1, 'user_id', 'u1')
-          expect(cleanup.eq).toHaveBeenNthCalledWith(2, 'sent_date', TODAY_KST)
-        }
+        expect(mockFrom).toHaveBeenCalledTimes(8)
+        expect(cleanup.delete).toHaveBeenCalledTimes(1)
+        expect(cleanup.eq).toHaveBeenNthCalledWith(1, 'user_id', 'u1')
+        expect(cleanup.eq).toHaveBeenNthCalledWith(2, 'sent_date', TODAY_KST)
         expect(log.mock.calls).toEqual([['[daily-digest] push_error', { count: 1 }]])
-      } finally {
-        log.mockRestore()
-      }
+      } finally { log.mockRestore() }
     })
 
-    it('예외 발생 시 log를 삭제한다', async () => {
+    it.each([
+      [{ sent: 1, ambiguous: 1, lookupFailed: false }, digestSummary(1)],
+      [{ sent: 0, ambiguous: 1, lookupFailed: false }, digestSummary(0, { pushError: 1 })],
+      [{ sent: 1, ambiguous: 0, lookupFailed: true }, digestSummary(1)],
+    ])('확정 또는 불명확한 발송은 날짜별 claim을 유지한다', async (result, summary) => {
+      mockDispatch.mockResolvedValue(result)
+      setupHappyPath()
+      const log = jest.spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        expect(await (await POST(makeRequest())).json()).toEqual(summary)
+        expect(mockFrom).toHaveBeenCalledTimes(7)
+      } finally { log.mockRestore() }
+    })
+
+    it('예상하지 못한 발송 예외에서는 log를 보존한다', async () => {
       mockDispatch.mockRejectedValue(new Error('private-provider-marker'))
       setupFromSequence([
         [{ user_id: 'u1' }],
@@ -594,14 +587,13 @@ describe('POST /api/cron/daily-digest', () => {
         [SUB],
         [makeEvent()],
         [{ user_id: 'u1' }], // insert 성공
-        null,                 // 8 delete
       ])
       const log = jest.spyOn(console, 'error').mockImplementation(() => {})
       try {
         const res = await POST(makeRequest())
         expect(res.status).toBe(200)
         expect(await res.json()).toEqual(digestSummary(0, { pushError: 1 }))
-        expect(mockFrom).toHaveBeenCalledTimes(8)
+        expect(mockFrom).toHaveBeenCalledTimes(7)
         expect(log.mock.calls).toEqual([['[daily-digest] push_error', { count: 1 }]])
       } finally {
         log.mockRestore()
