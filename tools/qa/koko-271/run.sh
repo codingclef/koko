@@ -84,14 +84,68 @@ for(const [p,e] of Object.entries(lock.packages)){
   assert(u.origin==='https://registry.npmjs.org'&&!u.username&&!u.password&&typeof e.integrity==='string', 'package outside official locked input: '+p);
 }
 JS
+# Keep local install output private. Only known, low-cardinality status/error
+# codes are printed for public workflow diagnostics.
+public_dependency_phase(){
+  local phase="$1" log="$2" rc
+  shift 2
+  stage "${phase}_START"
+  if "$@" > "$log" 2>&1; then
+    stage "${phase}_PASS"
+  else
+    rc=$?
+    stage "${phase}_FAIL exit=$rc"
+    awk '$1=="npm"&&$2=="error"&&$3=="code"&&$4~/^E[A-Z0-9_]+$/&&!seen[$4]++{print "npm_error_code=" $4;if(++total==4)exit}' "$log"
+    return "$rc"
+  fi
+}
 # Same exact lock for old/new builds. One install, two hardlinked file views in job-only scratch.
-(cd "$W/before"; timeout 145 npm ci --registry https://registry.npmjs.org --ignore-scripts --no-audit --no-fund > "$W/npm-app.log" 2>&1)
-cp -al "$W/before/node_modules" "$W/after/node_modules"
+(cd "$W/before"; public_dependency_phase APP_NPM_CI "$W/npm-app.log" timeout 145 npm ci --registry https://registry.npmjs.org --ignore-scripts --no-audit --no-fund)
+public_dependency_phase APP_DEP_HARDLINK "$W/hardlink.log" cp -al "$W/before/node_modules" "$W/after/node_modules"
+stage APP_NEXT_CHECK
 test "$(node -p "require(process.argv[1]).version" "$W/before/node_modules/next/package.json")" = 16.5.2
 printf '%s\n' '{"name":"koko-public-fixture","version":"1.0.0","private":true,"dependencies":{"@supabase/supabase-js":"2.120.0","pg":"8.23.1","playwright":"1.57.0"}}' > "$W/mini/package.json"
-(cd "$W/mini"; timeout 90 npm install --registry https://registry.npmjs.org --ignore-scripts --no-audit --no-fund > "$W/npm-test.log" 2>&1)
-export PLAYWRIGHT_BROWSERS_PATH="$W/chromium-cache"
-timeout 110 node "$W/mini/node_modules/playwright/cli.js" install chromium --with-deps > "$W/chromium.log" 2>&1
+(cd "$W/mini"; public_dependency_phase TEST_NPM_INSTALL "$W/npm-test.log" timeout 90 npm install --registry https://registry.npmjs.org --ignore-scripts --no-audit --no-fund)
+# ubuntu-latest 26.04 ships Chrome, but Playwright 1.57.0 cannot install its
+# packaged Chromium on that image. Select only a runner-image system binary.
+stage SYSTEM_CHROMIUM_DISCOVERY
+KOKO_REHEARSAL_BROWSER_BIN=
+for entry in /usr/bin/google-chrome /usr/bin/google-chrome-stable /usr/bin/chromium; do
+  candidate="$(realpath -e -- "$entry" 2>/dev/null)" || continue
+  case "$candidate" in
+    /opt/google/chrome/google-chrome|/opt/google/chrome/chrome|/usr/bin/chromium|/usr/lib/chromium/chromium) ;;
+    *) continue ;;
+  esac
+  if [ -x "$candidate" ] && timeout 5 "$candidate" --version > "$W/browser-version.log" 2>&1 &&
+     grep -Eq '^(Google Chrome|Chromium) [0-9]+(\.[0-9]+){2,3}([[:space:]]|$)' "$W/browser-version.log"; then
+    KOKO_REHEARSAL_BROWSER_BIN="$candidate"; break
+  fi
+done
+if [ -z "$KOKO_REHEARSAL_BROWSER_BIN" ]; then stage SYSTEM_CHROMIUM_DISCOVERY_FAIL; exit 1; fi
+browser_version="$(grep -m 1 -Eo '^(Google Chrome|Chromium) [0-9]+(\.[0-9]+){2,3}' "$W/browser-version.log")"
+stage "SYSTEM_CHROMIUM_SELECTED $browser_version"
+export KOKO_REHEARSAL_BROWSER_BIN PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
+# Verify that the exact Playwright API can drive the system browser before
+# creating any SQL or file fixture. Block all page network access in this smoke.
+public_dependency_phase SYSTEM_CHROMIUM_SMOKE "$W/system-chromium.log" timeout 20 node --input-type=commonjs - "$W/mini" <<'JS'
+const assert = require('node:assert/strict');
+const { chromium } = require(process.argv[2] + '/node_modules/playwright');
+(async () => {
+  const browser = await chromium.launch({
+    executablePath: process.env.KOKO_REHEARSAL_BROWSER_BIN, headless: true,
+    args: ['--disable-background-networking','--disable-sync','--no-first-run','--disable-features=MediaRouter'],
+  });
+  try {
+    const context = await browser.newContext({ serviceWorkers: 'block' });
+    await context.route('**/*', route => route.abort());
+    await context.routeWebSocket('**/*', ws => ws.close());
+    const page = await context.newPage();
+    await page.setContent('<button>synthetic</button><output>untouched</output><script>document.querySelector("button").onclick=()=>document.querySelector("output").textContent="clicked";<\/script>');
+    await page.getByRole('button', { name: 'synthetic' }).click();
+    assert.equal(await page.locator('output').textContent(), 'clicked');
+  } finally { await browser.close(); }
+})().catch(error => { console.error(error.constructor.name); process.exitCode = 1; });
+JS
 stage BOOT_STOCK_SUPABASE_AND_REALTIME
 docker info >/dev/null
 test -S /var/run/docker.sock

@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
 import { createServer, request } from 'node:http'
-import { readFile } from 'node:fs/promises'
+import { access, readFile, realpath } from 'node:fs/promises'
+import { constants } from 'node:fs'
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -323,7 +324,11 @@ async function runReal(configName) {
     demand(peer.ok&&peer.value?.family_id===ownerFamily,'second valid user cannot read synthetic fixture')
     const app=await bind(gw.server)
     resources.push(()=>close(gw.server))
-    const browser=await chromium.launch({executablePath:cfg.chromiumPath,headless:true,
+    const browserPath=process.env.KOKO_REHEARSAL_BROWSER_BIN
+    demand(['/opt/google/chrome/google-chrome','/opt/google/chrome/chrome','/usr/bin/chromium','/usr/lib/chromium/chromium'].includes(browserPath),'expected a runner-image system browser')
+    demand(await realpath(browserPath)===browserPath,'browser path changed after dependency smoke')
+    await access(browserPath,constants.X_OK)
+    const browser=await chromium.launch({executablePath:browserPath,headless:true,
       args:['--disable-background-networking','--disable-sync','--no-first-run','--disable-features=MediaRouter']})
     resources.push(()=>browser.close())
     const owner=await sessionContext(browser,app,api.origin,storageKey,sessions[0])
