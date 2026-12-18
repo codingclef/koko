@@ -1,0 +1,307 @@
+diff --git a/src/lib/calendar-grid.ts b/src/lib/calendar-grid.ts
+--- a/src/lib/calendar-grid.ts
++++ b/src/lib/calendar-grid.ts
+@@ -161,6 +161,19 @@
+   return displaySegments
+ }
+ 
++export function getRequiredCalendarCellHeight(
++  dateHeaderHeight: number,
++  laneAreaHeight: number,
++  holidayCount: number,
++  hasHolidaysAndEvents: boolean,
++  singleEventLines: number,
++): number {
++  return CELL_VERTICAL_CHROME + dateHeaderHeight + laneAreaHeight +
++    getHolidayBlockHeight(holidayCount) +
++    (hasHolidaysAndEvents ? HOLIDAY_EVENT_GAP : 0) +
++    getHolidayBlockHeight(singleEventLines)
++}
++
+ export function getSingleEventDisplayBudget({
+   rowHeight,
+   dateHeaderHeight,
+@@ -168,6 +181,7 @@
+   holidayCount,
+   hasHolidaysAndEvents,
+   singleEventCount,
++  multiDayCount = 0,
+ }: {
+   rowHeight: number | null
+   dateHeaderHeight: number
+@@ -175,31 +189,28 @@
+   holidayCount: number
+   hasHolidaysAndEvents: boolean
+   singleEventCount: number
++  multiDayCount?: number
+ }): { visibleCount: number; showOverflow: boolean } {
+   if (singleEventCount <= 0) return { visibleCount: 0, showOverflow: false }
++  const minimum = Math.min(singleEventCount, Math.max(0, 3 - holidayCount - multiDayCount))
+   if (rowHeight === null || rowHeight <= 0) {
+-    const visibleCount = Math.min(3, singleEventCount)
+-    return { visibleCount, showOverflow: singleEventCount > visibleCount }
++    return { visibleCount: minimum, showOverflow: singleEventCount > minimum }
+   }
+ 
+-  const reservedHeight =
+-    CELL_VERTICAL_CHROME +
+-    dateHeaderHeight +
+-    laneAreaHeight +
+-    holidayCount * CHIP_HEIGHT +
+-    Math.max(0, holidayCount - 1) * CHIP_GAP +
+-    (hasHolidaysAndEvents ? HOLIDAY_EVENT_GAP : 0)
++  const reservedHeight = getRequiredCalendarCellHeight(
++    dateHeaderHeight, laneAreaHeight, holidayCount, hasHolidaysAndEvents, 0,
++  )
+   const availableHeight = Math.max(0, rowHeight - reservedHeight)
+   const availableLines = availableHeight >= CHIP_HEIGHT
+     ? Math.floor((availableHeight + CHIP_GAP) / (CHIP_HEIGHT + CHIP_GAP))
+     : 0
+ 
+-  if (availableLines <= 0) return { visibleCount: 0, showOverflow: false }
+   if (singleEventCount <= availableLines) {
+     return { visibleCount: singleEventCount, showOverflow: false }
+   }
+ 
+-  return { visibleCount: Math.max(0, availableLines - 1), showOverflow: true }
++  const visibleCount = Math.max(minimum, availableLines - 1)
++  return { visibleCount, showOverflow: visibleCount < singleEventCount }
+ }
+ 
+ export function computeSegments(
+diff --git a/src/components/calendar/CalendarGrid.tsx b/src/components/calendar/CalendarGrid.tsx
+--- a/src/components/calendar/CalendarGrid.tsx
++++ b/src/components/calendar/CalendarGrid.tsx
+@@ -27,6 +27,7 @@
+   computeSegments,
+   dateOnly,
+   getSingleEventDisplayBudget,
++  getRequiredCalendarCellHeight,
+   getMultiDayDragOffset,
+   isMultiDayAllDay,
+   isSameDay,
+@@ -428,8 +429,8 @@
+       <div
+         ref={gridRef}
+         data-testid="calendar-grid"
+-        className={`w-full grid ${className ?? ''}`}
+-        style={{ gridTemplateRows: `auto repeat(${rows.length}, minmax(0, 1fr))`, height: '100%' }}
++        className={`w-full grid overflow-y-auto overscroll-y-contain ${className ?? ''}`}
++        style={{ gridTemplateRows: `auto repeat(${rows.length}, minmax(auto, 1fr))`, height: '100%' }}
+       >
+       {/* 요일 헤더 — auto 트랙 */}
+       <div ref={weekdayHeaderRef} className="grid grid-cols-7">
+@@ -445,7 +446,7 @@
+         ))}
+       </div>
+ 
+-      {/* 주 단위 행 — minmax(0,1fr) 트랙 */}
++      {/* 주 단위 행 — 바쁜 날짜의 최소 터치 영역을 확보하는 트랙 */}
+       {rows.map((row, rowIdx) => {
+         const segments = computeSegments(row, multiDayEvents)
+         const holidayCountsByColumn = row.map((cell) => {
+@@ -468,8 +469,33 @@
+           ? computeLaneHeightsByColumn(segments)
+           : computeReservedLaneHeightsByColumn(displaySegments, holidayCountsByColumn)
+ 
++        const dayDisplays = row.map((cell, column) => {
++          const singleEventCount = singleEventsByDate.get(cell.date.getTime())?.length ?? 0
++          const holidayCount = holidayCountsByColumn[column]
++          const laneAreaHeight = laneHeightsByColumn[column] ?? 0
++          const multiDayCount = segments.filter((segment) =>
++            column >= segment.colStart && column < segment.colStart + segment.colSpan
++          ).length
++          const hasHolidaysAndEvents = holidayCount > 0 && singleEventCount > 0
++          const budget = getSingleEventDisplayBudget({
++            rowHeight,
++            dateHeaderHeight: effectiveDateHeaderHeight,
++            laneAreaHeight,
++            holidayCount,
++            hasHolidaysAndEvents,
++            singleEventCount,
++            multiDayCount,
++          })
++          const minimumHeight = getRequiredCalendarCellHeight(
++            effectiveDateHeaderHeight, laneAreaHeight, holidayCount, hasHolidaysAndEvents,
++            budget.visibleCount + Number(budget.showOverflow),
++          )
++          return { budget, minimumHeight }
++        })
++        const rowMinimumHeight = Math.max(...dayDisplays.map((day) => day.minimumHeight))
++
+         return (
+-            <div key={rowIdx} className="relative min-h-0 overflow-hidden">
++            <div key={rowIdx} className="relative overflow-hidden" style={{ minHeight: rowMinimumHeight }}>
+               {/* 날짜 셀 그리드 */}
+               <div className="grid grid-cols-7 h-full min-h-0">
+                 {row.map((cell, colIdx) => {
+@@ -492,14 +518,7 @@
+                   const laneAreaHeight = laneHeightsByColumn[colIdx] ?? 0
+                   const holidaySpacerBefore = renderMultiDayAboveHolidays ? laneAreaHeight : 0
+                   const holidaySpacerAfter = renderMultiDayAboveHolidays ? 0 : laneAreaHeight
+-                  const singleEventDisplay = getSingleEventDisplayBudget({
+-                    rowHeight,
+-                    dateHeaderHeight: effectiveDateHeaderHeight,
+-                    laneAreaHeight,
+-                    holidayCount: dayHolidays.length,
+-                    hasHolidaysAndEvents,
+-                    singleEventCount: daySingleEvents.length,
+-                  })
++                  const singleEventDisplay = dayDisplays[colIdx].budget
+                   const visibleSingleEvents = daySingleEvents.slice(0, singleEventDisplay.visibleCount)
+                   const hiddenSingleEventCount = daySingleEvents.length - visibleSingleEvents.length
+                   const dateLabel = `${d.getFullYear()}년 ${d.getMonth() + 1}월 ${d.getDate()}일`
+@@ -555,7 +574,8 @@
+                         {dayHolidays.map((h) => (
+                           <div
+                             key={`${h.countryCode}-${h.date}`}
+-                            className="h-[17px] w-full truncate rounded-sm bg-red-200 px-0.5 text-center text-[11px] font-medium leading-[17px] text-red-950 dark:bg-red-900 dark:text-red-100"
++                            title={h.localName}
++                            className="h-[17px] w-full overflow-hidden text-clip whitespace-nowrap rounded-sm bg-red-200 px-0.5 text-center text-[11px] font-medium leading-[17px] text-red-950 dark:bg-red-900 dark:text-red-100"
+                           >
+                             {h.localName}
+                           </div>
+diff --git a/src/components/tabs/CalendarTab.tsx b/src/components/tabs/CalendarTab.tsx
+--- a/src/components/tabs/CalendarTab.tsx
++++ b/src/components/tabs/CalendarTab.tsx
+@@ -1233,7 +1233,7 @@
+     <div
+       ref={containerRef}
+       className="relative w-full flex-1 min-h-0 flex flex-col bg-white dark:bg-stone-950 overflow-hidden"
+-      style={{ touchAction: isModalOpen ? 'auto' : 'none' }}
++      style={{ touchAction: isModalOpen ? 'auto' : 'pan-y pinch-zoom' }}
+       onTouchStart={(event) => { if (!isModalOpen) onTouchStart(event) }}
+       onTouchEnd={(event) => {
+         if (!isModalOpen && !eventDragGestureRef.current) onTouchEnd(event)
+diff --git a/src/__tests__/components/CalendarGrid.test.tsx b/src/__tests__/components/CalendarGrid.test.tsx
+--- a/src/__tests__/components/CalendarGrid.test.tsx
++++ b/src/__tests__/components/CalendarGrid.test.tsx
+@@ -462,6 +462,23 @@
+     })).toEqual({ visibleCount: 3, showOverflow: true })
+   })
+ 
++  it.each([0, 1, 2, 3, 4, 5])('작은 셀의 실제 일정 %i개를 안전하게 표시한다', (singleEventCount) => {
++    expect(getSingleEventDisplayBudget({
++      ...base,
++      rowHeight: 80,
++      singleEventCount,
++    })).toEqual({ visibleCount: Math.min(3, singleEventCount), showOverflow: singleEventCount > 3 })
++  })
++
++  it('앞 열의 멀티데이 때문에 생긴 빈 lane은 표시된 일정에 포함하지 않는다', () => {
++    expect(getSingleEventDisplayBudget({
++      ...base,
++      rowHeight: 80,
++      laneAreaHeight: 36,
++      singleEventCount: 4,
++    })).toEqual({ visibleCount: 3, showOverflow: true })
++  })
++
+   it('셀 높이가 충분하면 고정 상한 없이 들어가는 만큼 표시한다', () => {
+     expect(getSingleEventDisplayBudget({
+       ...base,
+@@ -502,12 +519,12 @@
+     })).toEqual({ visibleCount: 4, showOverflow: false })
+   })
+ 
+-  it('행 높이가 임계값보다 낮으면 일정 4개를 2개와 +2로 표시한다', () => {
++  it('행 높이가 임계값보다 낮으면 일정 4개를 3개와 +1로 표시한다', () => {
+     expect(getSingleEventDisplayBudget({
+       ...base,
+       rowHeight: 102,
+       singleEventCount: 4,
+-    })).toEqual({ visibleCount: 2, showOverflow: true })
++    })).toEqual({ visibleCount: 3, showOverflow: true })
+   })
+ 
+   it('6주 월처럼 낮은 셀에서는 표시 개수를 줄여 overflow 줄까지 포함해 맞춘다', () => {
+@@ -515,7 +532,7 @@
+       ...base,
+       rowHeight: 96,
+       singleEventCount: 5,
+-    })).toEqual({ visibleCount: 2, showOverflow: true })
++    })).toEqual({ visibleCount: 3, showOverflow: true })
+   })
+ 
+   it('하단 내비게이션 여백을 회수한 6주 셀에서는 일정 3개를 모두 표시한다', () => {
+@@ -526,15 +543,16 @@
+     })).toEqual({ visibleCount: 3, showOverflow: false })
+   })
+ 
+-  it('단일 일정 영역이 0줄이면 +N도 표시하지 않는다', () => {
++  it('단일 일정 영역이 0줄이어도 실제 공휴일·멀티데이 포함 세 개와 +N을 유지한다', () => {
+     expect(getSingleEventDisplayBudget({
+       rowHeight: 60,
+       dateHeaderHeight: 40,
+       laneAreaHeight: 18,
+       holidayCount: 1,
++      multiDayCount: 1,
+       hasHolidaysAndEvents: true,
+       singleEventCount: 3,
+-    })).toEqual({ visibleCount: 0, showOverflow: false })
++    })).toEqual({ visibleCount: 1, showOverflow: true })
+   })
+ 
+   it('음력, 멀티데이 lane, 공휴일이 있으면 남은 공간 기준으로 더 적게 표시한다', () => {
+@@ -543,6 +561,7 @@
+       dateHeaderHeight: 40,
+       laneAreaHeight: 18,
+       holidayCount: 1,
++      multiDayCount: 1,
+       hasHolidaysAndEvents: true,
+       singleEventCount: 4,
+     })).toEqual({ visibleCount: 1, showOverflow: true })
+@@ -648,7 +667,10 @@
+       { date: '2025-06-06', localName: '현충일', countryCode: 'KR' },
+     ]
+     render(<CalendarGrid {...defaultProps} holidays={holidays} />)
+-    expect(screen.getByText('현충일')).toBeInTheDocument()
++    const chip = screen.getByText('현충일')
++    expect(chip).toHaveAttribute('title', '현충일')
++    expect(chip).toHaveClass('overflow-hidden', 'text-clip', 'whitespace-nowrap', 'text-center')
++    expect(chip).not.toHaveClass('truncate')
+   })
+ 
+   it('holidays가 없으면 공휴일 칩이 렌더링되지 않는다', () => {
+@@ -947,7 +969,7 @@
+     }
+   })
+ 
+-  it('같은 날 여러 공휴일 칩을 기존 색상·크기와 말줄임표를 유지하며 가운데 정렬한다', () => {
++  it('같은 날 여러 공휴일 칩을 기존 색상·크기로 가운데 정렬하고 넘친 부분만 자른다', () => {
+     const holidays = [
+       { date: '2025-06-06', localName: '현충일', countryCode: 'KR' },
+       { date: '2025-06-06', localName: '振替休日（スポーツの日）', countryCode: 'JP' },
+@@ -956,9 +978,11 @@
+     for (const { localName } of holidays) {
+       const chip = screen.getByText(localName)
+       expect(chip).toHaveClass(
+-        'text-center', 'truncate', 'h-[17px]', 'text-[11px]',
++        'text-center', 'text-clip', 'overflow-hidden', 'whitespace-nowrap', 'h-[17px]', 'text-[11px]',
+         'bg-red-200', 'text-red-950', 'dark:bg-red-900', 'dark:text-red-100'
+       )
++      expect(chip).not.toHaveClass('truncate')
++      expect(chip).toHaveAttribute('title', localName)
+       expect(screen.queryByRole('button', { name: localName })).not.toBeInTheDocument()
+     }
+     expect(screen.getByText(holidays[0].localName).nextElementSibling).toHaveTextContent(holidays[1].localName)
+diff --git a/src/__tests__/components/CalendarTab.test.tsx b/src/__tests__/components/CalendarTab.test.tsx
+--- a/src/__tests__/components/CalendarTab.test.tsx
++++ b/src/__tests__/components/CalendarTab.test.tsx
+@@ -877,14 +877,14 @@
+     expect(callsAfter).toBeGreaterThan(callsBefore)
+   })
+ 
+-  it('모달이 없을 때 컨테이너에 touch-action: none이 적용된다', async () => {
++  it('달력은 모달이 없을 때 세로 스크롤과 웹 핀치를 허용한다', async () => {
+     const { container } = render(
+       <CalendarTab {...defaultProps} />
+     )
+     await act(async () => {})
+ 
+     const wrapper = container.firstChild as HTMLElement
+-    expect(wrapper.style.touchAction).toBe('none')
++    expect(wrapper.style.touchAction).toBe('pan-y pinch-zoom')
+   })
+ 
+   it('일정 추가는 달력의 날짜와 겹치지 않도록 헤더에 배치한다', async () => {
