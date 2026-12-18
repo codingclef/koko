@@ -161,6 +161,19 @@ export function splitSegmentsByHolidayOffsets(
   return displaySegments
 }
 
+export function getRequiredCalendarCellHeight(
+  dateHeaderHeight: number,
+  laneAreaHeight: number,
+  holidayCount: number,
+  hasHolidaysAndEvents: boolean,
+  singleEventLines: number,
+): number {
+  return CELL_VERTICAL_CHROME + dateHeaderHeight + laneAreaHeight +
+    getHolidayBlockHeight(holidayCount) +
+    (hasHolidaysAndEvents ? HOLIDAY_EVENT_GAP : 0) +
+    getHolidayBlockHeight(singleEventLines)
+}
+
 export function getSingleEventDisplayBudget({
   rowHeight,
   dateHeaderHeight,
@@ -168,6 +181,7 @@ export function getSingleEventDisplayBudget({
   holidayCount,
   hasHolidaysAndEvents,
   singleEventCount,
+  multiDayCount = 0,
 }: {
   rowHeight: number | null
   dateHeaderHeight: number
@@ -175,31 +189,28 @@ export function getSingleEventDisplayBudget({
   holidayCount: number
   hasHolidaysAndEvents: boolean
   singleEventCount: number
+  multiDayCount?: number
 }): { visibleCount: number; showOverflow: boolean } {
   if (singleEventCount <= 0) return { visibleCount: 0, showOverflow: false }
+  const minimum = Math.min(singleEventCount, Math.max(0, 3 - holidayCount - multiDayCount))
   if (rowHeight === null || rowHeight <= 0) {
-    const visibleCount = Math.min(3, singleEventCount)
-    return { visibleCount, showOverflow: singleEventCount > visibleCount }
+    return { visibleCount: minimum, showOverflow: singleEventCount > minimum }
   }
 
-  const reservedHeight =
-    CELL_VERTICAL_CHROME +
-    dateHeaderHeight +
-    laneAreaHeight +
-    holidayCount * CHIP_HEIGHT +
-    Math.max(0, holidayCount - 1) * CHIP_GAP +
-    (hasHolidaysAndEvents ? HOLIDAY_EVENT_GAP : 0)
+  const reservedHeight = getRequiredCalendarCellHeight(
+    dateHeaderHeight, laneAreaHeight, holidayCount, hasHolidaysAndEvents, 0,
+  )
   const availableHeight = Math.max(0, rowHeight - reservedHeight)
   const availableLines = availableHeight >= CHIP_HEIGHT
     ? Math.floor((availableHeight + CHIP_GAP) / (CHIP_HEIGHT + CHIP_GAP))
     : 0
 
-  if (availableLines <= 0) return { visibleCount: 0, showOverflow: false }
   if (singleEventCount <= availableLines) {
     return { visibleCount: singleEventCount, showOverflow: false }
   }
 
-  return { visibleCount: Math.max(0, availableLines - 1), showOverflow: true }
+  const visibleCount = Math.max(minimum, availableLines - 1)
+  return { visibleCount, showOverflow: visibleCount < singleEventCount }
 }
 
 export function computeSegments(
