@@ -6,15 +6,12 @@ html[data-home-screen-touch] :where(body, .overflow-auto, .overflow-scroll, .ove
   touch-action: pan-x pan-y;
 }
 
-/* Calendar swipe and drag already own single-finger movement here.
- * Allow a browser tab's two-finger page zoom without enabling panning. */
-.calendar-touch-navigation {
-  touch-action: none;
-  touch-action: pinch-zoom;
-}
-
-html[data-home-screen-touch] .calendar-touch-navigation {
-  touch-action: none;
+/* Ordinary tabs keep their browser's native zoom gestures.
+ * The installed calendar needs vertical panning when a dense month scrolls.
+ * Repeat the policy at the nearest scroller, where WebKit may resolve it. */
+html[data-home-screen-touch] .calendar-touch-navigation,
+html[data-home-screen-touch] .calendar-touch-navigation .overflow-y-auto {
+  touch-action: pan-y;
 }
 
 /* Editing controls that otherwise render below iOS's focus-zoom threshold.

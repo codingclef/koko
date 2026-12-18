@@ -1359,6 +1359,7 @@ export function CalendarTab({
         <DayEventsSheet
           date={selectedDate}
           events={filteredEvents}
+          holidays={holidays}
           calendars={calendars}
           onClose={() => setSelectedDate(null)}
           onSelectEvent={setSelectedEvent}

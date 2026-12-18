@@ -462,6 +462,23 @@ describe('getSingleEventDisplayBudget', () => {
     })).toEqual({ visibleCount: 3, showOverflow: true })
   })
 
+  it.each([0, 1, 2, 3, 4, 5])('작은 셀의 실제 일정 %i개를 안전하게 표시한다', (singleEventCount) => {
+    expect(getSingleEventDisplayBudget({
+      ...base,
+      rowHeight: 80,
+      singleEventCount,
+    })).toEqual({ visibleCount: Math.min(3, singleEventCount), showOverflow: singleEventCount > 3 })
+  })
+
+  it('앞 열의 멀티데이 때문에 생긴 빈 lane은 표시된 일정에 포함하지 않는다', () => {
+    expect(getSingleEventDisplayBudget({
+      ...base,
+      rowHeight: 80,
+      laneAreaHeight: 36,
+      singleEventCount: 4,
+    })).toEqual({ visibleCount: 3, showOverflow: true })
+  })
+
   it('셀 높이가 충분하면 고정 상한 없이 들어가는 만큼 표시한다', () => {
     expect(getSingleEventDisplayBudget({
       ...base,
@@ -502,12 +519,12 @@ describe('getSingleEventDisplayBudget', () => {
     })).toEqual({ visibleCount: 4, showOverflow: false })
   })
 
-  it('행 높이가 임계값보다 낮으면 일정 4개를 2개와 +2로 표시한다', () => {
+  it('행 높이가 임계값보다 낮으면 일정 4개를 3개와 +1로 표시한다', () => {
     expect(getSingleEventDisplayBudget({
       ...base,
       rowHeight: 102,
       singleEventCount: 4,
-    })).toEqual({ visibleCount: 2, showOverflow: true })
+    })).toEqual({ visibleCount: 3, showOverflow: true })
   })
 
   it('6주 월처럼 낮은 셀에서는 표시 개수를 줄여 overflow 줄까지 포함해 맞춘다', () => {
@@ -515,7 +532,7 @@ describe('getSingleEventDisplayBudget', () => {
       ...base,
       rowHeight: 96,
       singleEventCount: 5,
-    })).toEqual({ visibleCount: 2, showOverflow: true })
+    })).toEqual({ visibleCount: 3, showOverflow: true })
   })
 
   it('하단 내비게이션 여백을 회수한 6주 셀에서는 일정 3개를 모두 표시한다', () => {
@@ -526,15 +543,16 @@ describe('getSingleEventDisplayBudget', () => {
     })).toEqual({ visibleCount: 3, showOverflow: false })
   })
 
-  it('단일 일정 영역이 0줄이면 +N도 표시하지 않는다', () => {
+  it('단일 일정 영역이 0줄이어도 실제 공휴일·멀티데이 포함 세 개와 +N을 유지한다', () => {
     expect(getSingleEventDisplayBudget({
       rowHeight: 60,
       dateHeaderHeight: 40,
       laneAreaHeight: 18,
       holidayCount: 1,
+      multiDayCount: 1,
       hasHolidaysAndEvents: true,
       singleEventCount: 3,
-    })).toEqual({ visibleCount: 0, showOverflow: false })
+    })).toEqual({ visibleCount: 1, showOverflow: true })
   })
 
   it('음력, 멀티데이 lane, 공휴일이 있으면 남은 공간 기준으로 더 적게 표시한다', () => {
@@ -543,6 +561,7 @@ describe('getSingleEventDisplayBudget', () => {
       dateHeaderHeight: 40,
       laneAreaHeight: 18,
       holidayCount: 1,
+      multiDayCount: 1,
       hasHolidaysAndEvents: true,
       singleEventCount: 4,
     })).toEqual({ visibleCount: 1, showOverflow: true })
@@ -643,12 +662,33 @@ describe('CalendarGrid', () => {
     expect(defaultProps.onSelectDate).toHaveBeenCalledTimes(1)
   })
 
+  it('일정 3개는 전부 표시하고 4개째부터 가운데의 +N으로 같은 날짜를 연다', () => {
+    const events = Array.from({ length: 4 }, (_, index) => makeEvent({
+      id: `overflow-${index}`, title: `일정 ${index + 1}`,
+    }))
+    const moreLabel = '2025년 6월 15일 일정 1개 더 보기'
+    const { rerender } = render(<CalendarGrid {...defaultProps} events={events.slice(0, 3)} />)
+    expect(screen.queryByRole('button', { name: /일정 .*개 더 보기/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '일정 3' })).toBeInTheDocument()
+
+    rerender(<CalendarGrid {...defaultProps} events={events} />)
+    const more = screen.getByRole('button', { name: moreLabel })
+    expect(more).toHaveTextContent('+1')
+    expect(more).toHaveClass('w-full', 'text-center', 'text-stone-600', 'dark:text-stone-400')
+    expect(screen.queryByRole('button', { name: '일정 4' })).not.toBeInTheDocument()
+    fireEvent.click(more)
+    expect(defaultProps.onSelectDate).toHaveBeenCalledWith(new Date(2025, 5, 15))
+  })
+
   it('holidays prop이 있으면 해당 날짜에 공휴일 칩이 렌더링된다', () => {
     const holidays: Holiday[] = [
       { date: '2025-06-06', localName: '현충일', countryCode: 'KR' },
     ]
     render(<CalendarGrid {...defaultProps} holidays={holidays} />)
-    expect(screen.getByText('현충일')).toBeInTheDocument()
+    const chip = screen.getByText('현충일')
+    expect(chip).toHaveAttribute('title', '현충일')
+    expect(chip).toHaveClass('overflow-hidden', 'text-clip', 'whitespace-nowrap', 'text-center')
+    expect(chip).not.toHaveClass('truncate')
   })
 
   it('holidays가 없으면 공휴일 칩이 렌더링되지 않는다', () => {
@@ -947,7 +987,7 @@ describe('칩 variant', () => {
     }
   })
 
-  it('같은 날 여러 공휴일 칩을 기존 색상·크기와 말줄임표를 유지하며 가운데 정렬한다', () => {
+  it('같은 날 여러 공휴일 칩을 기존 색상·크기로 가운데 정렬하고 넘친 부분만 자른다', () => {
     const holidays = [
       { date: '2025-06-06', localName: '현충일', countryCode: 'KR' },
       { date: '2025-06-06', localName: '振替休日（スポーツの日）', countryCode: 'JP' },
@@ -956,9 +996,11 @@ describe('칩 variant', () => {
     for (const { localName } of holidays) {
       const chip = screen.getByText(localName)
       expect(chip).toHaveClass(
-        'text-center', 'truncate', 'h-[17px]', 'text-[11px]',
+        'text-center', 'text-clip', 'overflow-hidden', 'whitespace-nowrap', 'h-[17px]', 'text-[11px]',
         'bg-red-200', 'text-red-950', 'dark:bg-red-900', 'dark:text-red-100'
       )
+      expect(chip).not.toHaveClass('truncate')
+      expect(chip).toHaveAttribute('title', localName)
       expect(screen.queryByRole('button', { name: localName })).not.toBeInTheDocument()
     }
     expect(screen.getByText(holidays[0].localName).nextElementSibling).toHaveTextContent(holidays[1].localName)

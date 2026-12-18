@@ -27,6 +27,7 @@ import {
   computeSegments,
   dateOnly,
   getSingleEventDisplayBudget,
+  getRequiredCalendarCellHeight,
   getMultiDayDragOffset,
   isMultiDayAllDay,
   isSameDay,
@@ -428,8 +429,8 @@ export function CalendarGrid({
       <div
         ref={gridRef}
         data-testid="calendar-grid"
-        className={`w-full grid ${className ?? ''}`}
-        style={{ gridTemplateRows: `auto repeat(${rows.length}, minmax(0, 1fr))`, height: '100%' }}
+        className={`w-full grid overflow-y-auto overscroll-y-contain ${className ?? ''}`}
+        style={{ gridTemplateRows: `auto repeat(${rows.length}, minmax(auto, 1fr))`, height: '100%' }}
       >
       {/* 요일 헤더 — auto 트랙 */}
       <div ref={weekdayHeaderRef} className="grid grid-cols-7">
@@ -445,7 +446,7 @@ export function CalendarGrid({
         ))}
       </div>
 
-      {/* 주 단위 행 — minmax(0,1fr) 트랙 */}
+      {/* 주 단위 행 — 바쁜 날짜의 최소 터치 영역을 확보하는 트랙 */}
       {rows.map((row, rowIdx) => {
         const segments = computeSegments(row, multiDayEvents)
         const holidayCountsByColumn = row.map((cell) => {
@@ -468,8 +469,33 @@ export function CalendarGrid({
           ? computeLaneHeightsByColumn(segments)
           : computeReservedLaneHeightsByColumn(displaySegments, holidayCountsByColumn)
 
+        const dayDisplays = row.map((cell, column) => {
+          const singleEventCount = singleEventsByDate.get(cell.date.getTime())?.length ?? 0
+          const holidayCount = holidayCountsByColumn[column]
+          const laneAreaHeight = laneHeightsByColumn[column] ?? 0
+          const multiDayCount = segments.filter((segment) =>
+            column >= segment.colStart && column < segment.colStart + segment.colSpan
+          ).length
+          const hasHolidaysAndEvents = holidayCount > 0 && singleEventCount > 0
+          const budget = getSingleEventDisplayBudget({
+            rowHeight,
+            dateHeaderHeight: effectiveDateHeaderHeight,
+            laneAreaHeight,
+            holidayCount,
+            hasHolidaysAndEvents,
+            singleEventCount,
+            multiDayCount,
+          })
+          const minimumHeight = getRequiredCalendarCellHeight(
+            effectiveDateHeaderHeight, laneAreaHeight, holidayCount, hasHolidaysAndEvents,
+            budget.visibleCount + Number(budget.showOverflow),
+          )
+          return { budget, minimumHeight }
+        })
+        const rowMinimumHeight = Math.max(...dayDisplays.map((day) => day.minimumHeight))
+
         return (
-            <div key={rowIdx} className="relative min-h-0 overflow-hidden">
+            <div key={rowIdx} className="relative overflow-hidden" style={{ minHeight: rowMinimumHeight }}>
               {/* 날짜 셀 그리드 */}
               <div className="grid grid-cols-7 h-full min-h-0">
                 {row.map((cell, colIdx) => {
@@ -492,14 +518,7 @@ export function CalendarGrid({
                   const laneAreaHeight = laneHeightsByColumn[colIdx] ?? 0
                   const holidaySpacerBefore = renderMultiDayAboveHolidays ? laneAreaHeight : 0
                   const holidaySpacerAfter = renderMultiDayAboveHolidays ? 0 : laneAreaHeight
-                  const singleEventDisplay = getSingleEventDisplayBudget({
-                    rowHeight,
-                    dateHeaderHeight: effectiveDateHeaderHeight,
-                    laneAreaHeight,
-                    holidayCount: dayHolidays.length,
-                    hasHolidaysAndEvents,
-                    singleEventCount: daySingleEvents.length,
-                  })
+                  const singleEventDisplay = dayDisplays[colIdx].budget
                   const visibleSingleEvents = daySingleEvents.slice(0, singleEventDisplay.visibleCount)
                   const hiddenSingleEventCount = daySingleEvents.length - visibleSingleEvents.length
                   const dateLabel = `${d.getFullYear()}년 ${d.getMonth() + 1}월 ${d.getDate()}일`
@@ -555,7 +574,8 @@ export function CalendarGrid({
                         {dayHolidays.map((h) => (
                           <div
                             key={`${h.countryCode}-${h.date}`}
-                            className="h-[17px] w-full truncate rounded-sm bg-red-200 px-0.5 text-center text-[11px] font-medium leading-[17px] text-red-950 dark:bg-red-900 dark:text-red-100"
+                            title={h.localName}
+                            className="h-[17px] w-full overflow-hidden text-clip whitespace-nowrap rounded-sm bg-red-200 px-0.5 text-center text-[11px] font-medium leading-[17px] text-red-950 dark:bg-red-900 dark:text-red-100"
                           >
                             {h.localName}
                           </div>
@@ -590,7 +610,7 @@ export function CalendarGrid({
                             type="button"
                             onClick={() => onSelectDate(cell.date)}
                             aria-label={`${dateLabel} 일정 ${hiddenSingleEventCount}개 더 보기`}
-                            className="relative z-10 block h-[17px] w-full rounded-sm px-0.5 text-left text-[11px] font-semibold leading-[17px] text-stone-600 hover:bg-stone-100 dark:text-stone-400 dark:hover:bg-stone-800"
+                            className="relative z-10 block h-[17px] w-full rounded-sm px-0.5 text-center text-[11px] font-semibold leading-[17px] text-stone-600 hover:bg-stone-100 dark:text-stone-400 dark:hover:bg-stone-800"
                           >
                             +{hiddenSingleEventCount}
                           </button>

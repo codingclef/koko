@@ -51,10 +51,14 @@ describe('installed touch zoom', () => {
     else expect(setAttribute).not.toHaveBeenCalled()
   })
 
-  it('preserves CSS native panning, browser calendar pinch, and a 16px editable floor', () => {
+  it('limits calendar zoom only when installed and keeps native vertical panning', () => {
+    const calendar = fs.readFileSync(path.join(process.cwd(), 'src/components/tabs/CalendarTab.tsx'), 'utf8')
     expect(css).toMatch(/html\[data-home-screen-touch\] :where\(body, [^)]*\.overflow-y-auto[^)]*\) \{\s*touch-action: pan-x pan-y;/)
-    expect(css).toMatch(/\.calendar-touch-navigation \{[^}]*touch-action: pinch-zoom;/)
-    expect(css).toMatch(/html\[data-home-screen-touch\] \.calendar-touch-navigation \{\s*touch-action: none;/)
+    expect(css).toMatch(/^html\[data-home-screen-touch\] \.calendar-touch-navigation,\nhtml\[data-home-screen-touch\] \.calendar-touch-navigation \.overflow-y-auto \{\s*touch-action: pan-y;/m)
+    expect(css).not.toMatch(/^\s*\.calendar-touch-navigation[\s,{]/m)
+    expect(calendar).not.toMatch(/style=\{\{\s*touchAction: isModalOpen/)
+    expect(calendar).toContain("isModalOpen ? '' : ' calendar-touch-navigation'")
+    expect(css).not.toMatch(/!important/)
     expect(css).toMatch(/html\[data-home-screen-touch\] \.pwa-focus-min \{\s*font-size: max\(16px, 1rem\);/)
     expect(layout).not.toMatch(/userScalable|maximumScale|minimumScale/)
     expect(boot).not.toMatch(/preventDefault|touchstart|touchend|gesturestart/)
