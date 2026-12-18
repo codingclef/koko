@@ -1,0 +1,108 @@
+name: KoKo standalone PostgreSQL toy maintenance lock proof
+
+# This file belongs ONLY to the reviewed pinned-parent first-ref carrier; inherited files are never checked out.
+'on':
+  push:
+    branches:
+      - feature/qa-koko-271-native-toy-diag-394a86e3
+
+permissions: {}
+
+concurrency:
+  group: qa-koko-271-native-toy-diag-394a86e3
+  cancel-in-progress: false
+
+jobs:
+  native-toy-maintenance-locks:
+    if: >-
+      ${{ github.repository == 'codingclef/koko' &&
+          github.repository_id == '1194577651' &&
+          github.event_name == 'push' &&
+          github.ref == 'refs/heads/feature/qa-koko-271-native-toy-diag-394a86e3' &&
+          github.event.created == true && github.event.deleted == false &&
+          github.event.forced == false && github.run_attempt == 1 &&
+          github.event.before == '0000000000000000000000000000000000000000' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Validate the exact first ref and prove isolated PostgreSQL maintenance lock order
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          umask 077
+          PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+          export PATH
+          [[ $RUNNER_ENVIRONMENT == github-hosted && $GITHUB_REF_TYPE == branch ]]
+          [[ $GITHUB_REF == 'refs/heads/feature/qa-koko-271-native-toy-diag-394a86e3' ]]
+          [[ $GITHUB_SHA =~ ^[0-9a-f]{40}$ && $GITHUB_RUN_ATTEMPT == 1 ]]
+          python3 - "$GITHUB_EVENT_PATH" "$GITHUB_REF" "$GITHUB_SHA" <<'FIRST_EVENT'
+          import json, pathlib, sys
+          file, ref, sha = sys.argv[1:]
+          p = pathlib.Path(file)
+          if not p.is_file() or p.stat().st_size > 8 * 1024 * 1024:
+              raise SystemExit('BLOCKED: missing/oversized GitHub push payload')
+          x = json.loads(p.read_text())
+          repo = x.get('repository') or {}
+          if not (isinstance(x,dict) and repo.get('id') == 1194577651
+                  and repo.get('full_name') == 'codingclef/koko'
+                  and x.get('ref') == ref and x.get('after') == sha
+                  and x.get('before') == '0' * 40
+                  and x.get('created') is True and x.get('deleted') is False
+                  and x.get('forced') is False):
+              raise SystemExit('BLOCKED: not a first non-forced carrier push')
+          print('PHASE GITHUB_EVENT_FIRST_EDGE_VERIFIED')
+          FIRST_EVENT
+          work=$(mktemp -d "${RUNNER_TEMP:?}/stock-carrier.XXXXXXXX")
+          trap 'rm -rf -- "$work"' EXIT
+          mkdir -m 700 -p "$work/home" "$work/git" "$work/payload"
+          clean_git=(env -i "PATH=$PATH" "HOME=$work/home" GIT_CONFIG_NOSYSTEM=1
+            GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 git -C "$work/git"
+            -c credential.helper= -c core.hooksPath=/dev/null -c http.followRedirects=false)
+          "${clean_git[@]}" init -q
+          timeout -k 3s 25s "${clean_git[@]}" fetch --quiet --depth=2 --no-tags --no-recurse-submodules \
+            https://github.com/codingclef/koko.git "$GITHUB_SHA"
+          [[ $("${clean_git[@]}" rev-parse FETCH_HEAD) == "$GITHUB_SHA" ]]
+          base=a6d27c682810a666cc97b8c82639458e5d9c3875
+          base_tree=21f0a6068bb89463114d1bc161515ebbbff07f1a
+          [[ $GITHUB_WORKFLOW_SHA == "$GITHUB_SHA" ]]
+          [[ $GITHUB_WORKFLOW_REF == 'codingclef/koko/.github/workflows/koko-271-native-toy-fence.yml@refs/heads/feature/qa-koko-271-native-toy-diag-394a86e3' ]]
+          [[ $("${clean_git[@]}" rev-parse "$base^{tree}") == "$base_tree" ]]
+          headers=$("${clean_git[@]}" cat-file -p "$GITHUB_SHA" | sed '/^$/q')
+          parents=$(printf '%s\n' "$headers" | sed -n 's/^parent //p')
+          [[ $parents == "$base" ]]
+          [[ $("${clean_git[@]}" rev-parse "$base:.github/workflows/ci.yml") == cf9e64492777116b96a8e2601ef7b557f186250b ]]
+          qa_files=(
+            .github/synthetic-toy-fence/network-audit.py
+            .github/synthetic-toy-fence/prepare-native-toy.sh
+            .github/synthetic-toy-fence/native-toy.py
+            .github/synthetic-toy-fence/toy-model.sql
+            .github/workflows/koko-271-native-toy-fence.yml
+          )
+          expected=$({ printf 'A\t%s\n' "${qa_files[@]}"; printf 'M\tvercel.json\n'; } | LC_ALL=C sort)
+          actual=$("${clean_git[@]}" diff-tree --no-commit-id --name-status --no-renames -r "$base" "$GITHUB_SHA" | LC_ALL=C sort)
+          [[ $actual == "$expected" ]]
+          for file in "${qa_files[@]}" vercel.json; do
+            entry=$("${clean_git[@]}" ls-tree "$GITHUB_SHA" -- "$file")
+            IFS=$'\t' read -r descriptor label <<< "$entry"
+            read -r mode type object <<< "$descriptor"
+            [[ $label == "$file" && $mode == 100644 && $type == blob && $object =~ ^[0-9a-f]{40}$ ]]
+          done
+          for file in prepare-native-toy.sh network-audit.py native-toy.py toy-model.sql; do
+            "${clean_git[@]}" show "$GITHUB_SHA:.github/synthetic-toy-fence/$file" > "$work/payload/$file"
+          done
+          "${clean_git[@]}" show "$GITHUB_SHA:vercel.json" > "$work/payload/vercel.json"
+          (
+            cd "$work/payload"
+            sha256sum --check --strict --status <<'PINS'
+          72087a8c3ca5caa5f5ba1d7247a4e857ec4df27e6da44d7c05fb7cfa1a8a5988  prepare-native-toy.sh
+          407c9a8b9bb07621e953e0a1acb3d0ec497de1e64ef6d5c6211d7785d58a6068  network-audit.py
+          394a86e3a8b5721deb9fca0206d34f5a1db14f870e5ec448dc0fd792bb676883  native-toy.py
+          0536d83bcf754046a5cc8e6968ee6fbb09b048058ccb390c62395bb7d64c3780  toy-model.sql
+          12b0b0f705e62e825ab95f26dfeabc05b5bf1e7efae85024501104f66deb0c99  vercel.json
+          PINS
+          )
+          printf 'PHASE FIRST_REF_PINNED_PARENT_EXACT_SIX_DIFF_AND_PAYLOAD_OK\n'
+          env -i PATH="$PATH" GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted \
+            GITHUB_REPOSITORY=codingclef/koko GITHUB_EVENT_NAME=push GITHUB_RUN_ATTEMPT=1 "GITHUB_REF=$GITHUB_REF" \
+            RUNNER_TEMP="$RUNNER_TEMP" TOY_FENCE_OPERATOR_ACK=reviewed-independent-toy-fence \
+            bash "$work/payload/prepare-native-toy.sh" "$work/payload/native-toy.py" "$work/payload/network-audit.py" "$work/payload/toy-model.sql"
