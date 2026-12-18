@@ -1,0 +1,179 @@
+name: Dot one-off isolated Supabase smoke
+on:
+  push:
+    branches: [dot/one-off-runner-probe-20261218]
+permissions: {}
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Run synthetic Postgres, Auth, Storage and Chromium checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset SUPABASE_ACCESS_TOKEN SUPABASE_DB_PASSWORD SUPABASE_PROJECT_ID SUPABASE_SERVICES_HOSTNAME DOCKER_CONTEXT
+          export SUPABASE_EXPERIMENTAL_STACK_ENABLED=0 SUPABASE_DB_SEED_ENABLED=false
+          export DOCKER_HOST=unix:///var/run/docker.sock
+          cd "$(mktemp -d "$RUNNER_TEMP/dot-supa.XXXXXX")"
+          export SUPABASE_WORKDIR="$PWD"
+          printf '%s\n' '[1/5] Check local Docker and official CLI'
+          test -S /var/run/docker.sock
+          docker info >/dev/null 2>&1 || { echo 'Local Docker is unavailable'; exit 1; }
+          curl -fsSL --retry 3 -o cli.tgz https://github.com/supabase/cli/releases/download/v3.7.0/supabase_3.7.0_linux_amd64.tar.gz
+          echo 'd2e87eaf79f96dce47c3fbfb116e0e83afdd8d4bc8c5ef83261d4eb074e6b3c1  cli.tgz' | sha256sum -c -
+          mkdir bin
+          tar -xzf cli.tgz -C bin supabase
+          driver="$(command -v chromedriver || true)"
+          if [[ -z "$driver" ]]; then driver="${CHROMEWEBDRIVER:-}/chromedriver"; fi
+          test -x "$driver" || { echo 'Runner ChromeDriver is unavailable'; exit 1; }
+          export DOT_PROBE_DRIVER="$driver"
+          printf '%s\n' '[2/5] Initialize a new local config and disable seeding'
+          ./bin/supabase init > init.log 2>&1 || { echo 'Synthetic Supabase init failed'; exit 1; }
+          trap './bin/supabase stop --no-backup >/dev/null 2>&1 || echo "Synthetic stack cleanup deferred to runner teardown"' EXIT
+          python3 - <<'PY'
+          from pathlib import Path
+          import json, re, tomllib
+          files = [p for p in (Path('supabase') / n for n in ('config.jsonc','config.json','config.toml')) if p.is_file()]
+          assert len(files) == 1, 'Expected exactly one fresh Supabase config'
+          p = files[0]
+          text = p.read_text(encoding='utf-8-sig')
+          if p.suffix != '.toml':
+              strings = r'"(?:[^"\\]|\\.)*"'
+              comments = r'//[^\r\n]*|/\*[\s\S]*?\*/'
+              raw = re.sub(strings + '|' + comments, lambda m: m[0] if m[0].startswith('"') else ' ', text)
+              raw = re.sub('(' + strings + r')|,(\s*)(?=[}\]])', lambda m: m[1] or m[2], raw)
+              cfg = json.loads(raw)
+              cfg.setdefault('db',{}).setdefault('seed',{})['enabled'] = False
+              updated = json.dumps(cfg, indent=2) + '\n'
+              reread = json.loads(updated)
+          else:
+              header = re.search(r'(?m)^[ \t]*\[db\.seed\][ \t]*(?:#.*)?$', text)
+              if not header:
+                  updated = text.rstrip() + '\n\n[db.seed]\nenabled = false\n'
+              else:
+                  tail = text[header.end():]
+                  section_end = re.search(r'(?m)^[ \t]*\[', tail)
+                  pos = section_end.start() if section_end else len(tail)
+                  block, leftover = tail[:pos], tail[pos:]
+                  block, n = re.subn(r'(?m)^[ \t]*enabled[ \t]*=.*$', 'enabled = false', block, count=1)
+                  if not n: block = '\nenabled = false' + block
+                  updated = text[:header.end()] + block + leftover
+              reread = tomllib.loads(updated)
+          assert reread['db']['seed']['enabled'] is False and not reread.get('remotes'), 'Non-local or seeding configuration rejected'
+          p.write_text(updated, encoding='utf-8')
+          PY
+          test ! -s supabase/seed.sql && test ! -e supabase/.temp/project-ref
+          mkdir -p supabase/migrations
+          cat > supabase/migrations/20261218000000_synthetic.sql <<'SQL'
+          create table public.dot_probe (owner_id uuid not null default auth.uid(), value text not null);
+          alter table public.dot_probe enable row level security;
+          grant select, insert on public.dot_probe to authenticated;
+          create policy dot_probe_read on public.dot_probe for select to authenticated using (owner_id = (select auth.uid()));
+          create policy dot_probe_insert on public.dot_probe for insert to authenticated with check (owner_id = (select auth.uid()));
+          insert into storage.buckets (id, name, public) values ('dot-probe', 'dot-probe', false);
+          create policy dot_storage_read on storage.objects for select to authenticated using (bucket_id = 'dot-probe');
+          create policy dot_storage_insert on storage.objects for insert to authenticated with check (bucket_id = 'dot-probe');
+          SQL
+          printf '%s\n' '[3/5] Start temporary Docker service stack and apply synthetic migration'
+          if ! ./bin/supabase start > bootstrap.log 2>&1; then
+            echo 'Synthetic stack or migration failed; browser test not run'
+            docker ps -a --filter 'name=supabase_' --format '{{.Names}} {{.Status}}' || true
+            exit 1
+          fi
+          printf '%s\n' '[4/5] Read local endpoint and create only a fake user'
+          ./bin/supabase status -o env > status.env 2>/dev/null || { echo 'Local service status export failed'; exit 1; }
+          mkdir www
+          cat > probe.py <<'PY'
+          import contextlib, html, json, os, pathlib, shlex, subprocess, threading, time
+          from functools import partial
+          from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+          from urllib.error import HTTPError, URLError
+          from urllib.request import Request, urlopen
+          from urllib.parse import urlsplit
+          env = {}
+          for line in pathlib.Path('status.env').read_text().splitlines():
+              name, sep, value = line.partition('=')
+              if sep and name in {'API_URL', 'ANON_KEY', 'SERVICE_ROLE_KEY'}:
+                  env[name] = shlex.split(value)[0]
+          target = urlsplit(env.get('API_URL',''))
+          assert target.scheme == 'http' and target.hostname in {'127.0.0.1','localhost','::1'} and target.port == 54321 and not (target.username or target.password or target.query or target.fragment) and target.path in {'','/'}, 'Expected loopback Supabase API on its configured port'
+          api = f'{target.scheme}://{target.netloc}'
+          assert all(env.get(key) for key in ('ANON_KEY','SERVICE_ROLE_KEY')), 'Local legacy JWT credentials missing from status'
+          anon, service = env['ANON_KEY'], env['SERVICE_ROLE_KEY']
+          email, password = 'dot-smoke@example.com', 'fixture-only-2f58c3A!'
+          def jsreq(url, data=None, headers=None, method=None):
+              h = {'Content-Type':'application/json', **(headers or {})}
+              inp = json.dumps(data).encode() if data is not None else None
+              try:
+                  with urlopen(Request(url, data=inp, headers=h, method=method), timeout=12) as res:
+                      raw = res.read()
+                      return json.loads(raw) if raw else {}
+              except HTTPError as error:
+                  raise RuntimeError(f'HTTP {error.code} for {url.split(chr(47), 3)[-1]}') from None
+          jsreq(api+'/auth/v1/admin/users', {'email':email, 'password':password, 'email_confirm':True}, {'apikey':service, 'Authorization':f'Bearer {service}'})
+          print('[5/5] Chromium click: Auth, PostgREST and private Storage', flush=True)
+          page = '''<!doctype html><meta charset=utf-8><button id=go>Run fixture</button><output id=result>ready</output>
+          <script>
+          const cfg=__CONFIG__, result=document.getElementById('result');
+          document.getElementById('go').onclick=async()=>{
+            let stage='auth';
+            try {
+              const call=(path,options={})=>fetch(cfg.api+path,options);
+              const base={apikey:cfg.anon};
+              const login=await call('/auth/v1/token?grant_type=password',{method:'POST',headers:{...base,'Content-Type':'application/json'},body:JSON.stringify({email:cfg.email,password:cfg.password})});
+              if(!login.ok) throw Error();
+              const {access_token}=await login.json(); if(!access_token) throw Error();
+              const auth={...base,Authorization:'Bearer '+access_token};
+              stage='postgrest';
+              const inserted=await call('/rest/v1/dot_probe',{method:'POST',headers:{...auth,'Content-Type':'application/json'},body:JSON.stringify({value:'synthetic-42'})});
+              if(!inserted.ok) throw Error();
+              const rows=await call('/rest/v1/dot_probe?select=value',{headers:auth});
+              if(!rows.ok || (await rows.json())[0]?.value!=='synthetic-42') throw Error();
+              stage='private-storage';
+              const uploaded=await call('/storage/v1/object/dot-probe/fixture.txt',{method:'POST',headers:{...auth,'Content-Type':'text/plain'},body:'synthetic-42'});
+              if(!uploaded.ok) throw Error();
+              const privateRead=await call('/storage/v1/object/authenticated/dot-probe/fixture.txt',{headers:auth});
+              if(!privateRead.ok || (await privateRead.text())!=='synthetic-42') throw Error();
+              const publicRead=await call('/storage/v1/object/public/dot-probe/fixture.txt',{headers:base});
+              if(![400,401,403,404].includes(publicRead.status)) throw Error();
+              result.textContent='passed';
+            } catch {result.textContent='failed: '+stage;}
+          };
+          </script>'''
+          pathlib.Path('www/probe.html').write_text(page.replace('__CONFIG__', json.dumps(dict(api=api, anon=anon, email=email, password=password))))
+          class Quiet(SimpleHTTPRequestHandler):
+              def log_message(self, *_): pass
+          server = ThreadingHTTPServer(('127.0.0.1', 0), partial(Quiet, directory='www'))
+          threading.Thread(target=server.serve_forever, daemon=True).start()
+          driver = subprocess.Popen([os.environ['DOT_PROBE_DRIVER'], '--port=9515', '--allowed-ips=127.0.0.1'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+          remote = 'http://127.0.0.1:9515'
+          try:
+              for _ in range(60):
+                  try:
+                      if jsreq(remote+'/status')['value']['ready']: break
+                  except (OSError, URLError): pass
+                  time.sleep(.2)
+              else: raise RuntimeError('ChromeDriver did not become ready')
+              cap = {'browserName':'chrome', 'goog:chromeOptions':{'args':['--headless=new','--disable-dev-shm-usage','--no-first-run','--no-proxy-server','--disable-background-networking']}}
+              sid = jsreq(remote+'/session',{'capabilities':{'alwaysMatch':cap}})['value']['sessionId']
+              wd = remote+'/session/'+sid
+              try:
+                  jsreq(wd+'/url', {'url':f'http://127.0.0.1:{server.server_port}/probe.html'})
+                  elem = jsreq(wd+'/element',{'using':'css selector','value':'#go'})['value']['element-6066-11e4-a52e-4f735466cecf']
+                  jsreq(wd+'/element/'+elem+'/click',{})
+                  for _ in range(75):
+                      result = jsreq(wd+'/execute/sync',{'script':"return document.getElementById('result').textContent",'args':[]})['value']
+                      if result != 'ready': break
+                      time.sleep(.2)
+                  if result != 'passed': raise RuntimeError('Synthetic check '+result)
+                  print('PASS: Chromium click -> Auth sign-in -> PostgreSQL write/read via PostgREST -> private Storage upload/read; public route denied')
+              finally:
+                  with contextlib.suppress(Exception): jsreq(wd,method='DELETE')
+          finally:
+              driver.terminate()
+              driver.wait(timeout=10)
+              server.shutdown()
+          PY
+          python3 -u probe.py
