@@ -1,5 +1,4 @@
 import type { FamilyInviteMode } from '@/lib/family-invite-code'
-import { supabaseAdmin } from '@/lib/supabase-admin'
 
 const EXACT_CONTRACT = 'koko-family-invites-v2-20261217'
 
@@ -12,6 +11,7 @@ export function getFamilyInviteMode(): FamilyInviteMode {
 export async function hasFamilyInviteContract(): Promise<boolean> {
   if (getFamilyInviteMode() === 'hidden') return false
   try {
+    const { supabaseAdmin } = await import('@/lib/supabase-admin')
     const { data, error } = await supabaseAdmin.rpc('family_invite_v2_contract')
     return !error && data === EXACT_CONTRACT
   } catch {

@@ -1,7 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { getAuthenticatedUserId } from '@/lib/api-auth'
 import { getFamilyInviteMode, hasFamilyInviteContract } from '@/lib/family-invite-availability'
-import { supabaseAdmin } from '@/lib/supabase-admin'
 
 const headers = { 'Cache-Control': 'private, no-store' }
 
@@ -16,9 +14,11 @@ function inviteError(message?: string) {
 
 export async function GET(req: NextRequest) {
   if (getFamilyInviteMode() === 'hidden') return unavailable()
+  const { getAuthenticatedUserId } = await import('@/lib/api-auth')
   const userId = await getAuthenticatedUserId(req)
   if (!userId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401, headers })
   if (!await hasFamilyInviteContract()) return unavailable()
+  const { supabaseAdmin } = await import('@/lib/supabase-admin')
   const { data, error } = await supabaseAdmin.rpc('list_family_invites_v2', { p_actor: userId })
   if (error) return inviteError(error.message)
   return NextResponse.json({ invites: data ?? [] }, { headers })
@@ -26,9 +26,11 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   if (getFamilyInviteMode() !== 'issue') return unavailable()
+  const { getAuthenticatedUserId } = await import('@/lib/api-auth')
   const userId = await getAuthenticatedUserId(req)
   if (!userId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401, headers })
   if (!await hasFamilyInviteContract()) return unavailable()
+  const { supabaseAdmin } = await import('@/lib/supabase-admin')
   const { data, error } = await supabaseAdmin.rpc('issue_family_invite_v2', { p_actor: userId })
   if (error || !data) return inviteError(error?.message)
   return NextResponse.json({ invite: data }, { status: 201, headers })
@@ -36,11 +38,13 @@ export async function POST(req: NextRequest) {
 
 export async function DELETE(req: NextRequest) {
   if (getFamilyInviteMode() === 'hidden') return unavailable()
+  const { getAuthenticatedUserId } = await import('@/lib/api-auth')
   const userId = await getAuthenticatedUserId(req)
   if (!userId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401, headers })
   if (!await hasFamilyInviteContract()) return unavailable()
   const inviteId = req.nextUrl.searchParams.get('id')
   if (!inviteId || !UUID.test(inviteId)) return NextResponse.json({ error: 'Invalid request' }, { status: 400, headers })
+  const { supabaseAdmin } = await import('@/lib/supabase-admin')
   const { data, error } = await supabaseAdmin.rpc('revoke_family_invite_v2', { p_actor: userId, p_invite_id: inviteId })
   if (error) return inviteError(error.message)
   if (!data) return NextResponse.json({ error: 'Invite unavailable' }, { status: 404, headers })
