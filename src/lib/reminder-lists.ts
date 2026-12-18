@@ -1,9 +1,8 @@
 import { supabase } from '@/lib/supabase'
 import type { Database } from '@/types/database'
 
-// The reminder list domain still uses legacy shopping_* table names in Supabase.
-export type ReminderList = Database['public']['Tables']['shopping_lists']['Row']
-export type ReminderItem = Database['public']['Tables']['shopping_items']['Row']
+export type ReminderList = Database['public']['Tables']['reminder_lists']['Row']
+export type ReminderItem = Database['public']['Tables']['reminder_items']['Row']
 export type ReminderGroup = Database['public']['Tables']['reminder_groups']['Row']
 export type ReminderGroupMember = Database['public']['Tables']['reminder_group_members']['Row']
 export type ListType = 'strikethrough' | 'delete'
@@ -11,7 +10,7 @@ export type ListType = 'strikethrough' | 'delete'
 export type ItemPreview = Pick<ReminderItem, 'id' | 'name' | 'is_checked' | 'sort_order'>
 export type ReminderListWithPreview = ReminderList & { previewItems: ItemPreview[] }
 
-type RawReminderListWithItems = ReminderList & { shopping_items: ItemPreview[] }
+type RawReminderListWithItems = ReminderList & { reminder_items: ItemPreview[] }
 
 export const REMINDER_GROUP_COLORS = [
   '#f97316',
@@ -93,7 +92,7 @@ export async function getReminderGroupListSummaries(familyId: string): Promise<R
   const pageSize = 500
   for (let offset = 0; ; offset += pageSize) {
     const { data, error } = await supabase
-      .from('shopping_lists')
+      .from('reminder_lists')
       .select('id, name, reminder_group_id')
       .eq('family_id', familyId)
       .not('reminder_group_id', 'is', null)
@@ -117,7 +116,7 @@ export async function deleteReminderGroup(
     .select('id')
     .maybeSingle()
 
-  if (error?.code === '23503' && error.message.includes('shopping_lists_reminder_group_family_fkey')) {
+  if (error?.code === '23503' && error.message.includes('reminder_lists_reminder_group_family_fkey')) {
     return 'in-use'
   }
   if (error?.code === '42501') return 'unavailable'
@@ -156,17 +155,17 @@ export async function getReminderGroupMembersForGroups(
 
 export async function getReminderListsWithPreviews(familyId: string): Promise<ReminderListWithPreview[]> {
   const { data, error } = await supabase
-    .from('shopping_lists')
-    .select('*, shopping_items(id, name, is_checked, sort_order)')
+    .from('reminder_lists')
+    .select('*, reminder_items(id, name, is_checked, sort_order)')
     .eq('family_id', familyId)
     .order('sort_order', { ascending: true })
     .order('created_at', { ascending: false })
 
   if (error) throw error
 
-  return ((data ?? []) as unknown as RawReminderListWithItems[]).map(({ shopping_items, ...list }) => ({
+  return ((data ?? []) as unknown as RawReminderListWithItems[]).map(({ reminder_items, ...list }) => ({
     ...list,
-    previewItems: (shopping_items ?? []).sort((a, b) => a.sort_order - b.sort_order),
+    previewItems: (reminder_items ?? []).sort((a, b) => a.sort_order - b.sort_order),
   }))
 }
 
@@ -177,7 +176,7 @@ export async function createReminderList(
   type: ListType,
   reminderGroupId: string | null = null
 ): Promise<ReminderList> {
-  const { data, error } = await supabase.rpc('create_shopping_list_authorized', {
+  const { data, error } = await supabase.rpc('create_reminder_list_authorized', {
     p_actor_user_id: userId,
     p_family_id: familyId,
     p_name: name,
@@ -191,14 +190,14 @@ export async function createReminderList(
 
 export async function deleteReminderList(familyId: string, listId: string): Promise<boolean> {
   const { data, error } = await supabase
-    .from('shopping_lists').delete().eq('family_id', familyId).eq('id', listId).select('id').maybeSingle()
+    .from('reminder_lists').delete().eq('family_id', familyId).eq('id', listId).select('id').maybeSingle()
   if (error) throw error
   return data?.id === listId
 }
 
 export async function getReminderList(listId: string): Promise<ReminderList | null> {
   const { data, error } = await supabase
-    .from('shopping_lists')
+    .from('reminder_lists')
     .select('*')
     .eq('id', listId)
     .maybeSingle()
@@ -209,7 +208,7 @@ export async function getReminderList(listId: string): Promise<ReminderList | nu
 
 export async function getReminderItems(listId: string): Promise<ReminderItem[]> {
   const { data, error } = await supabase
-    .from('shopping_items')
+    .from('reminder_items')
     .select('*')
     .eq('list_id', listId)
     .order('sort_order', { ascending: true })
@@ -225,7 +224,7 @@ export async function addReminderItem(
   name: string,
   afterItemId: string | null = null
 ): Promise<ReminderItem> {
-  const { data, error } = await supabase.rpc('add_shopping_item_authorized', {
+  const { data, error } = await supabase.rpc('add_reminder_item_authorized', {
     p_actor_user_id: userId,
     p_list_id: listId,
     p_name: name,
@@ -242,7 +241,7 @@ export async function checkReminderItem(
   checked: boolean
 ): Promise<void> {
   const { error } = await supabase
-    .from('shopping_items')
+    .from('reminder_items')
     .update({
       is_checked: checked,
       checked_by: checked ? userId : null,
@@ -254,26 +253,26 @@ export async function checkReminderItem(
 }
 
 export async function deleteReminderItem(itemId: string): Promise<void> {
-  const { error } = await supabase.from('shopping_items').delete().eq('id', itemId)
+  const { error } = await supabase.from('reminder_items').delete().eq('id', itemId)
   if (error) throw error
 }
 
 // The explicit confirmation needs evidence of an affected row before announcing success.
 export async function deleteReminderItemWithResult(listId: string, itemId: string): Promise<boolean> {
   const { data, error } = await supabase
-    .from('shopping_items').delete().eq('list_id', listId).eq('id', itemId).select('id').maybeSingle()
+    .from('reminder_items').delete().eq('list_id', listId).eq('id', itemId).select('id').maybeSingle()
   if (error) throw error
   return data?.id === itemId
 }
 
 export async function clearReminderItems(listId: string): Promise<void> {
-  const { error } = await supabase.from('shopping_items').delete().eq('list_id', listId)
+  const { error } = await supabase.from('reminder_items').delete().eq('list_id', listId)
   if (error) throw error
 }
 
 export async function renameReminderList(listId: string, name: string): Promise<void> {
   const { error } = await supabase
-    .from('shopping_lists')
+    .from('reminder_lists')
     .update({ name })
     .eq('id', listId)
   if (error) throw error
@@ -284,7 +283,7 @@ export async function updateReminderListGroup(
   userId: string,
   reminderGroupId: string | null
 ): Promise<ReminderList> {
-  const { data, error } = await supabase.rpc('update_shopping_list_group_authorized', {
+  const { data, error } = await supabase.rpc('update_reminder_list_group_authorized', {
     p_actor_user_id: userId,
     p_list_id: listId,
     p_reminder_group_id: reminderGroupId,
@@ -296,7 +295,7 @@ export async function updateReminderListGroup(
 
 export async function renameReminderItem(itemId: string, name: string): Promise<void> {
   const { error } = await supabase
-    .from('shopping_items')
+    .from('reminder_items')
     .update({ name })
     .eq('id', itemId)
   if (error) throw error
@@ -307,7 +306,7 @@ export async function reorderReminderLists(
 ): Promise<void> {
   const results = await Promise.all(
     updates.map(({ id, sort_order }) =>
-      supabase.from('shopping_lists').update({ sort_order }).eq('id', id)
+      supabase.from('reminder_lists').update({ sort_order }).eq('id', id)
     )
   )
 
@@ -320,7 +319,7 @@ export async function reorderReminderItems(
 ): Promise<void> {
   const results = await Promise.all(
     updates.map(({ id, sort_order }) =>
-      supabase.from('shopping_items').update({ sort_order }).eq('id', id)
+      supabase.from('reminder_items').update({ sort_order }).eq('id', id)
     )
   )
 

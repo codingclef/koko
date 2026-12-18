@@ -159,7 +159,7 @@ describe('deleteReminderGroup', () => {
   })
 
   it('리마인더 그룹 외래 키만 목록 충돌로 해석한다', async () => {
-    const conflict = { code: '23503', message: 'violates shopping_lists_reminder_group_family_fkey' }
+    const conflict = { code: '23503', message: 'violates reminder_lists_reminder_group_family_fkey' }
     const unrelated = { code: '23503', message: 'different relation' }
     mockFrom
       .mockReturnValueOnce(makeChain({ data: null, error: conflict }))
@@ -201,7 +201,7 @@ describe('createReminderList', () => {
     mockRpc.mockResolvedValueOnce({ data: mockList, error: null })
     const result = await createReminderList('fam-1', 'user-1', '이마트', 'strikethrough')
     expect(result).toEqual(mockList)
-    expect(mockRpc).toHaveBeenCalledWith('create_shopping_list_authorized', {
+    expect(mockRpc).toHaveBeenCalledWith('create_reminder_list_authorized', {
       p_actor_user_id: 'user-1',
       p_family_id: 'fam-1',
       p_name: '이마트',
@@ -228,7 +228,7 @@ describe('createReminderList', () => {
     )
 
     expect(result).toEqual(mockList)
-    expect(mockRpc).toHaveBeenCalledWith('create_shopping_list_authorized', {
+    expect(mockRpc).toHaveBeenCalledWith('create_reminder_list_authorized', {
       p_actor_user_id: 'user-1',
       p_family_id: 'fam-1',
       p_name: '이마트',
@@ -255,7 +255,7 @@ describe('updateReminderListGroup', () => {
     const result = await updateReminderListGroup('list-1', 'user-1', 'group-1')
 
     expect(result).toEqual(mockList)
-    expect(mockRpc).toHaveBeenCalledWith('update_shopping_list_group_authorized', {
+    expect(mockRpc).toHaveBeenCalledWith('update_reminder_list_group_authorized', {
       p_actor_user_id: 'user-1',
       p_list_id: 'list-1',
       p_reminder_group_id: 'group-1',
@@ -272,7 +272,7 @@ describe('updateReminderListGroup', () => {
 
     await expect(updateReminderListGroup('list-1', 'user-1', null)).resolves.toEqual(mockList)
 
-    expect(mockRpc).toHaveBeenCalledWith('update_shopping_list_group_authorized', {
+    expect(mockRpc).toHaveBeenCalledWith('update_reminder_list_group_authorized', {
       p_actor_user_id: 'user-1',
       p_list_id: 'list-1',
       p_reminder_group_id: null,
@@ -315,7 +315,7 @@ describe('getReminderList', () => {
     mockFrom.mockReturnValue(makeChain({ data: mockData, error: null }))
     const result = await getReminderList('list-1')
     expect(result).toEqual(mockData)
-    expect(mockFrom).toHaveBeenCalledWith('shopping_lists')
+    expect(mockFrom).toHaveBeenCalledWith('reminder_lists')
   })
 
   it('data가 null이면 null을 반환한다', async () => {
@@ -350,7 +350,7 @@ describe('reorderReminderLists', () => {
       { id: 'list-2', sort_order: 1 },
     ])
     expect(mockFrom).toHaveBeenCalledTimes(2)
-    expect(mockFrom).toHaveBeenCalledWith('shopping_lists')
+    expect(mockFrom).toHaveBeenCalledWith('reminder_lists')
   })
 
   it('빈 배열이면 아무것도 호출하지 않는다', async () => {
@@ -378,7 +378,7 @@ describe('getReminderItems', () => {
     mockFrom.mockReturnValue(makeChain({ data: mockData, error: null }))
     const result = await getReminderItems('list-1')
     expect(result).toEqual(mockData)
-    expect(mockFrom).toHaveBeenCalledWith('shopping_items')
+    expect(mockFrom).toHaveBeenCalledWith('reminder_items')
   })
 
   it('data가 null이면 빈 배열을 반환한다', async () => {
@@ -399,7 +399,7 @@ describe('addReminderItem', () => {
     mockRpc.mockResolvedValue({ data: mockItem, error: null })
     const result = await addReminderItem('list-1', 'user-1', '우유', 'item-0')
     expect(result).toEqual(mockItem)
-    expect(mockRpc).toHaveBeenCalledWith('add_shopping_item_authorized', {
+    expect(mockRpc).toHaveBeenCalledWith('add_reminder_item_authorized', {
       p_actor_user_id: 'user-1',
       p_list_id: 'list-1',
       p_name: '우유',
@@ -457,7 +457,7 @@ describe('clearReminderItems', () => {
 
     await expect(clearReminderItems('list-1')).resolves.toBeUndefined()
 
-    expect(mockFrom).toHaveBeenCalledWith('shopping_items')
+    expect(mockFrom).toHaveBeenCalledWith('reminder_items')
     expect(chain.delete).toHaveBeenCalled()
     expect(chain.eq).toHaveBeenCalledWith('list_id', 'list-1')
   })
@@ -489,7 +489,7 @@ describe('reorderReminderItems', () => {
       { id: 'item-3', sort_order: 2 },
     ])
     expect(mockFrom).toHaveBeenCalledTimes(3)
-    expect(mockFrom).toHaveBeenCalledWith('shopping_items')
+    expect(mockFrom).toHaveBeenCalledWith('reminder_items')
   })
 
   it('빈 배열이면 아무것도 호출하지 않는다', async () => {

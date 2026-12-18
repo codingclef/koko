@@ -86,7 +86,15 @@ try {
     }
     try {
       if (file === eventScopeGuard) await applyEventScopeGuard(sql)
-      else await db.exec(sql)
+      else if (sql.startsWith('-- KoKo standalone reminder storage rename (forward);')) {
+        const { rows: [{ statement_timeout: previous }] } = await db.query('show statement_timeout')
+        try {
+          await db.exec("set statement_timeout = '120s'")
+          await db.exec(sql)
+        } finally {
+          await db.query("select set_config('statement_timeout', $1, false)", [previous])
+        }
+      } else await db.exec(sql)
     } catch (error) {
       throw new Error(`Could not apply ${file}: ${error.message}`, { cause: error })
     }
