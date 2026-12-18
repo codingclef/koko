@@ -230,18 +230,63 @@ export NEXT_PUBLIC_SUPABASE_URL='http://127.0.0.1:54321'
 export NEXT_PUBLIC_SUPABASE_ANON_KEY
 NEXT_PUBLIC_SUPABASE_ANON_KEY="$(node -p "require(process.argv[1]).anonKey" "$private_cfg")"
 export NEXT_PUBLIC_REMINDER_ITEM_UNDO=false
+# Both loopback apps need one valid disposable pair at build and start. Never
+# read provider/application VAPID values or reveal generated values in logs.
+unset NEXT_PUBLIC_VAPID_PUBLIC_KEY VAPID_PRIVATE_KEY
+stage GENERATE_BUILD_FIXTURE_PUSH_KEYS
+local_push_keys="$(cd "$W/before"; node --input-type=commonjs - <<'JS'
+const assert = require('node:assert/strict');
+const pair = require('web-push').generateVAPIDKeys();
+const decode = value => {
+  assert(typeof value === 'string' && /^[A-Za-z0-9_-]+$/.test(value), 'invalid disposable key encoding');
+  const bytes = Buffer.from(value, 'base64url');
+  assert(bytes.toString('base64url') === value, 'noncanonical disposable key encoding');
+  return bytes;
+};
+const pub = decode(pair.publicKey), priv = decode(pair.privateKey);
+assert(pub.length === 65 && pub[0] === 4 && priv.length === 32, 'invalid disposable P-256 key shape');
+process.stdout.write(pair.publicKey + ' ' + pair.privateKey);
+JS
+)"
+IFS=' ' read -r local_push_public local_push_private <<< "$local_push_keys"
+unset local_push_keys
+test -n "$local_push_public" && test -n "$local_push_private"
 printf '{"commit":"%s","feature":"before"}\n' "$BASE" > "$W/before/public/_rehearsal_build.json"
 printf '{"base":"%s","draft":"%s","feature":"after"}\n' "$BASE" "$DRAFT" > "$W/after/public/_rehearsal_build.json"
 for side in before after; do
   if [[ "$side" == before ]]; then port=3101; else port=3102; fi
   stage "BUILD_$side"
-  (cd "$W/$side"; SUPABASE_SERVICE_ROLE_KEY='koko-ci-inert-no-network-build-key' timeout 130 node node_modules/next/dist/bin/next build > "$W/build-$side.log" 2>&1)
-  (cd "$W/$side"; export SUPABASE_SERVICE_ROLE_KEY="$local_service_key"; exec node node_modules/next/dist/bin/next start -H 127.0.0.1 -p "$port" > "$W/serve-$side.log" 2>&1) &
+  if (cd "$W/$side"; \
+    NEXT_PUBLIC_VAPID_PUBLIC_KEY="$local_push_public" VAPID_PRIVATE_KEY="$local_push_private" \
+    SUPABASE_SERVICE_ROLE_KEY='koko-ci-inert-no-network-build-key' \
+    timeout 130 node node_modules/next/dist/bin/next build > "$W/build-$side.log" 2>&1); then
+    stage "BUILD_${side}_PASS"
+  else
+    rc=$?
+    category=UNKNOWN_BUILD_FAILURE
+    if [ "$rc" = 124 ]; then category=TIMEOUT
+    elif grep -Fq 'No key set vapidDetails.' "$W/build-$side.log"; then category=MISSING_SYNTHETIC_PUSH_CONFIG
+    elif grep -Fq 'supabaseKey is required' "$W/build-$side.log"; then category=MISSING_SYNTHETIC_SERVER_CONFIG
+    elif grep -Fq 'Failed to collect page data' "$W/build-$side.log"; then category=PAGE_DATA_COLLECTION
+    elif grep -Fq 'Turbopack build failed' "$W/build-$side.log"; then category=BUNDLER_COMPILATION
+    fi
+    stage "BUILD_${side}_FAIL exit=$rc class=$category"
+    exit "$rc"
+  fi
+  (cd "$W/$side"; \
+   export SUPABASE_SERVICE_ROLE_KEY="$local_service_key" \
+     NEXT_PUBLIC_VAPID_PUBLIC_KEY="$local_push_public" VAPID_PRIVATE_KEY="$local_push_private"; \
+   exec node node_modules/next/dist/bin/next start -H 127.0.0.1 -p "$port" > "$W/serve-$side.log" 2>&1) &
   pids+=("$!")
   for _ in {1..20}; do if curl -fs --max-time 1 "http://127.0.0.1:$port/_rehearsal_build.json" >/dev/null; then break; fi; sleep .4; done
-  curl -fs --max-time 2 "http://127.0.0.1:$port/_rehearsal_build.json" >/dev/null
+  if curl -fs --max-time 2 "http://127.0.0.1:$port/_rehearsal_build.json" >/dev/null; then
+    stage "SERVE_${side}_READY"
+  else
+    stage "SERVE_${side}_FAIL class=LOOPBACK_NOT_READY"
+    exit 1
+  fi
 done
-unset local_service_key
+unset local_service_key local_push_public local_push_private
 stage BROWSER_REALTIME_AND_FIXTURE_ROLLBACK
 timeout 180 node "$QA/public-app-cutover.mjs" "$private_cfg"
 stage PASSED_SYNTHETIC_ONLY_NOT_OPERATIONAL_RELEASE
