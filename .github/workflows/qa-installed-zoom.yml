@@ -1,0 +1,104 @@
+name: KoKo installed zoom · one-run Chromium acceptance
+
+on:
+  push:
+    branches: [qa/installed-zoom-1e807b6c]
+
+permissions:
+  contents: read
+
+jobs:
+  browser:
+    if: github.run_attempt == 1 && github.repository == 'codingclef/koko'
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    env:
+      NEXT_TELEMETRY_DISABLED: '1'
+      NEXT_PUBLIC_SUPABASE_URL: http://127.0.0.1:43990
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: synthetic-next-build-only
+      SUPABASE_SERVICE_ROLE_KEY: synthetic-next-build-only
+      TZ: Asia/Tokyo
+    steps:
+      - name: Check out one approved test commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 4
+          persist-credentials: false
+      - name: Set up pinned repository Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .nvmrc
+      - name: Verify exact baseline and isolated candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=1e807b6cfe9517cecae65fb0009896575d00043b
+          test "$(git rev-parse HEAD^^^)" = "$base"
+          test "$(git diff --name-only "$base" HEAD^^)" = 'vercel.json'
+          actual="$(git diff --name-only HEAD^^ HEAD^)"
+          expected="$(printf '%s\n' 'qa/installed-zoom/candidate.patch' 'qa/installed-zoom/month_fixture.py' 'qa/installed-zoom/smoke.py')"
+          test "$actual" = "$expected"
+          test "$(git diff --name-only HEAD^ HEAD)" = '.github/workflows/qa-installed-zoom.yml'
+          node - "$base" <<'NODE'
+          const assert = require('node:assert/strict')
+          const fs = require('node:fs')
+          const { execFileSync } = require('node:child_process')
+          const base = JSON.parse(execFileSync('git', ['show', process.argv[2] + ':vercel.json'], { encoding: 'utf8' }))
+          assert.equal(base.git?.deploymentEnabled === false || base.git?.deploymentEnabled === true, false, 'Review any whole-project deployment boolean separately')
+          const expected = {
+            ...base,
+            git: { ...base.git, deploymentEnabled: { ...base.git?.deploymentEnabled, 'qa/installed-zoom-1e807b6c': false } },
+          }
+          assert.deepStrictEqual(JSON.parse(fs.readFileSync('vercel.json', 'utf8')), expected)
+          NODE
+          echo 'e49c567a4e5eb7177c9dca28bfb11e84c1494d3acbe191d8b45350581649a4d8  qa/installed-zoom/month_fixture.py' | sha256sum --check --strict
+          echo 'b57d1d99d7bbe07080e0e31692ff276d50e24f819160ecf522391b1a0e91f8d1  qa/installed-zoom/smoke.py' | sha256sum --check --strict
+          echo '7860b8e762d0405b6c328ad5da1c27fa50934789e3ba30a72e24be4f9e26716d  qa/installed-zoom/candidate.patch' | sha256sum --check --strict
+          git worktree add --detach "$RUNNER_TEMP/koko-272-candidate" "$base"
+          git -C "$RUNNER_TEMP/koko-272-candidate" apply --check "$GITHUB_WORKSPACE/qa/installed-zoom/candidate.patch"
+          git -C "$RUNNER_TEMP/koko-272-candidate" apply "$GITHUB_WORKSPACE/qa/installed-zoom/candidate.patch"
+          git -C "$RUNNER_TEMP/koko-272-candidate" diff --check
+          git -C "$RUNNER_TEMP/koko-272-candidate" diff --exit-code -- public/sw.js public/manifest.json package.json package-lock.json
+          node -e 'const p=require(process.argv[1]);if(p.version!=="0.9.8")process.exit(1)' "$RUNNER_TEMP/koko-272-candidate/package.json"
+      - name: Install locked dependencies and verify code
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/koko-272-candidate"
+          npm ci --no-audit --no-fund
+          npm run lint
+          ./node_modules/.bin/tsc --noEmit
+          npm test -- --runInBand src/__tests__/app/HomeScreenTouch.test.ts src/__tests__/hooks/useSwipe.test.ts src/__tests__/components/DayEventsSheet.test.tsx src/__tests__/components/CalendarGrid.test.tsx src/__tests__/components/CalendarTab.test.tsx
+          # Next imports its web-push route during build; generate throwaway fixture keys here.
+          keys="$(node -e 'const k=require("web-push").generateVAPIDKeys(); process.stdout.write(k.publicKey+" "+k.privateKey)')"
+          read -r NEXT_PUBLIC_VAPID_PUBLIC_KEY VAPID_PRIVATE_KEY <<< "$keys"
+          export NEXT_PUBLIC_VAPID_PUBLIC_KEY VAPID_PRIVATE_KEY
+          printf 'NEXT_PUBLIC_VAPID_PUBLIC_KEY=%s\nVAPID_PRIVATE_KEY=%s\n' "$NEXT_PUBLIC_VAPID_PUBLIC_KEY" "$VAPID_PRIVATE_KEY" >> "$GITHUB_ENV"
+          npm run build -- --webpack
+      - name: Install pinned Chromium runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/koko-smoke-python"
+          "$RUNNER_TEMP/koko-smoke-python/bin/pip" install --disable-pip-version-check 'playwright==1.62.0'
+          "$RUNNER_TEMP/koko-smoke-python/bin/python" -m playwright install --with-deps --only-shell --no-progress chromium
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+      - name: Run synthetic browser matrix against full local app
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/koko-272-candidate"
+          node node_modules/next/dist/bin/next start --hostname 127.0.0.1 --port 3210 > "$RUNNER_TEMP/koko-next.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          ready=0
+          for _ in {1..60}; do
+            if curl --silent --fail --max-time 2 http://127.0.0.1:3210/calendar >/dev/null; then ready=1; break; fi
+            kill -0 "$server" 2>/dev/null || break
+            sleep 1
+          done
+          if [[ "$ready" != 1 ]]; then tail -n 50 "$RUNNER_TEMP/koko-next.log"; exit 1; fi
+          curl --silent --fail http://127.0.0.1:3210/manifest.json |
+            node -e 'let s="";process.stdin.on("data",x=>s+=x);process.stdin.on("end",()=>{if(JSON.parse(s).display!=="standalone")process.exit(1);console.log("Standalone manifest served on loopback")})'
+          curl --silent --fail http://127.0.0.1:3210/sw.js | cmp - public/sw.js
+          "$RUNNER_TEMP/koko-smoke-python/bin/python" "$GITHUB_WORKSPACE/qa/installed-zoom/smoke.py" "$GITHUB_WORKSPACE/qa/installed-zoom/month_fixture.py"
