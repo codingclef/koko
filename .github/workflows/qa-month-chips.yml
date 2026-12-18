@@ -1,0 +1,97 @@
+name: KoKo one-run month-chip browser acceptance
+
+on:
+  push:
+    branches: [qa/month-chips-8196fa30]
+
+permissions:
+  contents: read
+
+jobs:
+  browser:
+    if: github.run_attempt == 1 && github.repository == 'codingclef/koko'
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    env:
+      NEXT_TELEMETRY_DISABLED: '1'
+      NEXT_PUBLIC_SUPABASE_URL: http://127.0.0.1:43990
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: synthetic-next-build-only
+      SUPABASE_SERVICE_ROLE_KEY: synthetic-next-build-only
+      TZ: Asia/Tokyo
+    steps:
+      - name: Check out one approved test commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 4
+          persist-credentials: false
+      - name: Set up pinned repository Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .nvmrc
+      - name: Verify exact baseline and isolated candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=9c963670c40b41d20707d41684c651ac3a2baaf9
+          test "$(git rev-parse HEAD^^^)" = "$base"
+          test "$(git diff --name-only "$base" HEAD^^)" = 'vercel.json'
+          actual="$(git diff --name-only HEAD^^ HEAD^)"
+          expected="$(printf '%s\n' 'qa/month-chips/candidate.patch' 'qa/month-chips/smoke.py')"
+          test "$actual" = "$expected"
+          test "$(git diff --name-only HEAD^ HEAD)" = '.github/workflows/qa-month-chips.yml'
+          node - "$base" <<'NODE'
+          const assert = require('node:assert/strict')
+          const fs = require('node:fs')
+          const { execFileSync } = require('node:child_process')
+          const base = JSON.parse(execFileSync('git', ['show', process.argv[2] + ':vercel.json'], { encoding: 'utf8' }))
+          const expected = {
+            ...base,
+            git: { ...base.git, deploymentEnabled: { 'qa/month-chips-8196fa30': false } },
+          }
+          assert.deepStrictEqual(JSON.parse(fs.readFileSync('vercel.json', 'utf8')), expected)
+          NODE
+          echo 'e49c567a4e5eb7177c9dca28bfb11e84c1494d3acbe191d8b45350581649a4d8  qa/month-chips/smoke.py' | sha256sum --check --strict
+          echo '8196fa3053476ae706650925d3d77391e318283708c554f72da916b8810fdf60  qa/month-chips/candidate.patch' | sha256sum --check --strict
+          git worktree add --detach "$RUNNER_TEMP/koko-chip-candidate" "$base"
+          git -C "$RUNNER_TEMP/koko-chip-candidate" apply --check "$GITHUB_WORKSPACE/qa/month-chips/candidate.patch"
+          git -C "$RUNNER_TEMP/koko-chip-candidate" apply "$GITHUB_WORKSPACE/qa/month-chips/candidate.patch"
+          git -C "$RUNNER_TEMP/koko-chip-candidate" diff --check
+      - name: Install locked dependencies and verify code
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/koko-chip-candidate"
+          npm ci
+          npm run lint
+          ./node_modules/.bin/tsc --noEmit
+          npm test -- --runInBand src/__tests__/components/CalendarGrid.test.tsx src/__tests__/components/CalendarTab.test.tsx
+          # Next imports its web-push route during build; generate throwaway fixture keys here.
+          keys="$(node -e 'const k=require("web-push").generateVAPIDKeys(); process.stdout.write(k.publicKey+" "+k.privateKey)')"
+          read -r NEXT_PUBLIC_VAPID_PUBLIC_KEY VAPID_PRIVATE_KEY <<< "$keys"
+          export NEXT_PUBLIC_VAPID_PUBLIC_KEY VAPID_PRIVATE_KEY
+          printf 'NEXT_PUBLIC_VAPID_PUBLIC_KEY=%s\nVAPID_PRIVATE_KEY=%s\n' "$NEXT_PUBLIC_VAPID_PUBLIC_KEY" "$VAPID_PRIVATE_KEY" >> "$GITHUB_ENV"
+          npm run build -- --webpack
+      - name: Install pinned Chromium runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/koko-smoke-python"
+          "$RUNNER_TEMP/koko-smoke-python/bin/pip" install --disable-pip-version-check 'playwright==1.62.0'
+          "$RUNNER_TEMP/koko-smoke-python/bin/python" -m playwright install --with-deps --only-shell --no-progress chromium
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+      - name: Run synthetic browser matrix against full local app
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/koko-chip-candidate"
+          node node_modules/next/dist/bin/next start --hostname 127.0.0.1 --port 3210 > "$RUNNER_TEMP/koko-next.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          ready=0
+          for _ in {1..60}; do
+            if curl --silent --fail --max-time 2 http://127.0.0.1:3210/calendar >/dev/null; then ready=1; break; fi
+            kill -0 "$server" 2>/dev/null || break
+            sleep 1
+          done
+          if [[ "$ready" != 1 ]]; then tail -n 50 "$RUNNER_TEMP/koko-next.log"; exit 1; fi
+          "$RUNNER_TEMP/koko-smoke-python/bin/python" "$GITHUB_WORKSPACE/qa/month-chips/smoke.py"
