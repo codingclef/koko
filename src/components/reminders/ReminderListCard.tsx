@@ -12,13 +12,14 @@ interface Props {
   list: ReminderList
   group?: ReminderGroup | null
   previewItems?: ItemPreview[]
+  dragDisabled?: boolean
   onDelete: (listId: string) => void
   onRename: (listId: string, name: string) => void
   onOpen: (listId: string) => void
   fallbackFocus?: () => HTMLElement | null
 }
 
-export function ReminderListCard({ list, group, previewItems = [], onDelete, onRename, onOpen, fallbackFocus }: Props) {
+export function ReminderListCard({ list, group, previewItems = [], dragDisabled = false, onDelete, onRename, onOpen, fallbackFocus }: Props) {
   const [showActions, setShowActions] = useState(false)
   const [confirming, setConfirming] = useState(false)
   const [editing, setEditing] = useState(false)
@@ -29,7 +30,7 @@ export function ReminderListCard({ list, group, previewItems = [], onDelete, onR
 
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: list.id,
-    disabled: editing || confirming,
+    disabled: dragDisabled || editing || confirming,
   })
 
   const style = {
@@ -67,16 +68,16 @@ export function ReminderListCard({ list, group, previewItems = [], onDelete, onR
         {/* The sortable activation target and the action buttons are siblings. */}
         <button
           type="button"
-          {...attributes}
-          {...listeners}
+          {...(dragDisabled ? {} : attributes)}
+          {...(dragDisabled ? {} : listeners)}
           onPointerDown={(event) => {
             // Let the delayed TouchSensor handle long presses without hijacking scroll.
-            if (event.pointerType !== 'touch') listeners?.onPointerDown?.(event)
+            if (!dragDisabled && event.pointerType !== 'touch') listeners?.onPointerDown?.(event)
           }}
           disabled={editing || confirming}
           aria-label={`${list.name} 리마인더 열기`}
           onClick={() => onOpen(list.id)}
-          className="flex h-full min-h-[160px] w-full flex-col rounded-2xl border border-stone-200 bg-stone-50 p-3.5 text-left cursor-grab active:cursor-grabbing hover:border-accent-500 focus-visible:outline-2 focus-visible:outline-accent-700 dark:border-stone-800 dark:bg-stone-900 dark:focus-visible:outline-accent-300"
+          className={`flex h-full min-h-[160px] w-full flex-col rounded-2xl border border-stone-200 bg-stone-50 p-3.5 text-left ${dragDisabled ? 'cursor-pointer' : 'cursor-grab active:cursor-grabbing'} hover:border-accent-500 focus-visible:outline-2 focus-visible:outline-accent-700 dark:border-stone-800 dark:bg-stone-900 dark:focus-visible:outline-accent-300`}
         >
           <span className={`mb-3 w-full truncate pr-8 text-sm font-semibold leading-7 text-stone-800 dark:text-stone-100 ${editing ? 'invisible' : ''}`}>
             {list.name}

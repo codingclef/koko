@@ -154,13 +154,14 @@ export async function getReminderGroupMembersForGroups(
   return data ?? []
 }
 
-export async function getReminderListsWithPreviews(familyId: string): Promise<ReminderListWithPreview[]> {
-  const { data, error } = await supabase
+export async function getReminderListsWithPreviews(familyId: string, signal?: AbortSignal): Promise<ReminderListWithPreview[]> {
+  const query = supabase
     .from('shopping_lists')
     .select('*, shopping_items(id, name, is_checked, sort_order)')
     .eq('family_id', familyId)
     .order('sort_order', { ascending: true })
     .order('created_at', { ascending: false })
+  const { data, error } = await (signal ? query.abortSignal(signal) : query)
 
   if (error) throw error
 
@@ -302,28 +303,42 @@ export async function renameReminderItem(itemId: string, name: string): Promise<
   if (error) throw error
 }
 
+async function settleReminderOrderWrites(
+  writes: PromiseLike<{ error: { code: string } | null; status: number }>[]
+): Promise<void> {
+  // A rejected request must not start reconciliation while other writes are still settling.
+  const results = await Promise.allSettled(writes)
+  if (results.some((result) =>
+    result.status === 'rejected' ||
+    (result.value.error && (result.value.status === 0 ||
+      (result.value.status >= 500 && result.value.error.code !== 'PT503')))
+  )) {
+    const error = new Error('Reminder order write outcome is unknown')
+    error.name = 'ReminderReorderOutcomeUnknown'
+    throw error
+  }
+
+  for (const result of results) {
+    if (result.status === 'fulfilled' && result.value.error) throw result.value.error
+  }
+}
+
 export async function reorderReminderLists(
   updates: { id: string; sort_order: number }[]
 ): Promise<void> {
-  const results = await Promise.all(
+  await settleReminderOrderWrites(
     updates.map(({ id, sort_order }) =>
       supabase.from('shopping_lists').update({ sort_order }).eq('id', id)
     )
   )
-
-  const failed = results.find(({ error }) => error)
-  if (failed?.error) throw failed.error
 }
 
 export async function reorderReminderItems(
   updates: { id: string; sort_order: number }[]
 ): Promise<void> {
-  const results = await Promise.all(
+  await settleReminderOrderWrites(
     updates.map(({ id, sort_order }) =>
       supabase.from('shopping_items').update({ sort_order }).eq('id', id)
     )
   )
-
-  const failed = results.find(({ error }) => error)
-  if (failed?.error) throw failed.error
 }

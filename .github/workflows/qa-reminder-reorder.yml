@@ -1,0 +1,64 @@
+name: Synthetic reminder reorder UI
+on:
+  push:
+    branches: ['qa/reorder-ui-r3-a6d27c68']
+permissions:
+  contents: read
+concurrency:
+  group: synthetic-reminder-reorder-r3-a6d27c68
+  cancel-in-progress: false
+jobs:
+  browser:
+    if: github.repository == 'codingclef/koko' && github.event.created && !github.event.forced && !github.event.deleted
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.24.0'
+      - name: Verify release input and test-only scope
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 'a6d27c682810a666cc97b8c82639458e5d9c3875'
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git diff --name-only HEAD^ HEAD | wc -l)" -eq 8
+          for f in .github/workflows/qa-reminder-reorder.yml vercel.json tools/qa/reorder-ui/browser.mjs tools/qa/reorder-ui/fixture-layout.tsx.in tools/qa/reorder-ui/fixture-page.tsx.in; do git diff --name-only HEAD^ HEAD | grep -Fx "$f" >/dev/null; done
+          printf '%s\n' 'eb045f8cdb31d35a7ae9630fd5fd2470b6a9b37e47761aa32b71299e84b3f165  src/components/reminders/ReminderListCard.tsx' '7d381be57f9df35e6fa6c8eaf72caae6d3b857efd4b8bb28f6ddfac88467bbd6  src/components/tabs/ReminderTab.tsx' '467cdd18ec702b60dbef735e4b56ceb688fd04ec698eb728390a41cb72e26934  src/lib/reminder-lists.ts' | sha256sum --check --strict
+          node -e 'const assert=require("node:assert/strict"),cp=require("node:child_process"),fs=require("node:fs");const p=JSON.parse(cp.execFileSync("git",["show","HEAD^:vercel.json"]));assert(!p.git);const q=JSON.parse(fs.readFileSync("vercel.json"));assert.deepEqual(q,{...p,git:{deploymentEnabled:{"qa/reorder-ui-r3-a6d27c68":false}}})'
+          test -x /opt/google/chrome/chrome
+      - name: Install locked public app dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Require installed and matching JS and native runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(node -p 'process.versions.node')" = 22.24.0
+          test "$(git hash-object package-lock.json)" = 75a3b5d30487b1581ddf3780d9c067745157d407
+          node <<'NODE'
+          const assert = require('node:assert/strict')
+          const fs = require('node:fs')
+          const lock = require('./package-lock.json').packages
+          for (const n of ['next','react','react-dom','@dnd-kit/core','@dnd-kit/sortable','@supabase/supabase-js','@next/swc-linux-x64-gnu','@tailwindcss/oxide','@tailwindcss/oxide-linux-x64-gnu','@tailwindcss/postcss','lightningcss','lightningcss-linux-x64-gnu','typescript','sharp']) {
+            const k='node_modules/'+n, spec=lock[k]
+            assert.ok(spec.integrity, 'missing lock integrity: '+n)
+            assert.equal(JSON.parse(fs.readFileSync(k+'/package.json')).version, spec.version)
+            assert.ok(fs.statSync(require.resolve(n)).isFile())
+          }
+          assert.equal(typeof require('@next/swc-linux-x64-gnu').transformSync, 'function')
+          assert.equal(typeof require('@tailwindcss/oxide').Scanner, 'function')
+          assert.equal(typeof require('@tailwindcss/postcss'), 'function')
+          assert.ok(require('lightningcss').transform({filename:'test.css',code:Buffer.from('a{color:red}')}).code.length)
+          assert.ok(require('sharp').versions.vips)
+          assert.ok(require('@supabase/supabase-js').createClient)
+          assert.ok(require('@dnd-kit/core').DndContext)
+          assert.ok(require('@dnd-kit/sortable').useSortable)
+          assert.equal(typeof require('next'), 'function')
+          NODE
+          /opt/google/chrome/chrome --version | grep '^Google Chrome '
+      - name: Disposable rendered component and transport checks
+        run: timeout 300s node tools/qa/reorder-ui/browser.mjs
