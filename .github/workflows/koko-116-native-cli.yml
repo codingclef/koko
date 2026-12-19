@@ -1,0 +1,150 @@
+name: KoKo 116 isolated migration CLI operator proof
+
+# This file belongs ONLY to the reviewed pinned-parent first-ref carrier; inherited files are never checked out.
+'on':
+  push:
+    branches:
+      - feature/qa-koko-116-cli-atomic-r3-a6d27c68
+
+permissions: {}
+
+concurrency:
+  group: koko-116-native-cli-a6d27c68
+  cancel-in-progress: false
+
+jobs:
+  native-cli-only:
+    if: >-
+      ${{ github.repository == 'codingclef/koko' &&
+          github.repository_id == '1194577651' &&
+          github.event_name == 'push' &&
+          github.ref == 'refs/heads/feature/qa-koko-116-cli-atomic-r3-a6d27c68' &&
+          github.event.created == true && github.event.deleted == false &&
+          github.event.forced == false && github.run_attempt == 1 &&
+          github.event.before == '0000000000000000000000000000000000000000' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 17
+    steps:
+      - name: Verify pinned sources and prove migration CLI in native isolation
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          umask 077
+          PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+          export PATH
+          [[ $RUNNER_ENVIRONMENT == github-hosted && $GITHUB_REF_TYPE == branch ]]
+          [[ $GITHUB_REF == 'refs/heads/feature/qa-koko-116-cli-atomic-r3-a6d27c68' ]]
+          [[ $GITHUB_SHA =~ ^[0-9a-f]{40}$ && $GITHUB_RUN_ATTEMPT == 1 ]]
+          python3 - "$GITHUB_EVENT_PATH" "$GITHUB_REF" "$GITHUB_SHA" <<'FIRST_EVENT'
+          import json, pathlib, sys
+          file, ref, sha = sys.argv[1:]
+          p = pathlib.Path(file)
+          if not p.is_file() or p.stat().st_size > 8 * 1024 * 1024:
+              raise SystemExit('BLOCKED: missing/oversized GitHub push payload')
+          def allowed(x):
+              repo = x.get('repository') if isinstance(x, dict) else None
+              return (isinstance(repo, dict) and repo.get('id') == 1194577651
+                      and repo.get('full_name') == 'codingclef/koko'
+                      and x.get('ref') == ref and x.get('after') == sha
+                      and x.get('before') == '0' * 40
+                      and x.get('created') is True and x.get('deleted') is False
+                      and x.get('forced') is False)
+          try:
+              valid = allowed(json.loads(p.read_text()))
+          except (ValueError, UnicodeError, OSError, RecursionError):
+              valid = False
+          if not valid:
+              raise SystemExit('BLOCKED: not a first non-forced carrier push')
+          print('PHASE GITHUB_EVENT_FIRST_EDGE_VERIFIED')
+          FIRST_EVENT
+          work=$(mktemp -d "${RUNNER_TEMP:?}/stock-carrier.XXXXXXXX")
+          trap 'rm -rf -- "$work"' EXIT
+          mkdir -m 700 -p "$work/home" "$work/git" "$work/payload"
+          clean_git=(env -i "PATH=$PATH" "HOME=$work/home" GIT_CONFIG_NOSYSTEM=1
+            GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 git -C "$work/git"
+            -c credential.helper= -c core.hooksPath=/dev/null -c http.followRedirects=false)
+          "${clean_git[@]}" init -q
+          timeout -k 3s 25s "${clean_git[@]}" fetch --quiet --depth=2 --no-tags --no-recurse-submodules \
+            https://github.com/codingclef/koko.git "$GITHUB_SHA"
+          [[ $("${clean_git[@]}" rev-parse FETCH_HEAD) == "$GITHUB_SHA" ]]
+          base=a6d27c682810a666cc97b8c82639458e5d9c3875
+          base_tree=21f0a6068bb89463114d1bc161515ebbbff07f1a
+          [[ $GITHUB_WORKFLOW_SHA == "$GITHUB_SHA" ]]
+          [[ $GITHUB_WORKFLOW_REF == 'codingclef/koko/.github/workflows/koko-116-native-cli.yml@refs/heads/feature/qa-koko-116-cli-atomic-r3-a6d27c68' ]]
+          [[ $("${clean_git[@]}" rev-parse "$base^{tree}") == "$base_tree" ]]
+          headers=$("${clean_git[@]}" cat-file -p "$GITHUB_SHA" | sed '/^$/q')
+          parents=$(printf '%s\n' "$headers" | sed -n 's/^parent //p')
+          [[ $parents == "$base" ]]
+          [[ $("${clean_git[@]}" rev-parse "$base:.github/workflows/ci.yml") == cf9e64492777116b96a8e2601ef7b557f186250b ]]
+          qa_files=(
+            .github/synthetic-following-cli/audit.py
+            .github/synthetic-following-cli/diagnostic.sh
+            .github/synthetic-following-cli/fixture.sh
+            .github/synthetic-following-cli/native_contract.py
+            .github/synthetic-following-cli/run-native-cli.sh
+            .github/workflows/koko-116-native-cli.yml
+          )
+          expected=$({ printf 'A\t%s\n' "${qa_files[@]}"; printf 'M\tvercel.json\n'; } | LC_ALL=C sort)
+          actual=$("${clean_git[@]}" diff-tree --no-commit-id --name-status --no-renames -r "$base" "$GITHUB_SHA" | LC_ALL=C sort)
+          [[ $actual == "$expected" ]]
+          for file in "${qa_files[@]}" vercel.json; do
+            entry=$("${clean_git[@]}" ls-tree "$GITHUB_SHA" -- "$file")
+            IFS=$'\t' read -r descriptor label <<< "$entry"
+            read -r mode type object <<< "$descriptor"
+            [[ $label == "$file" && $mode == 100644 && $type == blob && $object =~ ^[0-9a-f]{40}$ ]]
+          done
+          for file in run-native-cli.sh diagnostic.sh audit.py native_contract.py fixture.sh; do
+            "${clean_git[@]}" show "$GITHUB_SHA:.github/synthetic-following-cli/$file" > "$work/payload/$file"
+          done
+          "${clean_git[@]}" show "$GITHUB_SHA:vercel.json" > "$work/payload/vercel.json"
+          (
+            cd "$work/payload"
+            sha256sum --check --strict --status <<'PINS'
+          545800c72576d69adf1c1299fe2293a3f4f7f30534a8341bc53cf157e823ed43  run-native-cli.sh
+          88d3921fe50538fa86e20f8a49370ec6a465ed1c73cc80a29d484a607437eef3  diagnostic.sh
+          407c9a8b9bb07621e953e0a1acb3d0ec497de1e64ef6d5c6211d7785d58a6068  audit.py
+          fbee1bf8bdfcf178ae810bfc7fc8c01910803f72e84a89f0c9877db2a41c4067  native_contract.py
+          35d01c5d17bb15d9db204e4f1fd2d654daa0bf63f3f0a6bd2578553fac6c967b  fixture.sh
+          3fceee7cd8069af75f9a897e3eceda49f3b1f26966e9ac7ac97f3c44f8f434a9  vercel.json
+          PINS
+          )
+          "${clean_git[@]}" show "$base:vercel.json" > "$work/payload/base-vercel.json"
+          python3 - "$work/payload/base-vercel.json" "$work/payload/vercel.json" <<'VERCEL'
+          import json, sys
+          from pathlib import Path
+          branch = 'feature/qa-koko-116-cli-atomic-r3-a6d27c68'
+          base, changed = (json.loads(Path(p).read_text()) for p in sys.argv[1:])
+          git = base.get('git', {})
+          deployment = git.get('deploymentEnabled', {})
+          if not isinstance(deployment, dict) or branch in deployment:
+              raise SystemExit('BLOCKED: wrong baseline Vercel branch rules')
+          expected = {**base, 'git': {**git, 'deploymentEnabled': {**deployment, branch: False}}}
+          if changed != expected:
+              raise SystemExit('BLOCKED: exact branch Vercel deployment exclusion missing')
+          VERCEL
+          printf 'PHASE FIRST_REF_PINNED_PARENT_EXACT_SEVEN_DIFF_AND_PAYLOAD_OK\n'
+          # Read only public sources. No checkout hooks, unaudited historical settings, or inherited app files.
+          candidate=75f47381866bf9cca5551318510db2a9c4f17a80
+          migration=supabase/migrations/20261218000000_preserve_following_event_edits.sql
+          timeout -k 3s 25s "${clean_git[@]}" fetch --quiet --depth=1 --no-tags --no-recurse-submodules \
+            https://github.com/codingclef/koko.git "$candidate"
+          [[ $("${clean_git[@]}" rev-parse FETCH_HEAD) == "$candidate" ]]
+          [[ $("${clean_git[@]}" rev-parse "$candidate:$migration") == 4fc28ab65dc67620a050aca9daa00385304b64c2 ]]
+          "${clean_git[@]}" show "$candidate:$migration" > "$work/payload/koko-following.sql"
+          printf '%s  %s\n' 19f491c3081b7e053f259d585b226e11a9f827503d5bdf6a53a3edaa050d111b "$work/payload/koko-following.sql" | sha256sum --check --strict --status
+          mkdir -m 700 "$work/app"
+          "${clean_git[@]}" ls-tree -r "$base" -- supabase/migrations > "$work/base-sql.list"
+          python3 - "$work/base-sql.list" <<'PUBLIC_FILES'
+          import pathlib, re, sys
+          lines = pathlib.Path(sys.argv[1]).read_text().splitlines()
+          rule = re.compile(r'100644 blob [0-9a-f]{40}\tsupabase/migrations/([0-9]{14})_[a-z0-9_]+\.sql')
+          hits = [rule.fullmatch(line) for line in lines]
+          if len(hits) != 61 or not all(hits) or len({m[1] for m in hits}) != 61:
+              raise SystemExit('BLOCKED: wrong source migration tree')
+          PUBLIC_FILES
+          "${clean_git[@]}" archive "$base" supabase/migrations | tar -xf - -C "$work/app"
+          printf 'PHASE PINNED_CORE_SQL_AND_61_PUBLIC_BASE_FILES\n'
+          env -i PATH="$PATH" GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted \
+            GITHUB_REPOSITORY=codingclef/koko GITHUB_EVENT_NAME=push GITHUB_RUN_ATTEMPT=1 \
+            GITHUB_REF="$GITHUB_REF" RUNNER_TEMP="$RUNNER_TEMP" KOKO_SYNTHETIC_OPERATOR_ACK=reviewed-native-cli-only \
+            bash "$work/payload/run-native-cli.sh" "$work/payload" "$work/app"
