@@ -1,6 +1,8 @@
 'use client'
 
 import { useState, useId, useRef, useEffect, useLayoutEffect } from 'react'
+import { ApiClientError } from '@/lib/api-client'
+import { FOLLOWING_CONFLICT_MESSAGE, followingCalendarPart, followingInstant, type FollowingEditIntent } from '@/lib/following-edit'
 import { useModalFocus } from '@/hooks/useModalFocus'
 import { X, Bell, RefreshCw, Check, Tag, CalendarDays, Clock3, ChevronRight, AlignLeft, Trash2, TriangleAlert, CalendarRange } from 'lucide-react'
 import {
@@ -101,6 +103,7 @@ interface Props {
     localEndDate: string
     isAllDay: boolean
     reminderMinutes: number[]
+    followingIntent?: FollowingEditIntent
     remindersChanged?: boolean
     recurrence: RecurrenceRule | null
     labelColor: string | null
@@ -137,10 +140,11 @@ export function EventFormModal({
   onClose,
   onSave,
 }: Props) {
+  const following = Boolean(initial?.series_id && recurrenceScope === 'following')
   const defaultDate = initialDate ?? new Date()
   const pad = (n: number) => String(n).padStart(2, '0')
   const defaultDateStr = `${defaultDate.getFullYear()}-${pad(defaultDate.getMonth() + 1)}-${pad(defaultDate.getDate())}`
-  const initialCalendarId = initial?.calendar_id ?? (calendars[0]?.id ?? null)
+  const initialCalendarId = following ? initial?.calendar_id ?? null : initial?.calendar_id ?? (calendars[0]?.id ?? null)
 
   const [calendarId, setCalendarId] = useState<string | null>(initialCalendarId)
   const [title, setTitle] = useState(initial?.title ?? '')
@@ -149,24 +153,26 @@ export function EventFormModal({
   const labelKind = isAllDay ? 'solid' : 'timed'
 
   const [startDate, setStartDate] = useState<string>(() => {
-    if (initial) return parseDate(initial.start_at)
+    if (initial) return following ? followingCalendarPart(initial.start_at, 'date') : parseDate(initial.start_at)
     return defaultDateStr
   })
   const [startTime, setStartTime] = useState<string>(() => {
-    if (initial && !initial.is_all_day) return parseTime(initial.start_at)
+    if (initial && !initial.is_all_day) return following ? followingCalendarPart(initial.start_at, 'time') : parseTime(initial.start_at)
     return '09:00'
   })
   const [endDate, setEndDate] = useState<string>(() => {
-    if (initial?.end_at) return parseDate(initial.end_at)
+    if (initial?.end_at) return following ? followingCalendarPart(initial.end_at, 'date') : parseDate(initial.end_at)
     if (initial && !initial.is_all_day) {
-      return formatLocalDate(new Date(new Date(initial.start_at).getTime() + 60 * 60 * 1000))
+      const fallback = new Date(new Date(initial.start_at).getTime() + 60 * 60 * 1000)
+      return following ? followingCalendarPart(fallback.toISOString(), 'date') : formatLocalDate(fallback)
     }
     return defaultDateStr
   })
   const [endTime, setEndTime] = useState<string>(() => {
-    if (initial?.end_at && !initial.is_all_day) return parseTime(initial.end_at)
+    if (initial?.end_at && !initial.is_all_day) return following ? followingCalendarPart(initial.end_at, 'time') : parseTime(initial.end_at)
     if (initial && !initial.is_all_day) {
-      return formatLocalTime(new Date(new Date(initial.start_at).getTime() + 60 * 60 * 1000))
+      const fallback = new Date(new Date(initial.start_at).getTime() + 60 * 60 * 1000)
+      return following ? followingCalendarPart(fallback.toISOString(), 'time') : formatLocalTime(fallback)
     }
     return '10:00'
   })
@@ -402,7 +408,7 @@ export function EventFormModal({
 
     setDateError(null)
     setStartDate(value)
-    setEndDate(isFollowingSeriesEdit ? value : shiftDate(endDate, startDate, value))
+    setEndDate(shiftDate(endDate, startDate, value))
   }
 
   const handleEndDateChange = (value: string) => {
@@ -417,15 +423,16 @@ export function EventFormModal({
 
   const handleStartTimeChange = (h: number, m: number) => {
     const newStartTime = buildTime(h, m)
-    const currentStart = buildLocalDateTime(startDate, startTime)
-    const currentEnd = buildLocalDateTime(endDate, endTime)
+    const wall = (d: string, t: string) => following ? new Date(followingInstant(d, t)) : buildLocalDateTime(d, t)
+    const currentStart = wall(startDate, startTime)
+    const currentEnd = wall(endDate, endTime)
     const durationMs = Math.max(0, currentEnd.getTime() - currentStart.getTime())
-    const newStart = buildLocalDateTime(startDate, newStartTime)
+    const newStart = wall(startDate, newStartTime)
     const newEnd = new Date(newStart.getTime() + durationMs)
 
     setStartTime(newStartTime)
-    setEndDate(formatLocalDate(newEnd))
-    setEndTime(formatLocalTime(newEnd))
+    setEndDate(following ? followingCalendarPart(newEnd.toISOString(), 'date') : formatLocalDate(newEnd))
+    setEndTime(following ? followingCalendarPart(newEnd.toISOString(), 'time') : formatLocalTime(newEnd))
   }
 
   const handleEndTimeChange = (h: number, m: number) => {
@@ -548,13 +555,13 @@ export function EventFormModal({
     if (!title.trim() || !startDate) return
     if (dateError || regularConversionError) return
     if (!checkRemindersBeforeSave()) return
-    if (followingAnchorDate && startDate < followingAnchorDate) {
+    if (followingAnchorDate && startDate !== original.startDate && startDate < followingAnchorDate) {
       setDateError('이후 일정은 선택한 일정 날짜 이후로만 이동할 수 있어요.')
       return
     }
 
-    const startAt = isAllDay ? buildAllDayISO(startDate) : buildISO(startDate, startTime)
-    const endAt = isAllDay ? buildAllDayISO(endDate) : buildISO(endDate, endTime)
+    const startAt = following ? followingInstant(startDate, isAllDay ? '00:00' : startTime) : isAllDay ? buildAllDayISO(startDate) : buildISO(startDate, startTime)
+    const endAt = following ? followingInstant(endDate, isAllDay ? '00:00' : endTime) : isAllDay ? buildAllDayISO(endDate) : buildISO(endDate, endTime)
 
     if (new Date(endAt) < new Date(startAt)) return
     const recurrenceToSave = isNewEvent
@@ -581,13 +588,22 @@ export function EventFormModal({
           initialReminderMinutes.every((offset) => reminderMinutes.has(offset))
           ? { remindersChanged: false }
           : {}),
+        ...(following ? { followingIntent: {
+          startDateChanged: startDate !== original.startDate,
+          clockChanged: isAllDay !== original.isAllDay || startTime !== original.startTime,
+          durationChanged: isAllDay !== original.isAllDay || (
+            Date.parse(followingInstant(endDate, endTime)) - Date.parse(followingInstant(startDate, startTime))
+            !== Date.parse(followingInstant(original.endDate, original.endTime)) - Date.parse(followingInstant(original.startDate, original.startTime))
+          ),
+        } } : {}),
         recurrence: recurrenceToSave,
         labelColor,
       })
       onClose()
     } catch (e) {
       console.error('[EventFormModal] save failed:', e)
-      setSaveError('저장에 실패했습니다. 다시 시도해주세요.')
+      setSaveError(following && e instanceof ApiClientError && e.status === 409
+        ? FOLLOWING_CONFLICT_MESSAGE : '저장에 실패했습니다. 다시 시도해주세요.')
     } finally {
       setSaving(false)
     }

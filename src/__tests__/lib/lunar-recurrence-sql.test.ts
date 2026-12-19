@@ -1,6 +1,7 @@
 import { readLatestMigrationMatching } from '@/test-utils/migrations'
 
-const sql = readLatestMigrationMatching(/lunar_yearly/i)
+// Test the migration that defines lunar recurrence; later consumers reuse it.
+const sql = readLatestMigrationMatching(/ADD COLUMN lunar_month int/i)
 
 describe('lunar yearly recurrence migration', () => {
   it('freq CHECK와 음력 기준일 컬럼/정합성 CHECK를 추가한다', () => {
