@@ -27,7 +27,7 @@ import {
   reorderReminderLists,
 } from '@/lib/reminder-lists'
 import { getFamilyMembers, type FamilyMember } from '@/lib/calendar'
-import { ReminderListCard } from '@/components/reminders/ReminderListCard'
+import { ReminderListCard, createReminderRenameDraftStore, type ReminderRenameDraftStore } from '@/components/reminders/ReminderListCard'
 import { ReminderDetailView, type ReminderPreviewRead } from '@/components/reminders/ReminderDetailView'
 import { CreateReminderListModal } from '@/components/reminders/CreateReminderListModal'
 import { ReminderGroupListSheet } from '@/components/reminders/ReminderGroupListSheet'
@@ -38,6 +38,14 @@ import { toDisplayColor } from '@/lib/label-colors'
 
 type Props = AuthState & { isActive?: boolean }
 type ReminderGroupFilter = 'all' | 'family' | string
+
+function isReminderReadAccessError(error: unknown) {
+  if (!error || typeof error !== 'object') return false
+  if ('status' in error && (error.status === 401 || error.status === 403)) return true
+  return 'code' in error && (
+    error.code === '42501' || error.code === 'PGRST301' || error.code === 'PGRST302' || error.code === 'PGRST303'
+  )
+}
 
 function matchesReminderGroupFilter(
   list: ReminderListWithPreview,
@@ -69,7 +77,11 @@ function ScopedReminderTab({ user, familyId, isActive = true }: Props) {
   const [activeGroupId, setActiveGroupId] = useState<ReminderGroupFilter>('all')
   const [listRefreshVersion, setListRefreshVersion] = useState(0)
   const [itemRefreshVersion, setItemRefreshVersion] = useState(0)
-  const listRequestsRef = useRef({ latest: 0, applied: 0, firstValid: 1, active: false, required: 0 })
+  const [renameDrafts] = useState(createReminderRenameDraftStore)
+  const listRequestsRef = useRef({
+    latest: 0, applied: 0, firstValid: 1, renameReadFloor: 1, deniedThrough: 0, accessGeneration: 0,
+    active: false, required: 0,
+  })
   const previewEpochsRef = useRef(new Map<string, number>())
   const appliedPreviewsRef = useRef(new Map<string, {
     order: number
@@ -104,8 +116,9 @@ function ScopedReminderTab({ user, familyId, isActive = true }: Props) {
     const previewOrder = nextPreviewReadOrder()
     getReminderListsWithPreviews(familyId)
       .then((nextLists) => {
-        if (requestId < Math.max(requests.firstValid, requests.required) || requestId <= requests.applied) return
+        if (requestId < Math.max(requests.firstValid, requests.required, requests.renameReadFloor) || requestId <= requests.applied) return
         requests.applied = requestId
+        renameDrafts.retain(new Set(nextLists.map((list) => list.id)))
         if (requestId === requests.required) {
           requests.required = 0
           // Do not merge any detail preview that predates the newly authorized list response.
@@ -127,11 +140,25 @@ function ScopedReminderTab({ user, familyId, isActive = true }: Props) {
         setListsLoaded(true)
       })
       .catch((e) => {
-        if (requestId < requests.firstValid || requestId !== requests.latest) return
+        if (!requests.active || requestId < requests.firstValid) return
+        if (isReminderReadAccessError(e)) {
+          // A later request being started is not proof of renewed permission.
+          // A newer accepted read is proof; repeats from the prior refused window are redundant.
+          if (requestId <= Math.max(requests.applied, requests.deniedThrough)) return
+          requests.deniedThrough = requests.latest
+          requests.accessGeneration += 1
+          requests.required = requests.latest + 1
+          renameDrafts.clear()
+          appliedPreviewsRef.current.clear()
+          setListsLoaded(false)
+          setFetchError(true)
+          return
+        }
+        if (requestId < requests.renameReadFloor || requestId <= requests.deniedThrough || requestId !== requests.latest) return
         console.error('[ReminderTab] getReminderListsWithPreviews failed:', e)
         if (requests.required !== 0 || requests.applied < requests.firstValid) setFetchError(true)
       })
-  }, [familyId, nextPreviewReadOrder])
+  }, [familyId, nextPreviewReadOrder, renameDrafts])
 
   const refresh = useCallback((requireFresh = false) => {
     const requests = listRequestsRef.current
@@ -149,8 +176,11 @@ function ScopedReminderTab({ user, familyId, isActive = true }: Props) {
   const scopeActiveRef = useRef(false)
   useLayoutEffect(() => {
     scopeActiveRef.current = true
-    return () => { scopeActiveRef.current = false }
-  }, [])
+    return () => {
+      scopeActiveRef.current = false
+      renameDrafts.clear()
+    }
+  }, [renameDrafts])
   const groupRequestRef = useRef(0)
   const refreshGroups = useCallback(() => {
     if (!familyId) return Promise.resolve()
@@ -264,18 +294,25 @@ function ScopedReminderTab({ user, familyId, isActive = true }: Props) {
     }
   }
 
-  const handleRename = async (listId: string, name: string) => {
+  const handleRename = async (listId: string, name: string): Promise<boolean> => {
+    const requests = listRequestsRef.current
+    if (!familyId || !scopeActiveRef.current || requests.required !== 0) return false
+    const accessGeneration = requests.accessGeneration
     setMutationError(null)
-    const previousLists = lists
-    updateLists((prev) => prev.map((l) => l.id === listId ? { ...l, name } : l))
 
     try {
-      await renameReminderList(listId, name)
+      const confirmed = await renameReminderList(familyId, listId, name)
+      if (!confirmed || !scopeActiveRef.current || requests.accessGeneration !== accessGeneration) return false
+      // A GET started before this acknowledgement can still contain the old name.
+      // Keep this separate from the mandatory authorization/initial snapshot floor.
+      requests.renameReadFloor = requests.latest + 1
+      updateLists((prev) => prev.map((l) => l.id === listId ? { ...l, name } : l))
+      refresh()
       broadcast()
-    } catch (e) {
-      console.error('[ReminderTab] renameReminderList failed:', e)
-      updateLists(previousLists)
-      setMutationError('목록 이름을 저장하지 못했어요')
+      return true
+    } catch {
+      // Source of failure is not necessarily before the write. Preserve the editor; no automatic replay.
+      return false
     }
   }
 
@@ -429,6 +466,7 @@ function ScopedReminderTab({ user, familyId, isActive = true }: Props) {
           visibleLists={visibleLists}
           fetchError={fetchError}
           mutationError={mutationError}
+          renameDrafts={renameDrafts}
           groups={groups}
           groupMap={groupMap}
           groupCount={groups.length}
@@ -504,6 +542,7 @@ interface ReminderListViewProps {
   visibleLists: ReminderListWithPreview[]
   fetchError: boolean
   mutationError: string | null
+  renameDrafts: ReminderRenameDraftStore
   groups: ReminderGroup[]
   groupMap: Map<string, ReminderGroup>
   groupCount: number
@@ -514,7 +553,7 @@ interface ReminderListViewProps {
   onGroupFilterChange: (groupId: ReminderGroupFilter) => void
   onCreateClick: () => void
   onDelete: (listId: string) => void
-  onRename: (listId: string, name: string) => void
+  onRename: (listId: string, name: string) => Promise<boolean>
   onDragEnd: (event: DragEndEvent) => void
   onOpen: (listId: string) => void
 }
@@ -525,6 +564,7 @@ function ReminderListView({
   visibleLists,
   fetchError,
   mutationError,
+  renameDrafts,
   groups,
   groupMap,
   groupCount,
@@ -667,6 +707,7 @@ function ReminderListView({
                   previewItems={list.previewItems}
                   onDelete={onDelete}
                   onRename={onRename}
+                  renameDrafts={renameDrafts}
                   onOpen={onOpen}
                   fallbackFocus={() => headingRef.current}
                 />
