@@ -9,6 +9,7 @@ import {
   createReminderList,
   deleteReminderList,
   getReminderList,
+  getReminderListsWithPreviews,
   getReminderItems,
   addReminderItem,
   checkReminderItem,
@@ -23,7 +24,7 @@ import {
 } from '@/lib/reminder-lists'
 
 // Supabase 체이닝 쿼리 빌더 목업 팩토리
-function makeChain(result: { data: unknown; error: unknown }) {
+function makeChain(result: { data: unknown; error: unknown; status?: number }) {
   const p = Promise.resolve(result)
   const chain: Record<string, unknown> = {}
   ;['select', 'insert', 'update', 'delete', 'eq', 'neq', 'in', 'ilike', 'order', 'not', 'range'].forEach((m) => {
@@ -309,6 +310,19 @@ describe('deleteReminderList', () => {
   })
 })
 
+describe('getReminderListsWithPreviews', () => {
+  it.each([401, 403])('HTTP %i 바깥 상태를 응답 본문 오류 코드가 없어도 보존한다', async (status) => {
+    mockFrom.mockReturnValueOnce(makeChain({ data: null, error: { message: 'fixture denied' }, status }))
+    await expect(getReminderListsWithPreviews('family-1')).rejects.toMatchObject({ status })
+  })
+
+  it('일반 연결 오류는 권한 거절로 바꾸지 않는다', async () => {
+    const error = { message: 'fixture offline' }
+    mockFrom.mockReturnValueOnce(makeChain({ data: null, error, status: 0 }))
+    await expect(getReminderListsWithPreviews('family-1')).rejects.toBe(error)
+  })
+})
+
 describe('getReminderList', () => {
   it('단일 리마인더를 반환한다', async () => {
     const mockData = { id: 'list-1', name: '이마트', type: 'strikethrough' }
@@ -331,14 +345,29 @@ describe('getReminderList', () => {
 })
 
 describe('renameReminderList', () => {
-  it('에러 없이 완료된다', async () => {
-    mockFrom.mockReturnValue(makeChain({ data: null, error: null }))
-    await expect(renameReminderList('list-1', '코스트코')).resolves.toBeUndefined()
+  it('같은 가족·목록의 저장된 이름을 확인했을 때만 성공을 반환한다', async () => {
+    const chain = makeChain({ data: { family_id: 'family-1', id: 'list-1', name: '코스트코' }, error: null })
+    mockFrom.mockReturnValue(chain)
+    await expect(renameReminderList('family-1', 'list-1', '코스트코')).resolves.toBe(true)
+    expect(mockFrom).toHaveBeenCalledWith('shopping_lists')
+    expect(chain.update).toHaveBeenCalledWith({ name: '코스트코' })
+    expect(chain.eq).toHaveBeenNthCalledWith(1, 'id', 'list-1')
+    expect(chain.eq).toHaveBeenNthCalledWith(2, 'family_id', 'family-1')
+    expect(chain.select).toHaveBeenCalledWith('id,family_id,name')
+    expect(chain.maybeSingle).toHaveBeenCalledTimes(1)
   })
 
-  it('error가 있으면 throw한다', async () => {
+  it.each([null, { family_id: 'family-2', id: 'list-1', name: '코스트코' }, { family_id: 'family-1', id: 'list-2', name: '코스트코' }, { family_id: 'family-1', id: 'list-1', name: '다른 이름' }])(
+    '저장 결과가 대상과 맞지 않으면 성공으로 보지 않는다 (%j)',
+    async (data) => {
+      mockFrom.mockReturnValue(makeChain({ data, error: null }))
+      await expect(renameReminderList('family-1', 'list-1', '코스트코')).resolves.toBe(false)
+    }
+  )
+
+  it('error가 있으면 성공으로 간주하지 않는다', async () => {
     mockFrom.mockReturnValue(makeChain({ data: null, error: { message: 'update error' } }))
-    await expect(renameReminderList('list-1', '코스트코')).rejects.toEqual({ message: 'update error' })
+    await expect(renameReminderList('family-1', 'list-1', '코스트코')).rejects.toEqual({ message: 'update error' })
   })
 })
 
