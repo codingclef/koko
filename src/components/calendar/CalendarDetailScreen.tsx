@@ -1,5 +1,7 @@
 'use client'
 
+import { PhotoEditor } from '@/components/photos/Photo'
+
 import { useEffect, useState } from 'react'
 import { ChevronLeft, Check } from 'lucide-react'
 import { CALENDAR_COLORS, CALENDAR_COLOR_NAMES, type Calendar, type FamilyMember } from '@/lib/calendar'
@@ -122,6 +124,7 @@ export function CalendarDetailScreen({
       {/* 스크롤 영역 */}
       <div className="flex-1 overflow-y-auto px-4 pb-safe space-y-4">
 
+        <PhotoEditor tab="calendar" kind="cover" id={calendar.id} color={calendar.color} />
         {/* 기본 정보 */}
         <div className="rounded-2xl bg-white dark:bg-stone-900 border border-stone-100 dark:border-stone-800 p-4">
           <p className="text-xs font-semibold text-stone-400 dark:text-stone-500 uppercase tracking-wide mb-3">
