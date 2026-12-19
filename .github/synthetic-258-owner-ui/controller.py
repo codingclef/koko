@@ -1,0 +1,264 @@
+#!/usr/bin/env python3
+"""Synthetic owner success/refusal only, against unchanged KoKo main and the new local FK guard."""
+import copy, json, os, re, secrets, time, uuid
+from pathlib import Path
+from urllib.error import HTTPError
+from urllib.parse import parse_qs, urlencode, urlsplit
+from urllib.request import HTTPRedirectHandler, Request, ProxyHandler, build_opener
+
+from playwright.sync_api import expect, sync_playwright
+from native_contract import native_psql
+
+APP = "http://127.0.0.1:3210"
+API = "http://127.0.0.1:54321"
+MARKER = "koko-258-owner-ui-a6d27c68"
+ANON = os.environ.get("KOKO_QA_ANON_KEY", "")
+SERVICE = os.environ.get("KOKO_QA_SERVICE_KEY", "")
+STAGE = "preflight"
+TABLES = ("families", "family_members", "calendars", "calendar_members", "user_calendar_preferences",
+          "events", "event_reminders", "recurrence_rules", "recurrence_series")
+ERROR = "삭제에 실패했습니다. 다시 시도해주세요."
+
+def require(ok):
+    if not ok:
+        raise RuntimeError("synthetic invariant failed")
+
+def phase(name):
+    global STAGE
+    STAGE = name
+    print("PHASE " + name, flush=True)
+
+def sql(text):
+    return native_psql(text + "\n", timeout=40)
+
+def uid(x=None):
+    u = str(uuid.uuid4() if x is None else uuid.UUID(x))
+    require(x is None or u == x)
+    return u
+
+def quoted(s):
+    return "'" + s.replace("'", "''") + "'"
+
+def shown(v):
+    return quoted(v) + "::uuid"
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+OPEN = build_opener(ProxyHandler({}), NoRedirect())
+
+def api(path, *, data=None, token=None, service=False):
+    require(path.startswith(("/auth/v1/admin/users", "/auth/v1/token?", "/rest/v1/events?")))
+    require(not service or path == "/auth/v1/admin/users")
+    headers = {"apikey": SERVICE if service else ANON, "Content-Type": "application/json"}
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    url = API + path
+    try:
+        with OPEN.open(Request(url, data=json.dumps(data).encode() if data is not None else None, headers=headers), timeout=15) as r:
+            payload = r.read(1048577)
+            require(r.geturl() == url and len(payload) <= 1048576)
+            return r.status, json.loads(payload) if payload else None
+    except HTTPError as e:
+        return e.code, None
+
+def actor(tag, family, role):
+    require(role in ("admin", "member"))
+    email = "qa258-" + tag + "-" + secrets.token_hex(6) + "@example.invalid"
+    password = "Qa9!" + secrets.token_urlsafe(28)
+    status, body = api("/auth/v1/admin/users", data={"email": email, "password": password, "email_confirm": True}, token=SERVICE, service=True)
+    require(status in (200, 201) and isinstance(body, dict))
+    user = uid(body["id"])
+    sql("BEGIN; INSERT INTO public.allowed_emails(email,app_role) VALUES(" + quoted(email) + ",'member'); "
+        "INSERT INTO public.family_members(family_id,user_id,display_name,role) VALUES(" +
+        shown(family) + "," + shown(user) + "," + quoted("QA " + tag) + "," + quoted(role) + "); COMMIT;")
+    status, session = api("/auth/v1/token?grant_type=password", data={"email": email, "password": password})
+    require(status == 200 and session.get("access_token") and uid(session["user"]["id"]) == user)
+    session.setdefault("expires_at", int(time.time()) + int(session["expires_in"]))
+    return user, session
+
+def make_family(name):
+    identifier = uid()
+    sql("INSERT INTO public.families(id,name) VALUES(" + shown(identifier) + "," + quoted(name) + ");")
+    return identifier
+
+def make_calendar(fam, owner, member, name, order):
+    cid = uid()
+    sql("BEGIN; INSERT INTO public.calendars(id,family_id,created_by,name,color,sort_order) VALUES(" +
+        ",".join((shown(cid), shown(fam), shown(owner), quoted(name), "'#3b82f6'", str(order))) + "); "
+        "INSERT INTO public.calendar_members(calendar_id,user_id,role) VALUES(" +
+        shown(cid) + "," + shown(owner) + ",'owner'),(" + shown(cid) + "," + shown(member) + ",'member'); "
+        "INSERT INTO public.user_calendar_preferences(calendar_id,user_id,last_label_color) VALUES(" +
+        shown(cid) + "," + shown(owner) + ",'#3b82f6'),(" + shown(cid) + "," + shown(member) + ",'#3b82f6'); COMMIT;")
+    return cid
+
+def make_event(fam, owner, cid, title):
+    eid = uid()
+    sql("BEGIN; INSERT INTO public.events(id,family_id,created_by,calendar_id,title,start_at) VALUES(" +
+        ",".join((shown(eid), shown(fam), shown(owner), shown(cid), quoted(title), "(CURRENT_DATE + 1) + time '10:00'")) +
+        "); INSERT INTO public.event_reminders(event_id,remind_minutes_before) VALUES(" + shown(eid) + ",5); COMMIT;")
+    return eid
+
+def make_recurrence(fam, owner, cid):
+    rid, sid = uid(), uid()
+    sql("BEGIN; INSERT INTO public.recurrence_rules(id,freq,days_of_week) VALUES(" + shown(rid) + ",'weekly','{1}'); "
+        "INSERT INTO public.recurrence_series(id,family_id,calendar_id,created_by,title,rule_id) VALUES(" +
+        ",".join((shown(sid), shown(fam), shown(cid), shown(owner), "'Fixture protected recurrence'", shown(rid))) + "); COMMIT;")
+    return rid, sid
+
+def confirm_member(session, cid, eid):
+    path = "/rest/v1/events?" + urlencode({"select":"id,calendar_id", "id":"eq." + eid})
+    status, body = api(path, token=session["access_token"])
+    require(status == 200 and body == [{"id":eid,"calendar_id":cid}])
+
+def snapshot():
+    columns = ",".join("'" + t + "', COALESCE((SELECT jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)::text) FROM public." + t + " t),'[]'::jsonb)" for t in TABLES)
+    return json.loads(sql("SELECT jsonb_build_object(" + columns + ")::text;"))
+
+def fks():
+    return json.loads(sql(
+        "SELECT jsonb_agg(jsonb_build_array(c.conrelid::regclass::text,c.conname::text,c.confdeltype::text,"
+        " c.confupdtype::text,c.confmatchtype::text,c.condeferrable,c.convalidated) ORDER BY 1,c.conrelid::regclass::text,c.conname)::text "
+        "FROM pg_catalog.pg_constraint c WHERE c.contype='f' AND c.confrelid='public.calendars'::regclass;"))
+
+def shape(snapshot0, cid):
+    out = copy.deepcopy(snapshot0)
+    for t in ("calendars", "calendar_members", "user_calendar_preferences"):
+        flag = "id" if t == "calendars" else "calendar_id"
+        out[t] = [x for x in out[t] if x[flag] != cid]
+    return out
+
+def accepted_response(res, cid):
+    u = urlsplit(res.url)
+    return (res.request.method == "DELETE" and u.scheme == "http" and u.netloc == "127.0.0.1:54321"
+            and u.path == "/rest/v1/calendars" and parse_qs(u.query) == {"id":["eq." + cid]})
+
+def ui_case(page, method, cid, label, fk=None):
+    phase(method + ("-protected" if fk else "-empty"))
+    previous = snapshot()
+    page.goto(APP + "/calendar", wait_until="domcontentloaded", timeout=25000)
+    expect(page.get_by_test_id("tabs-shell")).to_be_visible(timeout=17000)
+    if method == "list":
+        opener = page.get_by_role("button", name="캘린더 리스트", exact=True)
+        opener.click(timeout=12000)
+        listing = page.get_by_role("heading", name="캘린더 리스트", exact=True)
+        row = listing.locator("xpath=../..").get_by_role("button").filter(has_text=label)
+        expect(row).to_be_visible(timeout=8000)
+        row.click()
+        panel = page.get_by_role("heading", name=label, exact=True)
+        expect(panel).to_be_visible(timeout=5000)
+        page.get_by_role("button", name="캘린더 삭제", exact=True).click()
+    else:
+        chip = page.get_by_role("button", name=label, exact=True)
+        expect(chip).to_be_visible(timeout=12000)
+        chip.click(delay=650)
+        panel = page.get_by_role("heading", name="캘린더 편집", exact=True)
+        expect(panel).to_be_visible(timeout=6000)
+        expect(page.get_by_placeholder("캘린더 이름")).to_have_value(label)
+        page.get_by_role("button", name="삭제", exact=True).click()
+    with page.expect_response(lambda res: accepted_response(res, cid), timeout=12000) as got:
+        page.get_by_role("button", name="정말 삭제", exact=True).click()
+    res = got.value
+    if fk:
+        payload = res.json()
+        require(res.status == 409 and isinstance(payload, dict) and payload.get("code") == "23503" and fk in str(payload.get("message", "")))
+        expect(panel).to_be_visible()
+        expect(page.get_by_text(ERROR, exact=True)).to_be_visible(timeout=12000)
+        require(snapshot() == previous)
+        page.reload(wait_until="domcontentloaded", timeout=25000)
+        expect(page.get_by_role("button", name=label, exact=True)).to_be_visible(timeout=12000)
+    else:
+        require(res.status == 204)
+        expect(panel).to_be_hidden(timeout=12000)
+        if method == "list":
+            expect(listing).to_be_visible(timeout=6000)
+            expect(row).to_have_count(0)
+        require(snapshot() == shape(previous, cid))
+        page.reload(wait_until="domcontentloaded", timeout=25000)
+        expect(page.get_by_test_id("tabs-shell")).to_be_visible(timeout=17000)
+        expect(page.get_by_role("button",name="캘린더 리스트",exact=True)).to_be_enabled(timeout=12000)
+        expect(page.get_by_role("button",name=label,exact=True)).to_have_count(0)
+    print("PASS " + STAGE + " owner actual browser PostgREST + authoritative snapshots", flush=True)
+
+def run():
+    require(os.geteuid() != 0 and os.environ.get("KOKO_QA_SYNTHETIC_ONLY") == "1" and os.environ.get("KOKO_QA_NEXT_ATTESTED") == "1")
+    require(os.environ.get("KOKO_QA_DB_MARKER") == MARKER and ANON and SERVICE and ANON != SERVICE)
+    require(sql("SELECT current_database()='postgres' AND inet_server_addr()='127.0.0.1'::inet "
+                "AND current_setting('server_version_num')::int BETWEEN 170000 AND 179999 "
+                "AND (SELECT marker FROM koko_qa_control.singleton)=" + quoted(MARKER) +
+                " AND (SELECT count(*) FROM auth.users)=0 AND (SELECT count(*) FROM public.push_subscriptions)=0;") == "t")
+    fk_target = {"events_calendar_id_fkey", "recurrence_series_calendar_id_fkey"}
+    after_forward = fks()
+    require(len(after_forward)==4 and {x[1] for x in after_forward if x[2]=="a"} == fk_target)
+    require({x[1] for x in after_forward if x[2]=="c"}=={"calendar_members_calendar_id_fkey","user_calendar_preferences_calendar_id_fkey"})
+    phase("owner-and-member-synthetic-seeds")
+    family, neighbor = make_family("QA family A"), make_family("QA family B")
+    owner, ses = actor("owner", family, "admin")
+    member, mem = actor("member", family, "member")
+    other, _ = actor("neighbor", neighbor, "admin")
+    other_member, _ = actor("neighbor-reader", neighbor, "member")
+    list_full = make_calendar(family,owner,member,"QA List Event",0)
+    long_full = make_calendar(family,owner,member,"QA Press Series",1)
+    list_empty = make_calendar(family,owner,member,"QA List Empty",2)
+    long_empty = make_calendar(family,owner,member,"QA Press Empty",3)
+    neigh_cal = make_calendar(neighbor,other,other_member,"QA Neighbor",0)
+    eid = make_event(family,owner,list_full,"Fixture protected event")
+    neighbor_event = make_event(neighbor,other,neigh_cal,"Fixture neighboring event")
+    own_rule, recurring = make_recurrence(family,owner,long_full)
+    other_rule, other_recurring = make_recurrence(neighbor,other,neigh_cal)
+    confirm_member(mem,list_full,eid)
+    print("PASS authorized ordinary family-member REST read with no privileged bearer", flush=True)
+    chrome = next((p for p in (Path("/usr/bin/google-chrome"),Path("/usr/bin/chromium")) if p.is_file() and os.access(p,os.X_OK)),None)
+    require(chrome is not None)
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=str(chrome),headless=True,
+            env={"PATH":"/usr/bin:/bin","HOME":os.environ["HOME"],"TMPDIR":os.environ["KOKO_QA_PRIVATE_TMP"]},
+            args=["--disable-background-networking","--no-proxy-server","--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"])
+        ctx = browser.new_context(viewport={"width":950,"height":820},locale="ko-KR",timezone_id="Asia/Tokyo",service_workers="block")
+        try:
+            ctx.route("**/*",lambda r:r.continue_() if r.request.url.startswith((APP+"/",API+"/")) else r.abort())
+            ctx.add_init_script("if (location.origin === " + json.dumps(APP) + ") {"
+                "if (!localStorage.getItem('sb-127-auth-token')) localStorage.setItem('sb-127-auth-token'," +
+                json.dumps(json.dumps(ses)) + ");}")
+            page = ctx.new_page()
+            ui_case(page, "list", list_full, "QA List Event", "events_calendar_id_fkey")
+            ui_case(page, "press", long_full, "QA Press Series", "recurrence_series_calendar_id_fkey")
+            ui_case(page, "list", list_empty, "QA List Empty")
+            ui_case(page, "press", long_empty, "QA Press Empty")
+        finally:
+            ctx.close()
+            browser.close()
+    confirm_member(mem,list_full,eid)
+    phase("guarded-family-cascade-and-neighbor-preservation")
+    prior = snapshot()
+    expected=shape(shape(prior,list_full),long_full)
+    for t in ("families", "family_members", "events", "recurrence_series"):
+        key="id" if t=="families" else "family_id"
+        expected[t]=[x for x in expected[t] if x[key]!=family]
+    expected["event_reminders"]=[x for x in expected["event_reminders"] if x["event_id"]!=eid]
+    sql("DELETE FROM public.families WHERE id=" + shown(family) + ";")
+    result=snapshot()
+    # Public historical recurrence rule cleanup is deployment-independent; it is not inferred from this candidate.
+    require({t:v for t,v in result.items() if t!="recurrence_rules"} ==
+            {t:v for t,v in expected.items() if t!="recurrence_rules"})
+    require(any(x["id"]==neighbor_event for x in result["events"]))
+    require(not any(x["id"]==recurring for x in result["recurrence_series"]))
+    require(any(x["id"]==other_recurring for x in result["recurrence_series"]))
+    require([x for x in result["recurrence_rules"] if x["id"]!=own_rule] == [x for x in prior["recurrence_rules"] if x["id"]!=own_rule])
+    require(any(x["id"]==other_rule for x in result["recurrence_rules"]))
+    print("PASS synthetic database-level parent family cleanup, ordinary child cascades, neighboring family unchanged",flush=True)
+    phase("separate-fk-inverse-not-data-restore")
+    undo = Path(__file__).with_name("fixture-only-inverse.sql").read_text()
+    sql("BEGIN; SET LOCAL koko.qa_258_relationship_fixture='public-ddl-memory-only';"
+        "SET LOCAL lock_timeout='2s'; SET LOCAL statement_timeout='30s';\n" + undo + "\nCOMMIT;")
+    require(fks()==[x[:2]+["n"]+x[3:] if x[1] in fk_target else x for x in after_forward] and snapshot()==result)
+    print("PASS separate inverse restores FK definitions only; no delete follows inverse", flush=True)
+
+if __name__ == "__main__":
+    try:
+        run()
+    except (Exception, KeyboardInterrupt):
+        # Deliberately omit exceptions, requests, headers, auth data, selectors, and raw SQL.
+        print("BLOCKED: #258 synthetic " + STAGE, flush=True)
+        raise SystemExit(42) from None

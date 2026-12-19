@@ -1,0 +1,184 @@
+name: KoKo 258 native owner calendar deletion protection
+
+# This file belongs ONLY to the reviewed pinned-parent first-ref carrier; inherited files are never checked out.
+'on':
+  push:
+    branches:
+      - feature/qa-koko-258-owner-ui-a6d27c68
+
+permissions: {}
+
+concurrency:
+  group: koko-258-native-owner-ui-a6d27c68
+  cancel-in-progress: false
+
+jobs:
+  native-browser-only:
+    if: >-
+      ${{ github.repository == 'codingclef/koko' &&
+          github.repository_id == '1194577651' &&
+          github.event_name == 'push' &&
+          github.ref == 'refs/heads/feature/qa-koko-258-owner-ui-a6d27c68' &&
+          github.event.created == true && github.event.deleted == false &&
+          github.event.forced == false && github.run_attempt == 1 &&
+          github.event.before == '0000000000000000000000000000000000000000' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 29
+    steps:
+      - name: Verify exact ref and run synthetic scoped browser and native SQL
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          umask 077
+          PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+          export PATH
+          [[ $RUNNER_ENVIRONMENT == github-hosted && $GITHUB_REF_TYPE == branch ]]
+          [[ $GITHUB_REF == 'refs/heads/feature/qa-koko-258-owner-ui-a6d27c68' ]]
+          [[ $GITHUB_SHA =~ ^[0-9a-f]{40}$ && $GITHUB_RUN_ATTEMPT == 1 ]]
+          python3 - "$GITHUB_EVENT_PATH" "$GITHUB_REF" "$GITHUB_SHA" <<'FIRST_EVENT'
+          import json, pathlib, sys
+          file, ref, sha = sys.argv[1:]
+          p = pathlib.Path(file)
+          if not p.is_file() or p.stat().st_size > 8 * 1024 * 1024:
+              raise SystemExit('BLOCKED: missing/oversized GitHub push payload')
+          def allowed(x):
+              repo = x.get('repository') if isinstance(x, dict) else None
+              return (isinstance(repo, dict) and repo.get('id') == 1194577651
+                      and repo.get('full_name') == 'codingclef/koko'
+                      and x.get('ref') == ref and x.get('after') == sha
+                      and x.get('before') == '0' * 40
+                      and x.get('created') is True and x.get('deleted') is False
+                      and x.get('forced') is False)
+          try:
+              valid = allowed(json.loads(p.read_text()))
+          except (ValueError, UnicodeError, OSError, RecursionError):
+              valid = False
+          if not valid:
+              raise SystemExit('BLOCKED: not a first non-forced carrier push')
+          print('PHASE GITHUB_EVENT_FIRST_EDGE_VERIFIED')
+          FIRST_EVENT
+          work=$(mktemp -d "${RUNNER_TEMP:?}/stock-carrier.XXXXXXXX")
+          trap 'rm -rf -- "$work"' EXIT
+          mkdir -m 700 -p "$work/home" "$work/git" "$work/payload"
+          clean_git=(env -i "PATH=$PATH" "HOME=$work/home" GIT_CONFIG_NOSYSTEM=1
+            GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 git -C "$work/git"
+            -c credential.helper= -c core.hooksPath=/dev/null -c http.followRedirects=false)
+          "${clean_git[@]}" init -q
+          timeout -k 3s 25s "${clean_git[@]}" fetch --quiet --depth=2 --no-tags --no-recurse-submodules \
+            https://github.com/codingclef/koko.git "$GITHUB_SHA"
+          [[ $("${clean_git[@]}" rev-parse FETCH_HEAD) == "$GITHUB_SHA" ]]
+          base=a6d27c682810a666cc97b8c82639458e5d9c3875
+          base_tree=21f0a6068bb89463114d1bc161515ebbbff07f1a
+          [[ $GITHUB_WORKFLOW_SHA == "$GITHUB_SHA" ]]
+          [[ $GITHUB_WORKFLOW_REF == 'codingclef/koko/.github/workflows/koko-258-native-owner-ui.yml@refs/heads/feature/qa-koko-258-owner-ui-a6d27c68' ]]
+          [[ $("${clean_git[@]}" rev-parse "$base^{tree}") == "$base_tree" ]]
+          headers=$("${clean_git[@]}" cat-file -p "$GITHUB_SHA" | sed '/^$/q')
+          parents=$(printf '%s\n' "$headers" | sed -n 's/^parent //p')
+          [[ $parents == "$base" ]]
+          [[ $("${clean_git[@]}" rev-parse "$base:.github/workflows/ci.yml") == cf9e64492777116b96a8e2601ef7b557f186250b ]]
+          qa_files=(
+            .github/synthetic-258-owner-ui/audit.py
+            .github/synthetic-258-owner-ui/native_contract.py
+            .github/synthetic-258-owner-ui/run-native-browser.sh
+            .github/synthetic-258-owner-ui/fixture.sh
+            .github/synthetic-258-owner-ui/controller.py
+            .github/synthetic-258-owner-ui/historical.sql
+            .github/synthetic-258-owner-ui/fixture-only-forward.sql
+            .github/synthetic-258-owner-ui/fixture-only-inverse.sql
+            .github/synthetic-258-owner-ui/app-sources.json
+            .github/workflows/koko-258-native-owner-ui.yml
+          )
+          expected=$({ printf 'A\t%s\n' "${qa_files[@]}"; printf 'M\tvercel.json\n'; } | LC_ALL=C sort)
+          actual=$("${clean_git[@]}" diff-tree --no-commit-id --name-status --no-renames -r "$base" "$GITHUB_SHA" | LC_ALL=C sort)
+          [[ $actual == "$expected" ]]
+          for file in "${qa_files[@]}" vercel.json; do
+            entry=$("${clean_git[@]}" ls-tree "$GITHUB_SHA" -- "$file")
+            IFS=$'\t' read -r descriptor label <<< "$entry"
+            read -r mode type object <<< "$descriptor"
+            [[ $label == "$file" && $mode == 100644 && $type == blob && $object =~ ^[0-9a-f]{40}$ ]]
+          done
+          for file in audit.py native_contract.py run-native-browser.sh fixture.sh controller.py historical.sql fixture-only-forward.sql fixture-only-inverse.sql app-sources.json; do
+            "${clean_git[@]}" show "$GITHUB_SHA:.github/synthetic-258-owner-ui/$file" > "$work/payload/$file"
+          done
+          "${clean_git[@]}" show "$GITHUB_SHA:vercel.json" > "$work/payload/vercel.json"
+          (
+            cd "$work/payload"
+            sha256sum --check --strict --status <<'PINS'
+          407c9a8b9bb07621e953e0a1acb3d0ec497de1e64ef6d5c6211d7785d58a6068  audit.py
+          fbee1bf8bdfcf178ae810bfc7fc8c01910803f72e84a89f0c9877db2a41c4067  native_contract.py
+          b258cc9724aa5cebd14608e3db864cb61e4b02cb03a468c22e188e461d498880  run-native-browser.sh
+          041288debec755bb78072801230af1b61ae2eaab2ea53a2072f5a9aba7fdde30  fixture.sh
+          04b1941e1a0f7b05be9563c136ff7490c86ce7cc712b4f9691635cb690e1cae9  controller.py
+          6ba02a1e48d1fc906c81c20ba3fa3b799bf4512981339608daeedf7059654655  historical.sql
+          dbf6b358fd9cf82eeb447aa5379c341e23f973967d33ecb7bd33487d2e2762dc  fixture-only-forward.sql
+          91bbf712181fec36ad3fab1a3323da3f38ff6e2120b31988cb4426264bb02f55  fixture-only-inverse.sql
+          d21ededd4e5b0c86389683371d1c352aa33c8dabc2a47301f87d41dec6c9e2ee  app-sources.json
+          2b031d5fc18d0b2624ab2cb0c73dd10e54d38a4286fc80eefcc0afc13c66747e  vercel.json
+          PINS
+          )
+          "${clean_git[@]}" show "$base:vercel.json" > "$work/payload/base-vercel.json"
+          python3 - "$work/payload/base-vercel.json" "$work/payload/vercel.json" <<'VERCEL'
+          import json, sys
+          from pathlib import Path
+          branch = 'feature/qa-koko-258-owner-ui-a6d27c68'
+          base, changed = (json.loads(Path(p).read_text()) for p in sys.argv[1:])
+          git = base.get('git', {})
+          deployment = git.get('deploymentEnabled', {})
+          if not isinstance(deployment, dict) or branch in deployment:
+              raise SystemExit('BLOCKED: wrong baseline Vercel branch rules')
+          expected = {**base, 'git': {**git, 'deploymentEnabled': {**deployment, branch: False}}}
+          if changed != expected:
+              raise SystemExit('BLOCKED: exact branch Vercel deployment exclusion missing')
+          VERCEL
+          printf 'PHASE FIRST_REF_PINNED_PARENT_EXACT_ELEVEN_DIFF_AND_PAYLOAD_OK\n'
+          "${clean_git[@]}" worktree add --quiet --detach "$work/app" "$base"
+          validate_candidate() {
+            env -i PATH="$PATH" HOME="$work/home" python3 - "$work/app" "$work/payload/app-sources.json" <<'CANDIDATE'
+          import hashlib, json, os, subprocess, sys
+          from pathlib import Path
+          app, manifest = (Path(p).resolve(strict=True) for p in sys.argv[1:])
+          p=json.loads(manifest.read_text())
+          def git(*args):
+              return subprocess.check_output(["git","-C",str(app),*args],encoding="ascii").strip()
+          assert git("rev-parse","HEAD")==p["commit"]
+          assert git("rev-parse","HEAD^{tree}")==p["tree"]
+          assert not git("status","--porcelain","--untracked-files=all")
+          assert {str(x.relative_to(app)) for x in (app/"supabase/migrations").glob("*.sql")} == {k for k in p["tracks"] if k.startswith("supabase/migrations/")}
+          for name, expected in p["tracks"].items():
+              f=app/name
+              assert f.is_file() and not f.is_symlink() and f.resolve().is_relative_to(app)
+              raw=f.read_bytes()
+              assert hashlib.sha1(("blob "+str(len(raw))+"\0").encode()+raw).hexdigest()==expected
+          assert not (app/".next").exists()
+          for _,dirs,files in os.walk(app,followlinks=False):
+              dirs[:]=[name for name in dirs if name not in (".git","node_modules")]
+              assert not any(n==".env" or n.startswith(".env.") for n in dirs+files)
+          CANDIDATE
+          }
+          validate_candidate
+          # Historical pinned Node20 in this disposable job only; never a production runtime recommendation.
+          test "$(cat "$work/app/.nvmrc")" = 20
+          mkdir -m 700 "$work/node" "$work/empty-home"
+          /usr/bin/curl --proto '=https' --tlsv1.2 --fail --silent --show-error --max-time 50 \
+            https://nodejs.org/dist/v20.20.2/node-v20.20.2-linux-x64.tar.xz -o "$work/node.tar.xz"
+          printf '%s  %s\n' df770b2a6f130ed8627c9782c988fda9669fa23898329a61a871e32f965e007d "$work/node.tar.xz" | sha256sum --check --strict --status
+          tar -xJf "$work/node.tar.xz" -C "$work/node" --strip-components=1
+          test "$("$work/node/bin/node" --version)" = v20.20.2
+          env -i PATH="$work/node/bin:$PATH" HOME="$work/empty-home" npm_config_audit=false \
+            timeout -k 5s 120s npm --prefix "$work/app" ci --ignore-scripts --no-audit --no-fund > "$work/npm.log" 2>&1 || { echo 'FAIL OFFICIAL_APP_DEPENDENCIES'; exit 42; }
+          validate_candidate
+          /usr/bin/python3 -m venv "$work/py"
+          cat > "$work/wheels.txt" <<'WHEELS'
+          playwright==1.62.0 --hash=sha256:ba33bae6a13b3d9d354c751cb618af357d20fe1d57767cbcce52079bbef17ad3
+          pyee==13.0.1 --hash=sha256:af2f8fede4171ef667dfded53f96e2ed0d6e6bd7ee3bb46437f77e3b57689228
+          greenlet==3.5.6 --hash=sha256:975736b002ed080d124cf81a79cb7e05cb26d6b3f5c7a7b651c0fcce70353aa1
+          typing_extensions==4.16.0 --hash=sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8
+          WHEELS
+          env -i PATH="$PATH" HOME="$work/empty-home" PIP_CONFIG_FILE=/dev/null \
+            timeout -k 5s 95s "$work/py/bin/python" -m pip install --index-url https://pypi.org/simple \
+            --require-hashes --only-binary=:all: --no-deps -r "$work/wheels.txt" >"$work/pip.log" 2>&1 || { echo 'FAIL OFFICIAL_BROWSER_DEPENDENCIES'; exit 42; }
+          printf 'PHASE EXACT_APP_AND_BROWSER_PREWARM_NO_FIXTURES\n'
+          env -i PATH="$PATH" GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted \
+            GITHUB_REPOSITORY=codingclef/koko GITHUB_EVENT_NAME=push GITHUB_RUN_ATTEMPT=1 \
+            GITHUB_REF="$GITHUB_REF" RUNNER_TEMP="$RUNNER_TEMP" KOKO_SYNTHETIC_OPERATOR_ACK=reviewed-258-owner-synthetic-only \
+            bash "$work/payload/run-native-browser.sh" "$work/payload" "$work/app" "$work/node/bin" "$work/py/bin/python"
