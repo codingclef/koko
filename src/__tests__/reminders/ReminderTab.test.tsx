@@ -105,6 +105,9 @@ jest.mock('@dnd-kit/sortable', () => ({
 }))
 
 jest.mock('@/components/reminders/ReminderListCard', () => ({
+  createReminderRenameDraftStore: jest.requireActual<typeof import('@/components/reminders/ReminderListCard')>(
+    '@/components/reminders/ReminderListCard',
+  ).createReminderRenameDraftStore,
   ReminderListCard: ({
     list,
     onOpen,
