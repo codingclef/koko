@@ -155,13 +155,17 @@ export async function getReminderGroupMembersForGroups(
 }
 
 export async function getReminderListsWithPreviews(familyId: string): Promise<ReminderListWithPreview[]> {
-  const { data, error } = await supabase
+  const { data, error, status } = await supabase
     .from('shopping_lists')
     .select('*, shopping_items(id, name, is_checked, sort_order)')
     .eq('family_id', familyId)
     .order('sort_order', { ascending: true })
     .order('created_at', { ascending: false })
 
+  // Plain 401/403 responses place the HTTP status outside the SDK's error payload.
+  if (status === 401 || status === 403) {
+    throw Object.assign(new Error('Reminder list read access denied'), { status, cause: error })
+  }
   if (error) throw error
 
   return ((data ?? []) as unknown as RawReminderListWithItems[]).map(({ shopping_items, ...list }) => ({
@@ -271,12 +275,16 @@ export async function clearReminderItems(listId: string): Promise<void> {
   if (error) throw error
 }
 
-export async function renameReminderList(listId: string, name: string): Promise<void> {
-  const { error } = await supabase
+export async function renameReminderList(familyId: string, listId: string, name: string): Promise<boolean> {
+  const { data, error } = await supabase
     .from('shopping_lists')
     .update({ name })
     .eq('id', listId)
+    .eq('family_id', familyId)
+    .select('id,family_id,name')
+    .maybeSingle()
   if (error) throw error
+  return data?.id === listId && data.family_id === familyId && data.name === name
 }
 
 export async function updateReminderListGroup(
