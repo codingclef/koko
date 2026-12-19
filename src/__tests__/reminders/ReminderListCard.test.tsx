@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { ReminderListCard } from '@/components/reminders/ReminderListCard'
 import type { ReminderList, ItemPreview } from '@/lib/reminder-lists'
@@ -281,4 +281,40 @@ describe('ReminderListCard', () => {
     expect(input).toHaveClass('text-base')
     expect(input).not.toHaveClass('text-sm')
   })
+
+  it('미확인 저장이 입력값을 닫거나 다시 보내지 않는다', async () => {
+    let settle!: (result: boolean) => void
+    const onRename = jest.fn(() => new Promise<boolean>((resolve) => { settle = resolve }))
+    render(<ReminderListCard list={mockList} onDelete={jest.fn()} onRename={onRename} onOpen={mockOnOpen} />)
+    selectRename()
+    const input = screen.getByLabelText('목록 이름 수정')
+    fireEvent.change(input, { target: { value: '  보존할 이름  ' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    fireEvent.blur(input)
+    expect(onRename).toHaveBeenCalledTimes(1)
+    expect(input).toHaveValue('  보존할 이름  ')
+    await act(async () => settle(false))
+    expect(screen.getByRole('status')).toHaveTextContent('저장 여부를 확인할 수 없어요')
+    expect(input).toHaveValue('  보존할 이름  ')
+    fireEvent.keyDown(input, { key: 'Enter' })
+    fireEvent.blur(input)
+    expect(onRename).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByRole('button', { name: '편집 닫기' }))
+    expect(screen.queryByLabelText('목록 이름 수정')).not.toBeInTheDocument()
+  })
+
+  it('동일한 대상에 대한 확인 응답 이후에만 편집을 닫는다', async () => {
+    let settle!: (result: boolean) => void
+    const onRename = jest.fn(() => new Promise<boolean>((resolve) => { settle = resolve }))
+    render(<ReminderListCard list={mockList} onDelete={jest.fn()} onRename={onRename} onOpen={mockOnOpen} />)
+    selectRename()
+    const input = screen.getByLabelText('목록 이름 수정')
+    fireEvent.change(input, { target: { value: '다른 이름' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(input).toHaveAttribute('aria-busy', 'true')
+    await act(async () => settle(true))
+    expect(screen.queryByLabelText('목록 이름 수정')).not.toBeInTheDocument()
+  })
+
 })
