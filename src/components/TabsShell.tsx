@@ -38,7 +38,7 @@ function TabChunkFallback() {
 
 export function TabsShell() {
   const router = useRouter()
-  const { user, loading: authLoading } = useAuth()
+  const { user, loading: authLoading, authGeneration, isAuthGenerationCurrent } = useAuth()
 
   useEffect(() => {
     if (!authLoading && !user) router.replace('/login')
@@ -47,14 +47,21 @@ export function TabsShell() {
   if (authLoading) return <AppSplash animateLogo />
   if (!user) return null
   // Do not let a new account render the previous account's async family or calendar state.
-  return <ScopedTabsShell key={user.id} user={user} />
+  return <ScopedTabsShell key={user.id} user={user} authGeneration={authGeneration} isAuthGenerationCurrent={isAuthGenerationCurrent} />
 }
 
-function ScopedTabsShell({ user }: { user: User }) {
+function ScopedTabsShell({ user, authGeneration: sessionGeneration, isAuthGenerationCurrent }: {
+  user: User
+  authGeneration: number
+  isAuthGenerationCurrent: (generation: number) => boolean
+}) {
   const searchParams = useSearchParams()
   const router = useRouter()
-  const { familyId, setFamilyId, appRole, loading: familyLoading, error: familyError, reload: reloadFamily } = useFamily(user)
-  const [joinedFamily, setJoinedFamily] = useState<{ userId: string; familyId: string } | null>(null)
+  const { familyId, setFamilyId, authGeneration, appRole, familyInviteMode, loading: familyLoading, error: familyError, reload: reloadFamily } = useFamily(user, {
+    generation: sessionGeneration,
+    isCurrent: isAuthGenerationCurrent,
+  })
+  const [joinedFamily, setJoinedFamily] = useState<{ userId: string; familyId: string; authGeneration: number } | null>(null)
   const {
     calendars,
     loading: calendarsLoading,
@@ -65,6 +72,7 @@ function ScopedTabsShell({ user }: { user: User }) {
   const { preferences, updatePreferences } = useUserPreferences(user)
   const shouldLoadCalendars = Boolean(familyId) && !familyError
   const joinedFromShell = joinedFamily?.userId === user?.id && joinedFamily?.familyId === familyId
+    && joinedFamily?.authGeneration === authGeneration
   const isInitializing = familyLoading || (shouldLoadCalendars && calendarsInitializing && !joinedFromShell)
   const startupError = !isInitializing ? familyError : null
 
@@ -232,9 +240,9 @@ function ScopedTabsShell({ user }: { user: User }) {
             <SettingsTab
               key={familyId}
               onFamilyJoined={(nextFamilyId) => {
+                if (!setFamilyId(nextFamilyId)) return
                 if (nextFamilyId !== familyId) {
-                  setJoinedFamily({ userId: user.id, familyId: nextFamilyId })
-                  setFamilyId(nextFamilyId)
+                  setJoinedFamily({ userId: user.id, familyId: nextFamilyId, authGeneration })
                 }
                 handleTabChange('reminders')
               }}
@@ -243,6 +251,7 @@ function ScopedTabsShell({ user }: { user: User }) {
               user={user}
               familyId={familyId}
               appRole={appRole}
+              familyInviteMode={familyInviteMode}
               isInitializing={isInitializing}
             />
           </div>

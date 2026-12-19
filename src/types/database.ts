@@ -762,6 +762,12 @@ export type Database = {
         Args: { p_actor_user_id: string; p_event_id: string; p_anchor_date: string }
         Returns: Json
       }
+      family_invite_v2_contract: { Args: Record<PropertyKey, never>; Returns: string }
+      family_invite_v2_capability: { Args: { p_actor: string }; Returns: Json }
+      issue_family_invite_v2: { Args: { p_actor: string }; Returns: Json }
+      list_family_invites_v2: { Args: { p_actor: string }; Returns: Json }
+      revoke_family_invite_v2: { Args: { p_actor: string; p_invite_id: string }; Returns: boolean }
+      accept_family_invite_v2: { Args: { p_actor: string; p_code: string; p_display_name: string | null }; Returns: string }
       get_app_access: {
         Args: { p_user_id: string }
         Returns: Json
