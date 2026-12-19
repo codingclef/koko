@@ -1,7 +1,7 @@
 import { render, act, fireEvent, screen, waitFor } from '@testing-library/react'
 import type { User } from '@supabase/supabase-js'
 import { CalendarTab } from '@/components/tabs/CalendarTab'
-import { getCalendarMembers, getEventsByRange, getFamilyMembers, getFollowingRecurrence, updateCalendar, type CalendarEvent } from '@/lib/calendar'
+import { deleteCalendar, getCalendarMembers, getEventsByRange, getFamilyMembers, getFollowingRecurrence, updateCalendar, type CalendarEvent } from '@/lib/calendar'
 import { deleteWithAuth, patchJsonWithAuth, postJsonWithAuth } from '@/lib/api-client'
 import {
   getUserCalendarPreferences,
@@ -318,7 +318,9 @@ jest.mock('@/components/calendar/EventFormModal', () => ({
   },
 }))
 jest.mock('@/components/calendar/CalendarFormModal', () => ({
-  CalendarFormModal: () => <div />,
+  CalendarFormModal: ({ onDelete }: { onDelete?: () => Promise<void> }) => (
+    <div>{onDelete && <button data-testid="form-delete-calendar" onClick={onDelete} />}</div>
+  ),
 }))
 jest.mock('@/components/calendar/CalendarListSheet', () => ({
   CalendarListSheet: ({
@@ -958,6 +960,31 @@ describe('CalendarTab — touch-action 스크롤 차단', () => {
 
     expect(await screen.findByText('가족 멤버를 불러오지 못했어요')).toBeInTheDocument()
     expect(screen.queryByTestId('calendar-list-sheet')).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['목록', 'list-delete'],
+    ['편집', 'form-delete-calendar'],
+  ])('%s에서 삭제 후 가족 멤버 확인이 안 되면 재시도 성공까지 편집을 막는다', async (entry, deleteButton) => {
+    const member = { user_id: 'user-1', display_name: '가족' } as Awaited<ReturnType<typeof getFamilyMembers>>[number]
+    mockGetFamilyMembers
+      .mockResolvedValueOnce([member])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([member])
+
+    render(<CalendarTab {...defaultProps} />)
+    fireEvent.click(entry === '목록'
+      ? screen.getByRole('button', { name: '캘린더 리스트' })
+      : screen.getByTestId('calendar-filter-edit'))
+    fireEvent.click(await screen.findByTestId(deleteButton))
+
+    expect(await screen.findByTestId('calendar-tab-error')).toBeInTheDocument()
+    expect(deleteCalendar).toHaveBeenCalledWith('cal-1')
+    expect(screen.queryByTestId(deleteButton)).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '다시 시도' }))
+    expect(await screen.findByTestId('calendar-grid')).toBeInTheDocument()
+    expect(mockGetFamilyMembers).toHaveBeenCalledTimes(3)
   })
 
   it('가족 멤버 로드 중 가족이 바뀌면 이전 요청 완료로 캘린더 리스트를 열지 않는다', async () => {

@@ -1,6 +1,7 @@
 'use client'
 
 import dynamic from 'next/dynamic'
+import type { User } from '@supabase/supabase-js'
 import { useEffect, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { CalendarTab } from '@/components/tabs/CalendarTab'
@@ -36,35 +37,45 @@ function TabChunkFallback() {
 }
 
 export function TabsShell() {
-  const searchParams = useSearchParams()
   const router = useRouter()
   const { user, loading: authLoading } = useAuth()
+
+  useEffect(() => {
+    if (!authLoading && !user) router.replace('/login')
+  }, [user, authLoading, router])
+
+  if (authLoading) return <AppSplash animateLogo />
+  if (!user) return null
+  // Do not let a new account render the previous account's async family or calendar state.
+  return <ScopedTabsShell key={user.id} user={user} />
+}
+
+function ScopedTabsShell({ user }: { user: User }) {
+  const searchParams = useSearchParams()
+  const router = useRouter()
   const { familyId, setFamilyId, appRole, loading: familyLoading, error: familyError, reload: reloadFamily } = useFamily(user)
   const [joinedFamily, setJoinedFamily] = useState<{ userId: string; familyId: string } | null>(null)
   const {
     calendars,
     loading: calendarsLoading,
+    initialLoading: calendarsInitializing,
     error: calendarsError,
     reload: reloadCalendars,
   } = useCalendars(familyId)
   const { preferences, updatePreferences } = useUserPreferences(user)
   const shouldLoadCalendars = Boolean(familyId) && !familyError
   const joinedFromShell = joinedFamily?.userId === user?.id && joinedFamily?.familyId === familyId
-  const isInitializing = authLoading || familyLoading || (shouldLoadCalendars && calendarsLoading && !joinedFromShell)
+  const isInitializing = familyLoading || (shouldLoadCalendars && calendarsInitializing && !joinedFromShell)
   const startupError = !isInitializing ? familyError : null
 
   // 인증됨 + 앱 접근권 있음 + 아직 가족 없음 → 온보딩 필요
   // familyError가 있으면 DB 장애로 판단, 온보딩으로 잘못 보내지 않는다
   const needsFamilyOnboarding =
-    !authLoading && !familyLoading && !familyError && Boolean(user) && familyId === null
+    !familyLoading && !familyError && familyId === null
 
   const tabParam = searchParams.get('tab')
   const activeTab: Tab = tabParam && TABS.includes(tabParam as Tab) ? (tabParam as Tab) : 'calendar'
   const [mountedTabs, setMountedTabs] = useState<Set<Tab>>(() => new Set(['calendar', activeTab]))
-
-  useEffect(() => {
-    if (!authLoading && !user) router.replace('/login')
-  }, [user, authLoading, router])
 
   useEffect(() => {
     if (needsFamilyOnboarding) router.replace('/onboarding')
@@ -173,7 +184,6 @@ export function TabsShell() {
       </>
     )
   }
-  if (!user) return null
   if (needsFamilyOnboarding) return null
 
   const handleTabChange = (tab: Tab) => {
@@ -194,7 +204,7 @@ export function TabsShell() {
       <div className="flex-1 min-h-0 relative">
         <div className={`absolute inset-0 flex flex-col min-h-0 overflow-hidden${activeTab !== 'calendar' ? ' hidden' : ''}`}>
           <CalendarTab
-            key={`${user.id}:${familyId}`}
+            key={JSON.stringify([user.id, familyId])}
             preferences={preferences}
             updatePreferences={updatePreferences}
             user={user}

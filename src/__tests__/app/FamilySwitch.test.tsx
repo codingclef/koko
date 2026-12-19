@@ -10,7 +10,11 @@ jest.mock('next/navigation', () => ({
 }))
 jest.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 'tester' }, loading: false }) }))
 jest.mock('@/hooks/useCalendars', () => ({
-  useCalendars: (familyId: string | null) => ({ calendars: [], loading: familyId === 'new-family' }),
+  useCalendars: (familyId: string | null) => ({
+    calendars: [],
+    loading: familyId === 'new-family',
+    initialLoading: familyId === 'new-family',
+  }),
 }))
 jest.mock('@/hooks/useUserPreferences', () => ({ useUserPreferences: () => ({ preferences: null }) }))
 jest.mock('@/components/tabs/CalendarTab', () => ({
