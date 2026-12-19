@@ -66,6 +66,21 @@ function makeRequest(method: string, url: string, body?: Record<string, unknown>
   })
 }
 
+// Complete editor envelope exactly as a currently open editor would supply it.
+const REV = '2026-04-10T12:00:00.123456Z'
+const PREVIOUS_SERIES = 'ab000000-0000-4000-a000-000000000001'
+function checkedRequest(method: string, url: string, raw: Record<string, unknown>) {
+  const day = String(raw.localStartDate ?? raw.anchorOccurrenceDate)
+  const start = String(raw.startAt ?? day + 'T09:00:00.000Z')
+  return makeRequest(method, url, {
+    expectedSeriesId: PREVIOUS_SERIES, expectedRevision: REV,
+    expectedRule: { ...(mockStoredRule ?? {}), id: PREVIOUS_SERIES, days_of_week: null, day_of_month: null },
+    localStartDate: day, localEndDate: day, startAt: start, endAt: raw.endAt ?? start,
+    followingIntent: { startDateChanged: day !== raw.anchorOccurrenceDate, clockChanged: false, durationChanged: false },
+    ...raw,
+  })
+}
+
 function makeParams(id: string) {
   return { params: Promise.resolve({ id }) }
 }
@@ -324,7 +339,7 @@ describe('PATCH /api/events/[id] (regular -> recurring)', () => {
 })
 
 describe('PATCH /api/events/[id] (series scope)', () => {
-  it('scope=following이면 update_series_authorized를 호출한다', async () => {
+  it('이후 수정은 검증된 시리즈·회차로 원자적 분할을 요청한다', async () => {
     mockRpc.mockResolvedValue({
       data: { is_changed: true, family_id: FAMILY_ID, new_calendar_id: null, new_title: '회의', new_start_at: '2026-04-17T09:00:00Z', series_id: SERIES_ID },
       error: null,
@@ -337,13 +352,13 @@ describe('PATCH /api/events/[id] (series scope)', () => {
       localEndDate: '2026-04-17',
     }
     const res = await PATCH(
-      makeRequest('PATCH', `http://localhost/api/events/${EVENT_ID}`, body),
+      checkedRequest('PATCH', `http://localhost/api/events/${EVENT_ID}`, body),
       makeParams(EVENT_ID)
     )
     expect(res.status).toBe(204)
     expect(mockRpc).toHaveBeenCalledWith(
-      'update_series_authorized',
-      expect.objectContaining({ p_scope: 'following', p_anchor_occurrence_date: '2026-04-17' })
+      'apply_following_event_edit_authorized',
+      expect.objectContaining({ actor: ACTOR_USER_ID, expected_series: PREVIOUS_SERIES, expected_revision: REV, cutoff: '2026-04-17', rule_patch: null })
     )
   })
 
@@ -437,7 +452,7 @@ describe('PATCH /api/events/[id] (series scope)', () => {
       localEndDate: '2026-04-17',
     }
     const res = await PATCH(
-      makeRequest('PATCH', `http://localhost/api/events/${EVENT_ID}`, body),
+      checkedRequest('PATCH', `http://localhost/api/events/${EVENT_ID}`, body),
       makeParams(EVENT_ID)
     )
     expect(res.status).toBe(204)
@@ -482,21 +497,18 @@ describe('PATCH /api/events/[id] (series scope)', () => {
       isAllDay: true,
     }
     const res = await PATCH(
-      makeRequest('PATCH', `http://localhost/api/events/${EVENT_ID}`, body),
+      checkedRequest('PATCH', `http://localhost/api/events/${EVENT_ID}`, body),
       makeParams(EVENT_ID)
     )
     expect(res.status).toBe(204)
     expect(mockRpc).toHaveBeenCalledWith(
-      'update_series_authorized',
-      expect.objectContaining({
-        p_scope: 'following',
-        p_start_time: '15:00:00',
-        p_end_time: '15:00:00',
-      })
+      'apply_following_event_edit_authorized',
+      expect.objectContaining({ cutoff: '2026-04-17', first_day: '2026-04-17',
+        wanted: expect.objectContaining({ isAllDay: true, startAt: '2026-04-16T15:00:00.000Z', clockChanged: false }) })
     )
   })
 
-  it('following scope에서 날짜 이동을 요청하면 split_recurring_series_following_authorized를 호출한다', async () => {
+  it('following scope에서 날짜 이동을 요청하면 안전한 분할을 요청한다', async () => {
     mockRpc.mockResolvedValue({
       data: {
         is_changed: true,
@@ -519,29 +531,21 @@ describe('PATCH /api/events/[id] (series scope)', () => {
       recurrence: { freq: 'weekly', interval: 1, daysOfWeek: [6] },
     }
     const res = await PATCH(
-      makeRequest('PATCH', `http://localhost/api/events/${EVENT_ID}`, body),
+      checkedRequest('PATCH', `http://localhost/api/events/${EVENT_ID}`, body),
       makeParams(EVENT_ID)
     )
     expect(res.status).toBe(204)
     expect(mockRpc).toHaveBeenCalledWith(
-      'split_recurring_series_following_authorized',
-      expect.objectContaining({
-        p_anchor_occurrence_date: '2026-04-17',
-        p_local_start_date: '2026-04-18',
-        p_start_at: '2026-04-18T09:00:00.000Z',
-        p_end_at: '2026-04-18T10:00:00.000Z',
-        p_freq: 'weekly',
-        p_interval: 1,
-        p_days_of_week: [6],
-        p_should_update_end_date: true,
-      })
+      'apply_following_event_edit_authorized',
+      expect.objectContaining({ cutoff: '2026-04-17', first_day: '2026-04-18', rule_patch: expect.objectContaining({ freq: 'weekly', interval: 1, daysOfWeek: [6], endDate: null }),
+        wanted: expect.objectContaining({ startAt: '2026-04-18T09:00:00.000Z', endAt: '2026-04-18T10:00:00.000Z' }) })
     )
     expect(mockSendEventNotification).toHaveBeenCalledWith(
       expect.objectContaining({ action: 'updated', eventStartAt: '2026-04-18T09:00:00.000Z' })
     )
   })
 
-  it('following scope에서 반복 규칙 변경을 요청하면 split_recurring_series_following_authorized를 호출한다', async () => {
+  it('following scope에서 반복 규칙 변경을 요청하면 안전한 분할을 요청한다', async () => {
     mockRpc.mockResolvedValue({
       data: {
         is_changed: true,
@@ -564,22 +568,14 @@ describe('PATCH /api/events/[id] (series scope)', () => {
       recurrence: { freq: 'weekly', interval: 2, daysOfWeek: [5], endDate: '2026-06-12' },
     }
     const res = await PATCH(
-      makeRequest('PATCH', `http://localhost/api/events/${EVENT_ID}`, body),
+      checkedRequest('PATCH', `http://localhost/api/events/${EVENT_ID}`, body),
       makeParams(EVENT_ID)
     )
     expect(res.status).toBe(204)
     expect(mockRpc).toHaveBeenCalledWith(
-      'split_recurring_series_following_authorized',
-      expect.objectContaining({
-        p_anchor_occurrence_date: '2026-04-17',
-        p_local_start_date: '2026-04-17',
-        p_start_at: '2026-04-17T09:00:00.000Z',
-        p_freq: 'weekly',
-        p_interval: 2,
-        p_days_of_week: [5],
-        p_end_date: '2026-06-12',
-        p_should_update_end_date: true,
-      })
+      'apply_following_event_edit_authorized',
+      expect.objectContaining({ cutoff: '2026-04-17', first_day: '2026-04-17', rule_patch: expect.objectContaining({ freq: 'weekly', interval: 2, daysOfWeek: [5], endDate: '2026-06-12' }),
+        wanted: expect.objectContaining({ startAt: '2026-04-17T09:00:00.000Z', endAt: '2026-04-17T10:00:00.000Z' }) })
     )
   })
 
@@ -605,15 +601,14 @@ describe('PATCH /api/events/[id] (series scope)', () => {
       recurrence: { freq: 'weekly', interval: 1, daysOfWeek: [5] },
     }
     const res = await PATCH(
-      makeRequest('PATCH', `http://localhost/api/events/${EVENT_ID}`, body),
+      checkedRequest('PATCH', `http://localhost/api/events/${EVENT_ID}`, body),
       makeParams(EVENT_ID)
     )
     expect(res.status).toBe(204)
     expect(mockRpc).toHaveBeenCalledWith(
-      'split_recurring_series_following_authorized',
+      'apply_following_event_edit_authorized',
       expect.objectContaining({
-        p_end_date: null,
-        p_should_update_end_date: true,
+        rule_patch: expect.objectContaining({ endDate: null }),
       })
     )
   })
@@ -629,7 +624,7 @@ describe('PATCH /api/events/[id] (series scope)', () => {
       recurrence: { freq: 'weekly', interval: 1, daysOfWeek: [6], endDate: '2026-04-17' },
     }
     const res = await PATCH(
-      makeRequest('PATCH', `http://localhost/api/events/${EVENT_ID}`, body),
+      checkedRequest('PATCH', `http://localhost/api/events/${EVENT_ID}`, body),
       makeParams(EVENT_ID)
     )
     expect(res.status).toBe(400)
@@ -638,7 +633,7 @@ describe('PATCH /api/events/[id] (series scope)', () => {
 
   it('following split에서 상한을 넘는 종료일은 RPC 호출 전에 400을 반환한다', async () => {
     const res = await PATCH(
-      makeRequest('PATCH', `http://localhost/api/events/${EVENT_ID}`, {
+      checkedRequest('PATCH', `http://localhost/api/events/${EVENT_ID}`, {
         title: '회의',
         scope: 'following',
         anchorOccurrenceDate: '2026-04-17',
@@ -654,7 +649,7 @@ describe('PATCH /api/events/[id] (series scope)', () => {
 
   it('following split에서 freq 없이 형식이 잘못된 종료일은 400을 반환한다', async () => {
     const res = await PATCH(
-      makeRequest('PATCH', `http://localhost/api/events/${EVENT_ID}`, {
+      checkedRequest('PATCH', `http://localhost/api/events/${EVENT_ID}`, {
         title: '회의',
         scope: 'following',
         anchorOccurrenceDate: '2026-04-17',
@@ -678,7 +673,7 @@ describe('PATCH /api/events/[id] (series scope)', () => {
       error: null,
     })
     const res = await PATCH(
-      makeRequest('PATCH', `http://localhost/api/events/${EVENT_ID}`, {
+      checkedRequest('PATCH', `http://localhost/api/events/${EVENT_ID}`, {
         title: '회의',
         scope: 'following',
         anchorOccurrenceDate: '2026-04-17',
@@ -690,8 +685,8 @@ describe('PATCH /api/events/[id] (series scope)', () => {
     )
     expect(res.status).toBe(204)
     expect(mockRpc).toHaveBeenCalledWith(
-      'split_recurring_series_following_authorized',
-      expect.objectContaining({ p_end_date: '2046-04-17' })
+      'apply_following_event_edit_authorized',
+      expect.objectContaining({ rule_patch: expect.objectContaining({ endDate: '2046-04-17' }) })
     )
   })
 
@@ -729,7 +724,7 @@ describe('PATCH /api/events/[id] (series scope)', () => {
     mockRpc.mockResolvedValue({ data: null, error: { message: 'not_found' } })
     const body = { title: '회의', scope: 'following', anchorOccurrenceDate: '2026-04-17' }
     const res = await PATCH(
-      makeRequest('PATCH', `http://localhost/api/events/${EVENT_ID}`, body),
+      checkedRequest('PATCH', `http://localhost/api/events/${EVENT_ID}`, body),
       makeParams(EVENT_ID)
     )
     expect(res.status).toBe(404)
@@ -863,7 +858,7 @@ describe('lunar yearly recurrence API', () => {
 
   it('음력 시리즈 following 날짜 이동은 400으로 거부한다', async () => {
     mockStoredRule = { ...lunarRule }
-    const res = await PATCH(makeRequest('PATCH', `http://localhost/api/events/${EVENT_ID}`, {
+    const res = await PATCH(checkedRequest('PATCH', `http://localhost/api/events/${EVENT_ID}`, {
       title: '추석', scope: 'following', anchorOccurrenceDate: '2027-09-15',
       localStartDate: '2027-09-16',
       startAt: '2027-09-16T00:00:00.000Z', endAt: '2027-09-16T00:00:00.000Z', isAllDay: true,
@@ -878,17 +873,17 @@ describe('lunar yearly recurrence API', () => {
       data: { is_changed: true, family_id: FAMILY_ID, new_calendar_id: null, new_title: '추석', new_start_at: '2027-09-15T00:00:00Z', series_id: 'series-2' },
       error: null,
     })
-    const res = await PATCH(makeRequest('PATCH', `http://localhost/api/events/${EVENT_ID}`, {
+    const res = await PATCH(checkedRequest('PATCH', `http://localhost/api/events/${EVENT_ID}`, {
       title: '추석', scope: 'following', anchorOccurrenceDate: '2027-09-15',
       localStartDate: '2027-09-15',
       startAt: '2027-09-15T00:00:00.000Z', endAt: '2027-09-15T00:00:00.000Z', isAllDay: true,
       recurrence: { freq: 'lunar_yearly', interval: 1, lunarMonth: 8, lunarDay: 15, lunarLeap: false, endDate: '2030-12-31' },
     }), makeParams(EVENT_ID))
     expect(res.status).toBe(204)
-    expect(mockRpc).toHaveBeenCalledWith('split_lunar_recurring_series_following_authorized',
+    expect(mockRpc).toHaveBeenCalledWith('apply_following_event_edit_authorized',
       expect.objectContaining({
-        p_lunar_month: 8,
-        p_occurrence_dates: ['2027-09-15', '2028-10-03', '2029-09-22', '2030-09-12'],
+        rule_patch: expect.objectContaining({ lunarMonth: 8 }),
+        lunar_dates: ['2027-09-15', '2028-10-03', '2029-09-22', '2030-09-12'],
       }))
   })
 
@@ -898,14 +893,14 @@ describe('lunar yearly recurrence API', () => {
       data: { is_changed: true, family_id: FAMILY_ID, new_calendar_id: null, new_title: '추석', new_start_at: '2027-09-15T00:00:00Z', series_id: 'series-2' },
       error: null,
     })
-    const res = await PATCH(makeRequest('PATCH', `http://localhost/api/events/${EVENT_ID}`, {
+    const res = await PATCH(checkedRequest('PATCH', `http://localhost/api/events/${EVENT_ID}`, {
       title: '추석', scope: 'following', anchorOccurrenceDate: '2027-09-10',
       localStartDate: '2027-09-15',
       startAt: '2027-09-15T00:00:00.000Z', endAt: '2027-09-15T00:00:00.000Z', isAllDay: true,
       recurrence: { freq: 'lunar_yearly', interval: 1, lunarMonth: 8, lunarDay: 15, lunarLeap: false, endDate: '2030-12-31' },
     }), makeParams(EVENT_ID))
     expect(res.status).toBe(204)
-    expect(mockRpc).toHaveBeenCalledWith('split_lunar_recurring_series_following_authorized',
+    expect(mockRpc).toHaveBeenCalledWith('apply_following_event_edit_authorized',
       expect.anything())
   })
 
@@ -915,31 +910,31 @@ describe('lunar yearly recurrence API', () => {
       data: { is_changed: true, family_id: FAMILY_ID, new_calendar_id: null, new_title: '추석', new_start_at: '2027-09-20T00:00:00Z', series_id: 'series-2' },
       error: null,
     })
-    const res = await PATCH(makeRequest('PATCH', `http://localhost/api/events/${EVENT_ID}`, {
+    const res = await PATCH(checkedRequest('PATCH', `http://localhost/api/events/${EVENT_ID}`, {
       title: '추석', scope: 'following', anchorOccurrenceDate: '2027-09-15',
       localStartDate: '2027-09-20',
       startAt: '2027-09-20T00:00:00.000Z', endAt: '2027-09-20T00:00:00.000Z', isAllDay: true,
       recurrence: { freq: 'yearly', interval: 1, endDate: '2030-12-31' },
     }), makeParams(EVENT_ID))
     expect(res.status).toBe(204)
-    expect(mockRpc).toHaveBeenCalledWith('split_recurring_series_following_authorized',
-      expect.objectContaining({ p_freq: 'yearly', p_local_start_date: '2027-09-20' }))
+    expect(mockRpc).toHaveBeenCalledWith('apply_following_event_edit_authorized',
+      expect.objectContaining({ rule_patch: expect.objectContaining({freq: 'yearly'}), first_day: '2027-09-20' }))
   })
 
-  it('음력 시리즈 제목만 바꾸는 following 편집은 split 없이 update_series를 호출한다', async () => {
+  it('음력 시리즈 제목만 바꾸는 following 편집은 기존 회차를 보존하는 분할을 요청한다', async () => {
     mockStoredRule = { ...lunarRule }
     mockRpc.mockResolvedValue({
       data: { is_changed: true, family_id: FAMILY_ID, new_calendar_id: null, new_title: '추석 모임', new_start_at: '2027-09-15T00:00:00Z', series_id: SERIES_ID },
       error: null,
     })
-    const res = await PATCH(makeRequest('PATCH', `http://localhost/api/events/${EVENT_ID}`, {
+    const res = await PATCH(checkedRequest('PATCH', `http://localhost/api/events/${EVENT_ID}`, {
       title: '추석 모임', scope: 'following', anchorOccurrenceDate: '2027-09-15',
       localStartDate: '2027-09-15',
       startAt: '2027-09-15T00:00:00.000Z', endAt: '2027-09-15T00:00:00.000Z', isAllDay: true,
     }), makeParams(EVENT_ID))
     expect(res.status).toBe(204)
-    expect(mockRpc).toHaveBeenCalledWith('update_series_authorized',
-      expect.objectContaining({ p_scope: 'following', p_title: '추석 모임' }))
+    expect(mockRpc).toHaveBeenCalledWith('apply_following_event_edit_authorized',
+      expect.objectContaining({ rule_patch: null, lunar_dates: null, wanted: expect.objectContaining({ title: '추석 모임' }) }))
     expect(mockRpc).not.toHaveBeenCalledWith(
       'split_lunar_recurring_series_following_authorized', expect.anything())
   })
@@ -947,7 +942,7 @@ describe('lunar yearly recurrence API', () => {
   it('저장된 규칙 조회가 실패하면 500을 반환하고 RPC를 호출하지 않는다', async () => {
     mockStoredRule = { ...lunarRule }
     mockReadFollowingRule.mockResolvedValueOnce({ data: null, error: { message: 'lookup failed' } })
-    const res = await PATCH(makeRequest('PATCH', `http://localhost/api/events/${EVENT_ID}`, {
+    const res = await PATCH(checkedRequest('PATCH', `http://localhost/api/events/${EVENT_ID}`, {
       title: '추석', scope: 'following', anchorOccurrenceDate: '2027-09-15',
       localStartDate: '2027-09-15',
       startAt: '2027-09-15T00:00:00.000Z', endAt: '2027-09-15T00:00:00.000Z', isAllDay: true,
@@ -962,7 +957,7 @@ describe('lunar yearly recurrence API', () => {
 it('이후 회차의 권한이 없으면 반복 규칙이나 변경을 처리하지 않는다', async () => {
   mockReadFollowingRule.mockResolvedValueOnce({ data: null, error: { message: 'forbidden' } })
   const response = await PATCH(
-    makeRequest('PATCH', 'http://localhost/api/events/evt-1', {
+    checkedRequest('PATCH', 'http://localhost/api/events/evt-1', {
       scope: 'following', startAt: '2026-12-18T00:00:00.000Z',
       localStartDate: '2026-12-18', anchorOccurrenceDate: '2026-12-17',
     }),
@@ -979,13 +974,22 @@ it('이후 회차의 권한이 없으면 반복 규칙이나 변경을 처리하
 it.each([null, { freq: 'unknown' }])('저장된 반복 규칙이 없거나 잘못되면 변경하지 않는다: %p', async (data) => {
   mockReadFollowingRule.mockResolvedValueOnce({ data, error: null })
   const response = await PATCH(
-    makeRequest('PATCH', 'http://localhost/api/events/evt-1', {
+    checkedRequest('PATCH', 'http://localhost/api/events/evt-1', {
       scope: 'following', startAt: '2026-12-18T00:00:00.000Z',
       localStartDate: '2026-12-18', anchorOccurrenceDate: '2026-12-17',
     }),
     makeParams(EVENT_ID),
   )
   expect(response.status).toBe(500)
+  expect(mockRpc).not.toHaveBeenCalled()
+  expect(mockSendEventNotification).not.toHaveBeenCalled()
+})
+
+it('구버전 요청은 자동 보정하지 않고 409를 반환한다', async () => {
+  const r = await PATCH(makeRequest('PATCH', 'http://localhost/api/events/evt-1',
+    {scope: 'following',anchorOccurrenceDate: '2026-04-17', title:'임시'}),
+    makeParams(EVENT_ID))
+  expect(r.status).toBe(409)
   expect(mockRpc).not.toHaveBeenCalled()
   expect(mockSendEventNotification).not.toHaveBeenCalled()
 })

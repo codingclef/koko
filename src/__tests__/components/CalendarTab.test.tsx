@@ -1,7 +1,7 @@
 import { render, act, fireEvent, screen, waitFor } from '@testing-library/react'
 import type { User } from '@supabase/supabase-js'
 import { CalendarTab } from '@/components/tabs/CalendarTab'
-import { getCalendarMembers, getEventsByRange, getFamilyMembers, getRecurrenceRule, updateCalendar, type CalendarEvent } from '@/lib/calendar'
+import { getCalendarMembers, getEventsByRange, getFamilyMembers, getFollowingRecurrence, updateCalendar, type CalendarEvent } from '@/lib/calendar'
 import { deleteWithAuth, patchJsonWithAuth, postJsonWithAuth } from '@/lib/api-client'
 import {
   getUserCalendarPreferences,
@@ -24,7 +24,7 @@ jest.mock('@/lib/calendar', () => ({
   getCalendarMembers: jest.fn().mockResolvedValue([]),
   getCalendarMembersForCalendars: jest.fn().mockResolvedValue([]),
   getFamilyMembers: jest.fn().mockResolvedValue([]),
-  getRecurrenceRule: jest.fn().mockResolvedValue(null),
+  getFollowingRecurrence: jest.fn().mockResolvedValue(null),
   createEvent: jest.fn(),
   updateEvent: jest.fn(),
   deleteEvent: jest.fn(),
@@ -372,7 +372,7 @@ jest.mock('@/components/calendar/YearMonthPickerSheet', () => ({
 const mockGetEventsByRange = getEventsByRange as jest.MockedFunction<typeof getEventsByRange>
 const mockGetFamilyMembers = getFamilyMembers as jest.MockedFunction<typeof getFamilyMembers>
 const mockGetCalendarMembers = getCalendarMembers as jest.MockedFunction<typeof getCalendarMembers>
-const mockGetRecurrenceRule = getRecurrenceRule as jest.MockedFunction<typeof getRecurrenceRule>
+const mockGetRecurrenceRule = getFollowingRecurrence as jest.MockedFunction<typeof getFollowingRecurrence>
 const mockUpdateCalendar = updateCalendar as jest.MockedFunction<typeof updateCalendar>
 const mockDeleteWithAuth = deleteWithAuth as jest.MockedFunction<typeof deleteWithAuth>
 const mockPatchJsonWithAuth = patchJsonWithAuth as jest.MockedFunction<typeof patchJsonWithAuth>
@@ -451,7 +451,11 @@ describe('CalendarTab — touch-action 스크롤 차단', () => {
     mockGetEventsByRange.mockResolvedValue([])
     mockGetFamilyMembers.mockResolvedValue([])
     mockGetCalendarMembers.mockResolvedValue([])
-    mockGetRecurrenceRule.mockResolvedValue({ freq: 'weekly', interval: 1, daysOfWeek: [5] })
+    mockGetRecurrenceRule.mockResolvedValue({
+      rule: { freq: 'weekly', interval: 1, daysOfWeek: [5] },
+      snapshot: { id: 'rule-1', freq: 'weekly', interval: 1, days_of_week: [5], day_of_month: null,
+        end_date: null, lunar_month: null, lunar_day: null, lunar_leap: null },
+    })
     mockDeleteWithAuth.mockResolvedValue(undefined)
     mockPatchJsonWithAuth.mockResolvedValue(undefined)
   })

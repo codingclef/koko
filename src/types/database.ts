@@ -1133,6 +1133,13 @@ export type Database = {
         }
         Returns: Json
       }
+      apply_following_event_edit_authorized: {
+        Args: {
+          actor: string; anchor: string; expected_series: string; expected_revision: string
+          cutoff: string; first_day: string; wanted: Json; rule_patch: Json; lunar_dates: string[] | null
+        }
+        Returns: Json
+      }
       split_lunar_recurring_series_following_authorized: {
         Args: {
           p_actor_user_id: string

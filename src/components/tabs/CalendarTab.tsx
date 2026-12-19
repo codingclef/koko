@@ -17,7 +17,7 @@ import {
   getCalendarMembers,
   getFamilyMembers,
   getReminders,
-  getRecurrenceRule,
+  getFollowingRecurrence,
   moveEventToDate,
   type CalendarEvent,
   type FamilyMember,
@@ -25,8 +25,9 @@ import {
 import { getCalendarGridRange } from '@/lib/calendar-grid'
 import { CalendarFilter } from '@/components/calendar/CalendarFilter'
 import { CalendarGrid } from '@/components/calendar/CalendarGrid'
-import type { RecurrenceRule, RecurrenceScope } from '@/types/recurrence'
+import type { RecurrenceScope } from '@/types/recurrence'
 import { useRealtimeSync } from '@/hooks/useRealtimeSync'
+import type { FollowingEditIntent, FollowingRuleSnapshot } from '@/lib/following-edit'
 import { postJsonWithAuth, patchJsonWithAuth, deleteWithAuth } from '@/lib/api-client'
 import type { Calendar } from '@/lib/calendar'
 import { scheduleIdleWork } from '@/lib/idle-work'
@@ -149,12 +150,6 @@ function saveStoredFilter(familyId: string, ids: Set<string>) {
   try {
     localStorage.setItem(calendarFilterKey(familyId), JSON.stringify([...ids]))
   } catch {}
-}
-
-function getLocalDatePart(isoString: string) {
-  const date = new Date(isoString)
-  return [date.getFullYear(), date.getMonth() + 1, date.getDate()]
-    .map((part) => String(part).padStart(2, '0')).join('-')
 }
 
 function getUtcTimePart(isoString: string | null) {
@@ -923,6 +918,8 @@ export function CalendarTab({
     localEndDate: string
     isAllDay: boolean
     reminderMinutes: number[]
+    followingIntent?: FollowingEditIntent
+    expectedRule?: FollowingRuleSnapshot
     remindersChanged?: boolean
     recurrence: import('@/types/recurrence').RecurrenceRule | null
     labelColor: string | null
@@ -948,11 +945,6 @@ export function CalendarTab({
       if (editingEvent?.event) {
         const scope = (editingEvent.event as CalendarEvent & { _seriesScope?: RecurrenceScope })._seriesScope ?? params.scope ?? 'single'
         const isScopedSeriesEdit = Boolean(editingEvent.event.series_id && scope !== 'single')
-        const isFollowingDateChange = Boolean(
-          isScopedSeriesEdit &&
-          scope === 'following' &&
-          params.localStartDate !== getLocalDatePart(editingEvent.event.start_at)
-        )
         const isFollowingRecurrenceChange = Boolean(
           isScopedSeriesEdit &&
           scope === 'following' &&
@@ -961,7 +953,7 @@ export function CalendarTab({
         const isRegularRecurrenceConversion = Boolean(
           !editingEvent.event.series_id && params.recurrence
         )
-        const shouldSplitFollowingSeries = isFollowingDateChange || isFollowingRecurrenceChange
+        const shouldSplitFollowingSeries = Boolean(isScopedSeriesEdit && scope === 'following')
         await patchJsonWithAuth(`/api/events/${editingEvent.event.id}`, {
           calendarId: params.calendarId,
           title: params.title,
@@ -981,6 +973,12 @@ export function CalendarTab({
               ? getUtcTimePart(params.startAt) : undefined,
             endTime: editingEvent.event.is_all_day || getUtcTimePart(params.endAt) !== getUtcTimePart(editingEvent.event.end_at)
               ? getUtcTimePart(params.endAt) : undefined,
+          } : {}),
+          ...(scope === 'following' && editingEvent.event.series_id ? {
+            expectedSeriesId: editingEvent.event.series_id,
+            expectedRevision: editingEvent.event.updated_at,
+            followingIntent: params.followingIntent,
+            expectedRule: params.expectedRule,
           } : {}),
           ...(editingEvent.event.series_id ? {
             scope,
@@ -1479,6 +1477,8 @@ function EventFormModalWithReminders({
     localEndDate: string
     isAllDay: boolean
     reminderMinutes: number[]
+    followingIntent?: FollowingEditIntent
+    expectedRule?: FollowingRuleSnapshot
     remindersChanged?: boolean
     recurrence: import('@/types/recurrence').RecurrenceRule | null
     labelColor: string | null
@@ -1491,7 +1491,7 @@ function EventFormModalWithReminders({
   const reminderErrorDialogRef = useModalFocus(onClose, reminderLoadFailed)
   const recurrenceScope = (event as (CalendarEvent & { _seriesScope?: RecurrenceScope }) | undefined)?._seriesScope
   const shouldLoadRecurrence = Boolean(event?.series_id && recurrenceScope === 'following')
-  const [initialRecurrence, setInitialRecurrence] = useState<RecurrenceRule | null | undefined>(
+  const [recurrenceSource, setRecurrenceSource] = useState<Awaited<ReturnType<typeof getFollowingRecurrence>> | undefined>(
     shouldLoadRecurrence ? undefined : null
   )
 
@@ -1507,10 +1507,12 @@ function EventFormModalWithReminders({
   useEffect(() => {
     if (!event?.series_id || recurrenceScope !== 'following') return
 
-    getRecurrenceRule(event.series_id)
-      .then((rule) => setInitialRecurrence(rule))
-      .catch(() => setInitialRecurrence(null))
-  }, [event?.series_id, recurrenceScope])
+    let active = true
+    getFollowingRecurrence(event.series_id)
+      .then((loaded) => { if (active) { if (loaded) setRecurrenceSource(loaded); else setReminderLoadFailed(true) } })
+      .catch(() => { if (active) setReminderLoadFailed(true) })
+    return () => { active = false }
+  }, [event?.series_id, recurrenceScope, reminderLoadAttempt])
 
   if (reminderLoadFailed) {
     return (
@@ -1528,14 +1530,14 @@ function EventFormModalWithReminders({
       </div>
     )
   }
-  if (reminderMinutes === null || initialRecurrence === undefined) return null
+  if (reminderMinutes === null || recurrenceSource === undefined) return null
 
   return (
     <EventFormModal
       initial={event}
       initialDate={date}
       initialReminderMinutes={reminderMinutes}
-      initialRecurrence={initialRecurrence}
+      initialRecurrence={recurrenceSource?.rule ?? null}
       recurrenceScope={recurrenceScope}
       defaultLabelColor={defaultLabelColor}
       defaultLabelColorsByCalendar={defaultLabelColorsByCalendar}
@@ -1544,7 +1546,7 @@ function EventFormModalWithReminders({
       onEnableEventAlarmPush={onEnableEventAlarmPush}
       calendars={calendars}
       onClose={onClose}
-      onSave={onSave}
+      onSave={(params) => onSave({ ...params, expectedRule: recurrenceSource?.snapshot })}
     />
   )
 }
