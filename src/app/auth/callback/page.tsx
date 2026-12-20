@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import { supabase } from '@/lib/supabase'
 import { parseInviteCodeFromNext, safeNextPath } from '@/lib/auth'
 import { postJsonWithAuth } from '@/lib/api-client'
+import { clearFamilyInviteHandoff, FAMILY_INVITE_MISSING_NEXT, FAMILY_INVITE_OAUTH_NEXT, readFamilyInviteHandoff, safeFamilyInviteOAuthNext } from '@/lib/family-invite-code'
 
 function AuthCallbackInner() {
   const router = useRouter()
@@ -16,6 +17,7 @@ function AuthCallbackInner() {
     const routeToLoginError = (code: string) => {
       if (handledRef.current) return
       handledRef.current = true
+      clearFamilyInviteHandoff()
       router.replace(`/login?error=${code}`)
     }
 
@@ -34,7 +36,13 @@ function AuthCallbackInner() {
         fallbackTimerRef.current = null
       }
 
-      const next = safeNextPath(searchParams.get('next'))
+      const next = safeFamilyInviteOAuthNext(safeNextPath(searchParams.get('next')))
+      if (next === FAMILY_INVITE_OAUTH_NEXT || next === FAMILY_INVITE_MISSING_NEXT) {
+        if (next === FAMILY_INVITE_MISSING_NEXT) clearFamilyInviteHandoff()
+        router.replace(readFamilyInviteHandoff() ? '/join' : FAMILY_INVITE_MISSING_NEXT)
+        return // The join RPC, not this navigation, decides access.
+      }
+      clearFamilyInviteHandoff()
       const isAppInvite = next.startsWith('/join-app')
       const inviteCode = parseInviteCodeFromNext(next)
 

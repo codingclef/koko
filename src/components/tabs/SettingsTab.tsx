@@ -30,6 +30,8 @@ import type { UserPreferences } from '@/lib/preferences'
 import type { AuthState } from '@/types/tabs'
 import packageInfo from '../../../package.json'
 import styles from './SettingsTab.module.css'
+import { FamilyInvitePanel } from './FamilyInvitePanel'
+import { FAMILY_INVITE_CODE_MAX_LENGTH, isNewFamilyInviteCode, type FamilyInviteMode } from '@/lib/family-invite-code'
 
 type SettingsView = 'main' | 'account' | 'family' | 'join' | 'holidays' | 'notification' | 'appearance'
 type FamilyMembersStatus = 'idle' | 'loading' | 'ready' | 'error'
@@ -58,6 +60,7 @@ interface Props extends AuthState {
   preferences: UserPreferences | null
   updatePreferences: (updates: Partial<Omit<UserPreferences, 'user_id' | 'created_at' | 'updated_at'>>) => Promise<void>
   appRole: 'admin' | 'member'
+  familyInviteMode?: FamilyInviteMode
 }
 
 const EDIT_INPUT = 'min-h-11 min-w-0 rounded-xl border border-stone-200 bg-stone-50 px-3 text-base dark:border-stone-700 dark:bg-stone-800 focus-visible:outline-2 focus-visible:outline-accent-600'
@@ -98,7 +101,7 @@ function LinkRow({ label, icon, value, onClick, target, dot }: {
   )
 }
 
-export function SettingsTab({ onFamilyJoined, preferences, updatePreferences, user, familyId, appRole, isInitializing }: Props) {
+export function SettingsTab({ onFamilyJoined, preferences, updatePreferences, user, familyId, appRole, isInitializing, familyInviteMode = 'hidden' }: Props) {
   const { theme = 'system', setTheme } = useTheme()
 
   const [view, setView] = useState<SettingsView>('main')
@@ -365,8 +368,10 @@ export function SettingsTab({ onFamilyJoined, preferences, updatePreferences, us
     } catch (e) {
       setJoinError(
         e instanceof ApiClientError && e.message === 'Invalid invite code'
-          ? '올바르지 않은 초대 코드예요'
-          : '오류가 발생했어요'
+          ? (isNewFamilyInviteCode(joinCode.trim()) ? '이 초대 링크는 더 이상 사용할 수 없어요. 새 링크를 받아 주세요.' : '올바르지 않은 초대 코드예요')
+          : e instanceof ApiClientError && e.message === 'Already in a family'
+            ? '이미 가입한 가족은 이 링크로 바뀌지 않아요.'
+            : '오류가 발생했어요'
       )
     } finally {
       setJoining(false)
@@ -592,8 +597,15 @@ export function SettingsTab({ onFamilyJoined, preferences, updatePreferences, us
                 </div>
               </section>
 
+              {familyInviteMode !== 'hidden' && (
+                <FamilyInvitePanel
+                  key={`${user?.id ?? ''}:${familyId ?? ''}:${familyInviteMode}`}
+                  canIssue={familyInviteMode === 'issue'}
+                />
+              )}
+
               <section className="mt-7" aria-labelledby="family-invite-title">
-                <GroupTitle id="family-invite-title">우리 가족에 초대</GroupTitle>
+                <GroupTitle id="family-invite-title">{familyInviteMode === 'hidden' ? '우리 가족에 초대' : '기존 가족 초대'}</GroupTitle>
                 <div className={styles.card}>
                   <button type="button" className={styles.row} disabled={!inviteCode} onClick={() => void handleShareInvite('family')}>
                     <span className={`${styles.label} min-w-0 break-all font-mono text-sm tracking-widest`}>{inviteCode ?? '—'}</span>
@@ -644,7 +656,7 @@ export function SettingsTab({ onFamilyJoined, preferences, updatePreferences, us
               <form className={styles.card} onSubmit={(event) => { event.preventDefault(); void handleJoin() }}>
                 <label className={styles.row}>
                   <span className="shrink-0 text-sm font-medium">초대 코드</span>
-                  <input value={joinCode} onChange={(e) => setJoinCode(e.target.value.toUpperCase())} aria-label="초대 코드" placeholder="코드를 입력하세요" maxLength={24} autoCapitalize="characters" autoComplete="off" spellCheck={false} className={`${EDIT_INPUT} flex-1 font-mono`} />
+                  <input value={joinCode} onChange={(e) => setJoinCode(e.target.value.toUpperCase())} aria-label="초대 코드" placeholder="코드를 입력하세요" maxLength={FAMILY_INVITE_CODE_MAX_LENGTH} autoCapitalize="characters" autoComplete="off" spellCheck={false} className={`${EDIT_INPUT} flex-1 font-mono`} />
                 </label>
                 <label className={`${styles.row} ${styles.flush}`}>
                   <span className="shrink-0 text-sm font-medium">내 이름</span>
