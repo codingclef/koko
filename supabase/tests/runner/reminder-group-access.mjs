@@ -8,6 +8,7 @@ const fixture = new URL('../reminder_group_access.sql', import.meta.url)
 const db = new PGlite({ extensions: { pgcrypto } })
 
 const eventScopeGuard = '20261217113521_guard_event_write_scopes.sql'
+const dormantFamilyInvite = '20261219223234_install_dormant_family_invite_pilot.sql'
 
 async function applyEventScopeGuard(sql) {
   const { rows: [{ statement_timeout: previous }] } = await db.query('show statement_timeout')
@@ -40,6 +41,7 @@ try {
   await db.exec(`
     create schema supabase_migrations;
     create table supabase_migrations.schema_migrations(version text primary key,name text);
+    create role postgres superuser;
     create role anon;
     create role authenticated;
     create role service_role bypassrls;
@@ -48,7 +50,11 @@ try {
     create extension pgcrypto with schema extensions;
     create publication supabase_realtime;
     create table auth.users (
-      id uuid primary key, email text, deleted_at timestamptz, banned_until timestamptz
+      id uuid primary key, email text, deleted_at timestamptz, banned_until timestamptz, email_confirmed_at timestamptz
+    );
+    create table auth.identities (
+      id uuid primary key, user_id uuid not null references auth.users(id),
+      provider text not null, identity_data jsonb not null
     );
     create function auth.uid() returns uuid language sql stable as $$
       select (nullif(current_setting('request.jwt.claims', true), '')::jsonb->>'sub')::uuid
@@ -98,6 +104,8 @@ try {
         } finally {
           await db.query("select set_config('statement_timeout', $1, false)", [prior.statement_timeout])
         }
+      } else if (file === dormantFamilyInvite) {
+        await db.exec(`begin; set local role postgres;\n${sql}\ncommit;`)
       } else await db.exec(sql)
       await db.query('insert into supabase_migrations.schema_migrations(version,name) values ($1,$2)', [
         file.split('_')[0], file.replace(/^\d+_/, '').replace(/\.sql$/, ''),
