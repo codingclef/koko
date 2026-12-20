@@ -1,5 +1,5 @@
-// KoKo photo safety staging, intentionally disabled until the managed completion observer is verified.
-export const PHOTO_RELEASE_READY = false;
+// KoKo photo safety staging, enabled with verified Storage deletion log confirmation.
+export const PHOTO_RELEASE_READY = true;
 export const PHOTO_BUCKET_ID = 'koko-photos-v1';
 export const MAX_PRIVATE_PHOTO_BYTES = 81920;
 

@@ -787,6 +787,11 @@ export type Database = {
         Returns: string | null
       }
       photo_v3_retire: { Args: PhotoRpcScope & { p_expected: string }; Returns: string | null }
+      photo_v3_cleanup_candidates: {
+        Args: { p_limit?: number }
+        Returns: Array<{ id: string; reserved_at: string; retired_at: string; storage_enrollment_id: string | null }>
+      }
+      photo_v3_mark_purged: { Args: { p_object: string }; Returns: boolean }
       get_following_event_rule_authorized: {
         Args: { p_actor_user_id: string; p_event_id: string; p_anchor_date: string }
         Returns: Json

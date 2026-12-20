@@ -13,10 +13,10 @@ jest.mock('@/lib/photo-storage', () => {
   return {}
 })
 
-it('keeps all photo endpoints closed before loading Auth or Storage, even with both flags set', async () => {
+it('keeps all photo endpoints closed before loading Auth or Storage when server flag is disabled', async () => {
   const previous = process.env.KOKO_PHOTOS_ENABLED
   const previousPublic = process.env.NEXT_PUBLIC_KOKO_PHOTOS
-  process.env.KOKO_PHOTOS_ENABLED = '1'
+  delete process.env.KOKO_PHOTOS_ENABLED
   process.env.NEXT_PUBLIC_KOKO_PHOTOS = '1'
   try {
     const route = await import('@/app/api/photos/route')
