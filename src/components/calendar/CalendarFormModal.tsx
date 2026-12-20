@@ -1,5 +1,7 @@
 'use client'
 
+import { PhotoEditor } from '@/components/photos/Photo'
+
 import { useState } from 'react'
 import { Check, X } from 'lucide-react'
 import { CALENDAR_COLORS, type Calendar, type FamilyMember } from '@/lib/calendar'
@@ -101,6 +103,7 @@ export function CalendarFormModal({
 
         {/* 스크롤 가능 콘텐츠 */}
         <div className="overflow-y-auto flex-1 px-6 pb-2 space-y-5">
+          {initial && <PhotoEditor tab="calendar" kind="cover" id={initial.id} color={initial.color} />}
           {/* 이름 */}
           <div>
             <label className="block text-sm font-medium text-stone-600 dark:text-stone-400 mb-1.5">
