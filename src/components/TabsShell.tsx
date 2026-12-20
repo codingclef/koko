@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { CalendarTab } from '@/components/tabs/CalendarTab'
 import { BottomNav } from '@/components/BottomNav'
+import { PhotoScope } from '@/components/photos/PhotoScope'
 import { useAuth } from '@/hooks/useAuth'
 import { useFamily } from '@/hooks/useFamily'
 import { useCalendars } from '@/hooks/useCalendars'
@@ -210,52 +211,54 @@ function ScopedTabsShell({ user, authGeneration: sessionGeneration, isAuthGenera
       }}
     >
       <div className="flex-1 min-h-0 relative">
-        <div className={`absolute inset-0 flex flex-col min-h-0 overflow-hidden${activeTab !== 'calendar' ? ' hidden' : ''}`}>
-          <CalendarTab
-            key={JSON.stringify([user.id, familyId])}
-            preferences={preferences}
-            updatePreferences={updatePreferences}
-            user={user}
-            familyId={familyId}
-            isInitializing={isInitializing}
-            calendars={calendars}
-            calendarsLoading={calendarsLoading}
-            calendarsError={calendarsError}
-            reloadCalendars={reloadCalendars}
-          />
-        </div>
-        {mountedTabs.has('reminders') && (
-          <div data-testid="reminders-scroll-region" className={`absolute inset-x-0 top-[var(--ios-header-gap)] bottom-0 overflow-y-auto${activeTab !== 'reminders' ? ' hidden' : ''}`}>
-            <ReminderTab
-              key={familyId ?? 'no-family'}
-              isActive={activeTab === 'reminders'}
-              user={user}
-              familyId={familyId}
-              isInitializing={isInitializing}
-            />
-          </div>
-        )}
-        {mountedTabs.has('settings') && (
-          <div data-testid="settings-scroll-region" className={`absolute inset-x-0 top-[var(--ios-header-gap)] bottom-0 overflow-y-auto${activeTab !== 'settings' ? ' hidden' : ''}`}>
-            <SettingsTab
-              key={familyId}
-              onFamilyJoined={(nextFamilyId) => {
-                if (!setFamilyId(nextFamilyId)) return
-                if (nextFamilyId !== familyId) {
-                  setJoinedFamily({ userId: user.id, familyId: nextFamilyId, authGeneration })
-                }
-                handleTabChange('reminders')
-              }}
+        <PhotoScope user={user.id} family={familyId} tab={activeTab}>
+          <div className={`absolute inset-0 flex flex-col min-h-0 overflow-hidden${activeTab !== 'calendar' ? ' hidden' : ''}`}>
+            <CalendarTab
+              key={JSON.stringify([user.id, familyId])}
               preferences={preferences}
               updatePreferences={updatePreferences}
               user={user}
               familyId={familyId}
-              appRole={appRole}
-              familyInviteMode={familyInviteMode}
               isInitializing={isInitializing}
+              calendars={calendars}
+              calendarsLoading={calendarsLoading}
+              calendarsError={calendarsError}
+              reloadCalendars={reloadCalendars}
             />
           </div>
-        )}
+          {mountedTabs.has('reminders') && (
+            <div data-testid="reminders-scroll-region" className={`absolute inset-x-0 top-[var(--ios-header-gap)] bottom-0 overflow-y-auto${activeTab !== 'reminders' ? ' hidden' : ''}`}>
+              <ReminderTab
+                key={familyId ?? 'no-family'}
+                isActive={activeTab === 'reminders'}
+                user={user}
+                familyId={familyId}
+                isInitializing={isInitializing}
+              />
+            </div>
+          )}
+          {mountedTabs.has('settings') && (
+            <div data-testid="settings-scroll-region" className={`absolute inset-x-0 top-[var(--ios-header-gap)] bottom-0 overflow-y-auto${activeTab !== 'settings' ? ' hidden' : ''}`}>
+              <SettingsTab
+                key={familyId}
+                onFamilyJoined={(nextFamilyId) => {
+                  if (!setFamilyId(nextFamilyId)) return
+                  if (nextFamilyId !== familyId) {
+                    setJoinedFamily({ userId: user.id, familyId: nextFamilyId, authGeneration })
+                  }
+                  handleTabChange('reminders')
+                }}
+                preferences={preferences}
+                updatePreferences={updatePreferences}
+                user={user}
+                familyId={familyId}
+                appRole={appRole}
+                familyInviteMode={familyInviteMode}
+                isInitializing={isInitializing}
+              />
+            </div>
+          )}
+        </PhotoScope>
       </div>
       <BottomNav activeTab={activeTab} onTabChange={handleTabChange} />
     </div>

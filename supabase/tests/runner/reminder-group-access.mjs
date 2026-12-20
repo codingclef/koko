@@ -56,6 +56,16 @@ try {
       id uuid primary key, user_id uuid not null references auth.users(id),
       provider text not null, identity_data jsonb not null
     );
+    create table auth.sessions (id uuid primary key, user_id uuid not null, not_after timestamptz);
+    create schema storage;
+    create table storage.buckets (
+      id text primary key, created_at timestamptz not null, type text not null, public boolean not null,
+      versioning_status text not null, file_size_limit bigint not null, allowed_mime_types text[] not null
+    );
+    create table storage.objects (bucket_id text not null);
+    alter table storage.objects enable row level security;
+    grant usage on schema storage to authenticated;
+    grant select on storage.objects to authenticated;
     create function auth.uid() returns uuid language sql stable as $$
       select (nullif(current_setting('request.jwt.claims', true), '')::jsonb->>'sub')::uuid
     $$;
@@ -118,6 +128,12 @@ try {
   await db.exec("set koko.test_fixture = 'ephemeral-pglite'")
   await db.exec(await readFile(fixture, 'utf8'))
   await db.exec(await readFile(new URL('../following_event_edits.sql', import.meta.url), 'utf8'))
+  const { rows: [beforePhotoPolicy] } = await db.query(`
+    select exists (select 1 from pg_policies where policyname='koko_photos_server_only') as installed
+  `)
+  assert.equal(beforePhotoPolicy.installed, false, 'Dormant installation does not create a managed Storage policy')
+  await db.exec(await readFile(new URL('../../activation/private_photo_storage_policy.sql', import.meta.url), 'utf8'))
+  await db.exec(await readFile(new URL('../private_photo_access.sql', import.meta.url), 'utf8'))
   const { rows: [remaining] } = await db.query(`
     select (
       (select count(*) from public.families where name like 'DB-FIXTURE-171-%') +

@@ -1,5 +1,7 @@
 'use client'
 
+import { Photo, PhotoEditor } from '@/components/photos/Photo'
+
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { useTheme } from 'next-themes'
 import {
@@ -70,8 +72,13 @@ function Tile({ icon: Icon, color }: { icon: LucideIcon; color: string }) {
   return <span className={styles.tile} style={{ background: color }}><Icon size={19} aria-hidden="true" /></span>
 }
 
-function Avatar({ name, small = false }: { name: string; small?: boolean }) {
-  return <span className={`${styles.avatar} ${small ? styles.avatarSmall : ''}`} aria-hidden="true">{Array.from(name)[0]?.toUpperCase() ?? '?'}</span>
+function Avatar({ name, id, small = false }: { name: string; id?: string; small?: boolean }) {
+  const initial = Array.from(name)[0]?.toUpperCase() ?? '?'
+  return (
+    <span className={`${styles.avatar} overflow-hidden ${small ? styles.avatarSmall : ''}`} aria-hidden="true">
+      {id ? <Photo tab="settings" kind="profile" id={id} account={!small}>{initial}</Photo> : initial}
+    </span>
+  )
 }
 
 function GroupTitle({ children, id }: { children: ReactNode; id?: string }) {
@@ -470,7 +477,7 @@ export function SettingsTab({ onFamilyJoined, preferences, updatePreferences, us
             <>
               <div className={styles.card}>
                 <button type="button" data-settings-target="account" onClick={() => navigate('account')} className={`${styles.row} ${styles.profile}`} aria-label={`계정, ${profileName}`}>
-                  <Avatar name={profileName} />
+                  <Avatar name={profileName} id={user?.id} />
                   <span className={styles.label}>
                     <span className={`${styles.name} block truncate`}>{profileName}</span>
                     {user?.email && <span className={`${styles.value} block truncate text-sm`}>{user.email}</span>}
@@ -511,6 +518,7 @@ export function SettingsTab({ onFamilyJoined, preferences, updatePreferences, us
 
           {view === 'account' && (
             <>
+              {user && <PhotoEditor tab="settings" kind="profile" id={user.id} fallback={Array.from(profileName)[0]?.toUpperCase()} />}
               <GroupTitle>내 정보</GroupTitle>
               <div className={styles.card}>
                 {myDisplayName !== null && (editingName ? (
@@ -586,7 +594,7 @@ export function SettingsTab({ onFamilyJoined, preferences, updatePreferences, us
                         const name = member.display_name.trim() || '이름 없음'
                         return (
                           <li key={member.id} className={styles.row}>
-                            <Avatar name={name} small />
+                            <Avatar name={name} id={member.user_id} small />
                             <span className={`${styles.label} truncate`}>{name}</span>
                             {member.user_id === user?.id && <span className={styles.value}>나</span>}
                           </li>
