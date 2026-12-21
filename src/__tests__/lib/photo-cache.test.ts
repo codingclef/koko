@@ -46,3 +46,25 @@ it('로그아웃 정리는 저장된 사진을 모두 지운다', async () => {
   await clearPhotoCache()
   expect(await readCachedPhoto(mine)).toBeNull()
 })
+
+it('브라우저가 유휴 연결을 닫아도(onclose) 이후 삭제와 정리가 정상 동작한다', async () => {
+  await writeCachedPhoto(mine, { validator, revision: null, shared: false }, jpeg())
+  const originalOpen = indexedDB.open.bind(indexedDB)
+  let openedDb: IDBDatabase | undefined
+  const spy = jest.spyOn(indexedDB, 'open').mockImplementation((...args) => {
+    const req = originalOpen(...args)
+    req.addEventListener('success', () => { openedDb = req.result })
+    return req
+  })
+  try {
+    await clearPhotoCache()
+    await writeCachedPhoto(mine, { validator, revision: null, shared: false }, jpeg())
+    expect(openedDb).toBeDefined()
+    openedDb!.close()
+    openedDb!.onclose?.(new Event('close'))
+    await deleteCachedPhotos([mine])
+    expect(await readCachedPhoto(mine)).toBeNull()
+  } finally {
+    spy.mockRestore()
+  }
+})

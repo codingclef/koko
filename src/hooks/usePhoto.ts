@@ -9,7 +9,7 @@ type Viewer = { family: string; user: string }
 type Known = { validator: string; blob: Blob }
 type Snapshot = { revision: string | null; shared: boolean; validator: string | null; blob: Blob | null }
 type CacheEntry = {
-  key: string; controller: AbortController; hydrated: Promise<Known | null>; pending: Promise<Snapshot>
+  key: string; relatedKeys: string[]; controller: AbortController; hydrated: Promise<Known | null>; pending: Promise<Snapshot>
   settled: boolean; refs: number; timer?: number
   lease: ReturnType<typeof createPhotoReadLease>; drops: Set<() => void>
 }
@@ -96,7 +96,10 @@ function renew(scope: PhotoReadScope, url: string, entry: CacheEntry, validator:
       const currentValidator = response.headers.get('x-photo-validator')
       if (response.status !== 204 || !currentValidator || currentValidator !== validator) {
         closeEntry(entry)
-        if (response.status === 404) void deleteCachedPhotos([entry.key])
+        if (response.status === 404 || (response.status === 204 && !currentValidator)) {
+          entry.relatedKeys.forEach(forget)
+          void deleteCachedPhotos(entry.relatedKeys)
+        }
         // Retry only on positive, scoped metadata for a new revision; a denied/missing
         // or unknown read stays blank until normal focus, realtime or manual retry.
         if (response.status === 204 && currentValidator && scope.cache.get(url) === entry)
@@ -110,7 +113,7 @@ function renew(scope: PhotoReadScope, url: string, entry: CacheEntry, validator:
   }, Math.max(0, previousStart + PHOTO_RECHECK_MS - performance.now()))
 }
 
-function createEntry(scope: PhotoReadScope, url: string, key: string) {
+function createEntry(scope: PhotoReadScope, url: string, key: string, relatedKeys: string[]) {
   const controller = new AbortController()
   const startedAt = performance.now()
   const lease = createPhotoReadLease(() => performance.now(),
@@ -125,7 +128,6 @@ function createEntry(scope: PhotoReadScope, url: string, key: string) {
     show(key, { validator: cached.validator, blob, revision: cached.revision, shared: cached.shared })
     return { validator: cached.validator, blob }
   })).catch(() => null)
-  if (visible) lease.acceptStartedAt(startedAt)
   const pending = hydrated.then(known => read(scope, url, controller.signal, known)).then(snapshot => {
     entry.settled = true
     if (controller.signal.aborted) return snapshot
@@ -137,8 +139,8 @@ function createEntry(scope: PhotoReadScope, url: string, key: string) {
         void writeCachedPhoto(key, { validator, revision, shared }, blob)
       if (lease.acceptStartedAt(startedAt)) renew(scope, url, entry, validator, startedAt)
     } else {
-      forget(key)
-      void deleteCachedPhotos([key])
+      relatedKeys.forEach(forget)
+      void deleteCachedPhotos(relatedKeys)
     }
     return snapshot
   }, error => {
@@ -147,7 +149,8 @@ function createEntry(scope: PhotoReadScope, url: string, key: string) {
     if (!controller.signal.aborted) forget(key)
     throw error
   })
-  const entry: CacheEntry = { key, controller, hydrated, pending, settled: false, refs: 0, lease, drops: new Set() }
+  const entry: CacheEntry = { key, relatedKeys, controller, hydrated, pending, settled: false, refs: 0, lease, drops: new Set() }
+  if (visible) lease.acceptStartedAt(startedAt)
   pending.catch(() => {})
   return entry
 }
@@ -167,7 +170,8 @@ export function usePhoto({ tab, kind, id }: PhotoTarget, editor = false) {
     if (!scope || document.hidden || navigator.onLine === false) return
     let entry = scope.cache.get(url)
     if (!entry) {
-      entry = createEntry(scope, url, key)
+      const relatedKeys = [true, false].map(edit => photoCacheKey(scope.user, scope.family, kind, id, edit))
+      entry = createEntry(scope, url, key, relatedKeys)
       scope.cache.set(url, entry)
     }
     const used = entry
@@ -195,7 +199,7 @@ export function usePhoto({ tab, kind, id }: PhotoTarget, editor = false) {
         if (scope.cache.get(url) === used) scope.cache.delete(url)
       }
     }
-  }, [scope, url, key])
+  }, [scope, url, key, kind, id])
   const live = state && state.scope === scope && state.key === key && !state.entry.controller.signal.aborted ? state : undefined
   const photo = scope && !document.hidden && navigator.onLine !== false ? shown.get(key) : undefined
   let view: { src?: string; revision?: string | null; shared?: boolean; error?: boolean } = {}

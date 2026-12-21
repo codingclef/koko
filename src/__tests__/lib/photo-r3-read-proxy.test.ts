@@ -59,6 +59,12 @@ it('재사용 경로에서도 최종 권한 확인이 실패하면 비공개 404
 
   const moved = binding({ getPrivateBucketEnrollment: jest.fn().mockResolvedValueOnce(enrollment).mockResolvedValueOnce(subject) })
   expect((await serveR3PhotoRead(request('GET', known), moved, async () => actor)).status).toBe(404)
+
+  const missingProof = binding({ inspectPhoto: jest.fn(async () => null) })
+  expect((await serveR3PhotoRead(request('GET', known), missingProof, async () => actor)).status).toBe(404)
+
+  const badMime = binding({ inspectPhoto: jest.fn(async () => ({ mime: 'image/png', byteCount: 100 })) })
+  expect((await serveR3PhotoRead(request('GET', known), badMime, async () => actor)).status).toBe(404)
 })
 
 it('HEAD 재확인은 사진 바이트를 다시 읽지 않는다', async () => {

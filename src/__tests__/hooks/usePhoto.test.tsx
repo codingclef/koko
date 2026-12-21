@@ -108,3 +108,39 @@ it('탭을 다시 열 때 이미 표시한 사진을 기다림 없이 다시 그
   await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
   act(() => closePhotoScope(second))
 })
+
+it('HEAD 재확인에서 삭제(빈 204)를 받으면 화면과 editor/viewer 캐시를 모두 지운다', async () => {
+  jest.useFakeTimers()
+  const editorKey = photoCacheKey(user, family, 'cover', id, true)
+  await writeCachedPhoto(editorKey, { validator, revision: 'rev-1', shared: false }, jpeg())
+  try {
+    fetchMock
+      .mockResolvedValueOnce(mockResponse(204, { 'x-photo-validator': validator }))
+      .mockResolvedValueOnce(mockResponse(204))
+    const current = scope()
+    render(<Photos.Provider value={current}><Cover /></Photos.Provider>)
+    await waitFor(() => expect(src()).toMatch(/^blob:photo-/))
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
+
+    await act(async () => { jest.advanceTimersByTime(45_000) })
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
+    expect(fetchMock.mock.calls[1][1].method).toBe('HEAD')
+    await waitFor(() => expect(src()).toBe(''))
+    await waitFor(async () => expect(await readCachedPhoto(key)).toBeNull())
+    await waitFor(async () => expect(await readCachedPhoto(editorKey)).toBeNull())
+  } finally {
+    jest.useRealTimers()
+  }
+})
+
+it('오프라인 상태에서는 scope.visible이 true여도 저장된 사진을 그리지 않는다', async () => {
+  const onlineSpy = jest.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+  try {
+    render(<Photos.Provider value={scope()}><Cover /></Photos.Provider>)
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)) })
+    expect(src()).toBe('')
+    expect(fetchMock).not.toHaveBeenCalled()
+  } finally {
+    onlineSpy.mockRestore()
+  }
+})

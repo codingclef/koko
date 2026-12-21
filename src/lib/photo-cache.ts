@@ -23,19 +23,23 @@ export function photoCachePrefix(user: string, family: string) {
 
 function open() {
   if (typeof indexedDB === 'undefined') return Promise.reject(new Error('Unavailable'))
-  opening ??= new Promise<IDBDatabase>((resolve, reject) => {
+  if (opening) return opening
+  const promise = new Promise<IDBDatabase>((resolve, reject) => {
     const request = indexedDB.open(DB_NAME, 1)
     request.onupgradeneeded = () => { request.result.createObjectStore(STORE) }
     request.onsuccess = () => {
       const db = request.result
-      // Let logout delete the database even while another tab is open.
-      db.onversionchange = () => { db.close(); opening = undefined }
+      const reset = () => { if (opening === promise) opening = undefined }
+      // Let logout delete the database across tabs, and recover if WebKit closes an idle handle.
+      db.onversionchange = () => { db.close(); reset() }
+      db.onclose = reset
       resolve(db)
     }
     request.onerror = () => reject(request.error)
     request.onblocked = () => reject(new Error('Blocked'))
-  }).catch((error) => { opening = undefined; throw error })
-  return opening
+  }).catch((error) => { if (opening === promise) opening = undefined; throw error })
+  opening = promise
+  return promise
 }
 
 async function run<T>(mode: IDBTransactionMode, work: (store: IDBObjectStore) => IDBRequest<T> | void) {

@@ -39,7 +39,11 @@ export function PhotoScope({ user, family, tab, children }: Props) {
       removeVisibleBlobs()
       setVisible(false)
     }
-    const resume = () => { setVisible(!document.hidden && navigator.onLine !== false); reload() }
+    const resume = () => {
+      if (document.hidden || navigator.onLine === false) { hide(); return }
+      setVisible(true)
+      reload()
+    }
     const change = () => document.hidden ? hide() : resume()
     window.addEventListener('pagehide', hide)
     window.addEventListener('pageshow', resume)
