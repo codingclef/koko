@@ -8,6 +8,8 @@ jest.mock('@/lib/supabase', () => ({
   supabase: { auth: { getSession: () => mockSession(), signOut: (arg: unknown) => mockSignOut(arg) } },
 }))
 jest.mock('@/lib/device-push-privacy', () => ({ pauseDevicePush: () => mockPause() }))
+const mockClearPhotos = jest.fn()
+jest.mock('@/lib/photo-cache', () => ({ clearPhotoCache: () => mockClearPhotos() }))
 
 const account = { data: { session: { user: { id: 'fixture-user' }, access_token: 'fixture-token' } }, error: null }
 const noSession = { data: { session: null }, error: null }
@@ -20,6 +22,7 @@ beforeEach(() => {
   mockSession.mockResolvedValue(noSession)
   mockSignOut.mockResolvedValue({ error: null })
   mockPause.mockResolvedValue(undefined)
+  mockClearPhotos.mockResolvedValue(undefined)
   Object.defineProperty(globalThis, 'fetch', { value: fetchStub, configurable: true })
 })
 
@@ -27,6 +30,14 @@ it('현재 세션만 종료하고 로컬 세션 부재를 확인한다', async (
   await finishDeviceLogout()
   expect(mockSignOut).toHaveBeenCalledWith({ scope: 'local' })
   expect(mockSession).toHaveBeenCalledTimes(1)
+  expect(mockClearPhotos.mock.invocationCallOrder[0]).toBeLessThan(mockSignOut.mock.invocationCallOrder[0])
+})
+
+it('기기에 저장된 사진을 지우지 못하면 로그아웃을 완료하지 않는다', async () => {
+  mockClearPhotos.mockRejectedValueOnce(new Error('Photo cache clear timed out'))
+  await expect(finishDeviceLogout()).rejects.toThrow('Photo cache clear timed out')
+  expect(mockSignOut).not.toHaveBeenCalled()
+  await expect(finishDeviceLogout()).resolves.toBeUndefined()
 })
 
 it('선택적 브라우저 정리가 영구 실패해도 구독이 없으면 로그아웃한다', async () => {

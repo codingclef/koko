@@ -1,6 +1,6 @@
 {
   "name": "koko",
-  "version": "0.11.1",
+  "version": "0.11.2",
   "private": true,
   "scripts": {
     "assets:logo": "node scripts/generate-icons.mjs",
@@ -38,6 +38,7 @@
     "@types/web-push": "^3.6.4",
     "eslint": "^9",
     "eslint-config-next": "16.3.7",
+    "fake-indexeddb": "^6.2.9",
     "jest": "^30.3.0",
     "jest-environment-jsdom": "^30.3.0",
     "tailwindcss": "^4",
