@@ -46,6 +46,16 @@ const defaultProps = {
   onDelete: jest.fn().mockRejectedValue(new Error('delete failed')),
 }
 
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (error: Error) => void
+  const promise = new Promise<T>((onResolve, onReject) => {
+    resolve = onResolve
+    reject = onReject
+  })
+  return { promise, resolve, reject }
+}
+
 describe('EventDetailSheet', () => {
   beforeEach(() => {
     jest.clearAllMocks()
@@ -53,7 +63,7 @@ describe('EventDetailSheet', () => {
   })
 
   it('알람만 재조회하고 중복 클릭을 막으며 재실패 후에도 복구한다', async () => {
-    const retry = Promise.withResolvers<never>()
+    const retry = deferred<never>()
     getReminders
       .mockRejectedValueOnce(new Error('offline'))
       .mockReturnValueOnce(retry.promise)
@@ -91,7 +101,7 @@ describe('EventDetailSheet', () => {
   })
 
   it('새 일정이 0건이면 기존 알람을 숨기고 이전 일정의 늦은 오류도 무시한다', async () => {
-    const pending = Promise.withResolvers<never>()
+    const pending = deferred<never>()
     getReminders
       .mockResolvedValueOnce([{ id: 'old', remind_minutes_before: 30 }])
       .mockReturnValueOnce(pending.promise)
@@ -109,7 +119,7 @@ describe('EventDetailSheet', () => {
   })
 
   it('일정을 바꾸면 이전 오류를 지우고 늦게 도착한 재조회 결과를 무시한다', async () => {
-    const retry = Promise.withResolvers<unknown>()
+    const retry = deferred<unknown>()
     getReminders
       .mockRejectedValueOnce(new Error('offline'))
       .mockReturnValueOnce(retry.promise)
