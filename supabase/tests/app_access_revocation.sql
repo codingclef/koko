@@ -87,10 +87,7 @@ begin
       format('select public.update_reminder_group_with_members_authorized(%L,%L,%L,%L,array[]::uuid[])', v_user, v_group.id, 'denied', '#3b82f6'),
       format('select public.create_reminder_list_authorized(%L,%L,%L,%L,null)', v_user, v_family, 'denied', 'strikethrough'),
       format('select public.update_reminder_list_group_authorized(%L,%L,null)', v_user, v_list.id),
-      format('select public.add_reminder_item_authorized(%L,%L,%L,null)', v_user, v_list.id, 'denied'),
-      format('select public.create_shopping_list_authorized(%L,%L,%L,%L,null)', v_user, v_family, 'denied', 'strikethrough'),
-      format('select public.update_shopping_list_group_authorized(%L,%L,null)', v_user, v_list.id),
-      format('select public.add_shopping_item_authorized(%L,%L,%L,null)', v_user, v_list.id, 'denied')
+      format('select public.add_reminder_item_authorized(%L,%L,%L,null)', v_user, v_list.id, 'denied')
     ]) loop
       begin
         execute v_call;
@@ -112,12 +109,6 @@ begin
     delete from public.reminder_items where id = v_item.id;
     get diagnostics v_count = row_count;
     if v_count <> 0 then raise exception 'revoked item deletion allowed: %', v_state; end if;
-    update public.shopping_items set name = 'denied' where id = v_item.id;
-    get diagnostics v_count = row_count;
-    if v_count <> 0 then raise exception 'revoked legacy item update allowed: %', v_state; end if;
-    delete from public.shopping_items where id = v_item.id;
-    get diagnostics v_count = row_count;
-    if v_count <> 0 then raise exception 'revoked legacy item deletion allowed: %', v_state; end if;
     reset role;
 
     if v_state = 'allowlist-removed' then

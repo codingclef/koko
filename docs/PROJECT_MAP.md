@@ -273,9 +273,9 @@ Current behavior:
 ### Reminder Domain
 
 - `reminder_lists`
-  - 가족 소속 리마인더 목록 (전환 기간 동안 `shopping_lists` 호환 뷰 유지)
+  - 가족 소속 리마인더 목록
 - `reminder_items`
-  - 목록 내 아이템 (전환 기간 동안 `shopping_items` 호환 뷰 유지)
+  - 목록 내 아이템
 
 ### Push Domain
 

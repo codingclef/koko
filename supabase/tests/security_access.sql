@@ -21,10 +21,13 @@ begin
 
   if has_table_privilege('authenticated', 'public.families', 'INSERT')
      or has_table_privilege('authenticated', 'public.reminder_items', 'INSERT')
-     or has_table_privilege('authenticated', 'public.reminder_lists', 'INSERT')
-     or has_table_privilege('authenticated', 'public.shopping_items', 'INSERT')
-     or has_table_privilege('authenticated', 'public.shopping_lists', 'INSERT') then
+     or has_table_privilege('authenticated', 'public.reminder_lists', 'INSERT') then
     raise exception 'direct creation still bypasses an authorized RPC';
+  end if;
+
+  if to_regclass('public.shopping_lists') is not null
+     or to_regclass('public.shopping_items') is not null then
+    raise exception 'legacy shopping_* compatibility views still exist after cleanup';
   end if;
 
   if exists (
