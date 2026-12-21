@@ -117,6 +117,8 @@ Current behavior:
 
 ### Calendar
 
+[일반 일정 저장과 알람](feature-map/calendar-event-save.md)에서 생성·수정 경로와 저장 실패·재조회 실패의 구분을 확인한다.
+
 - Tab container: `src/components/tabs/CalendarTab.tsx`
 - Data layer: `src/lib/calendar.ts`
 - Calendar hook: `src/hooks/useCalendars.ts`

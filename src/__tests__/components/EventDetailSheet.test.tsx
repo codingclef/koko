@@ -7,7 +7,8 @@ jest.mock('@/lib/calendar', () => ({
   REMINDER_OPTIONS: [],
 }))
 
-const { getRecurrenceRule } = jest.requireMock('@/lib/calendar') as {
+const { getRecurrenceRule, getReminders } = jest.requireMock('@/lib/calendar') as {
+  getReminders: jest.Mock
   getRecurrenceRule: jest.Mock
 }
 
@@ -45,10 +46,92 @@ const defaultProps = {
   onDelete: jest.fn().mockRejectedValue(new Error('delete failed')),
 }
 
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (error: Error) => void
+  const promise = new Promise<T>((onResolve, onReject) => {
+    resolve = onResolve
+    reject = onReject
+  })
+  return { promise, resolve, reject }
+}
+
 describe('EventDetailSheet', () => {
   beforeEach(() => {
     jest.clearAllMocks()
     getRecurrenceRule.mockResolvedValue(null)
+  })
+
+  it('알람만 재조회하고 중복 클릭을 막으며 재실패 후에도 복구한다', async () => {
+    const retry = deferred<never>()
+    getReminders
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockReturnValueOnce(retry.promise)
+      .mockResolvedValueOnce([{ id: 'alarm', remind_minutes_before: 30 }])
+
+    render(<EventDetailSheet {...defaultProps} event={{ ...defaultProps.event, series_id: 'series-1' }} />)
+    expect(screen.queryByText('다시 시도')).not.toBeInTheDocument()
+    expect(await screen.findByText('알람을 불러오지 못했어요.')).toBeInTheDocument()
+    const button = screen.getByRole('button', { name: '다시 시도' })
+    fireEvent.click(button)
+    expect(button).toBeDisabled()
+    fireEvent.click(button)
+    expect(getReminders).toHaveBeenCalledTimes(2)
+
+    await act(async () => retry.reject(new Error('offline')))
+    expect(button).toBeEnabled()
+    fireEvent.click(button)
+    expect(await screen.findByText('30분 전')).toBeInTheDocument()
+    expect(screen.queryByText('알람을 불러오지 못했어요.')).not.toBeInTheDocument()
+    expect(getReminders.mock.calls).toEqual([['evt-1'], ['evt-1'], ['evt-1']])
+    expect(getRecurrenceRule).toHaveBeenCalledTimes(1)
+    expect(defaultProps.onEdit).not.toHaveBeenCalled()
+    expect(defaultProps.onDelete).not.toHaveBeenCalled()
+    expect(defaultProps.onClose).not.toHaveBeenCalled()
+  })
+
+  it('재조회 결과가 0건이면 오류와 알람 영역을 숨긴다', async () => {
+    getReminders.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce([])
+    const { container } = render(<EventDetailSheet {...defaultProps} />)
+    const button = await screen.findByText('다시 시도')
+    await act(async () => { fireEvent.click(button) })
+    expect(screen.queryByText('다시 시도')).not.toBeInTheDocument()
+    expect(screen.queryByText('알람을 불러오지 못했어요.')).not.toBeInTheDocument()
+    expect(container.querySelector('.lucide-bell')).toBeNull()
+  })
+
+  it('새 일정이 0건이면 기존 알람을 숨기고 이전 일정의 늦은 오류도 무시한다', async () => {
+    const pending = deferred<never>()
+    getReminders
+      .mockResolvedValueOnce([{ id: 'old', remind_minutes_before: 30 }])
+      .mockReturnValueOnce(pending.promise)
+      .mockResolvedValueOnce([])
+    const { rerender } = render(<EventDetailSheet {...defaultProps} />)
+    expect(await screen.findByText('30분 전')).toBeInTheDocument()
+    rerender(<EventDetailSheet {...defaultProps} event={{ ...defaultProps.event, id: 'evt-2' }} />)
+    expect(screen.queryByText('30분 전')).not.toBeInTheDocument()
+    await act(async () => {
+      rerender(<EventDetailSheet {...defaultProps} event={{ ...defaultProps.event, id: 'evt-3' }} />)
+    })
+    await act(async () => pending.reject(new Error('offline')))
+    expect(screen.queryByText('다시 시도')).not.toBeInTheDocument()
+    expect(screen.queryByText('30분 전')).not.toBeInTheDocument()
+  })
+
+  it('일정을 바꾸면 이전 오류를 지우고 늦게 도착한 재조회 결과를 무시한다', async () => {
+    const retry = deferred<unknown>()
+    getReminders
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockReturnValueOnce(retry.promise)
+      .mockResolvedValueOnce([{ id: 'new', remind_minutes_before: 10 }])
+    const { rerender } = render(<EventDetailSheet {...defaultProps} />)
+    fireEvent.click(await screen.findByText('다시 시도'))
+    rerender(<EventDetailSheet {...defaultProps} event={{ ...defaultProps.event, id: 'evt-2' }} />)
+    expect(screen.queryByText('다시 시도')).not.toBeInTheDocument()
+    expect(await screen.findByText('10분 전')).toBeInTheDocument()
+    await act(async () => retry.resolve([{ id: 'old', remind_minutes_before: 30 }]))
+    expect(screen.getByText('10분 전')).toBeInTheDocument()
+    expect(screen.queryByText('30분 전')).not.toBeInTheDocument()
   })
 
   it('삭제 실패 시 에러 메시지를 표시하고 닫지 않는다', async () => {
