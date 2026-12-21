@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { Bell, Pencil, Trash2, X, Calendar as CalendarIcon, Clock, RefreshCw } from 'lucide-react'
+import { useAsyncData } from '@/hooks/useAsyncData'
 import { getRecurrenceRule, getReminders, type Calendar, type CalendarEvent, type EventReminder } from '@/lib/calendar'
 import { formatReminderOffset } from '@/lib/event-reminder-options'
 import { getReminderTriggerAt, REMINDER_DATE_FORMAT } from '@/lib/reminders'
@@ -28,17 +29,12 @@ interface Props {
 }
 
 export function EventDetailSheet({ event, calendars, onClose, onEdit, onDelete }: Props) {
-  const [reminders, setReminders] = useState<EventReminder[]>([])
   const [recurrenceRule, setRecurrenceRule] = useState<RecurrenceRule | null>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [deleteError, setDeleteError] = useState<string | null>(null)
 
   const cal = event.calendar_id ? calendars.find((c) => c.id === event.calendar_id) : null
-
-  useEffect(() => {
-    getReminders(event.id).then(setReminders).catch(() => {})
-  }, [event.id])
 
   useEffect(() => {
     if (!event.series_id) {
@@ -145,26 +141,7 @@ export function EventDetailSheet({ event, calendars, onClose, onEdit, onDelete }
           )}
 
           {/* 알림 */}
-          {reminders.length > 0 && (
-            <div className="flex items-start gap-3">
-              <Bell size={16} className="text-stone-400 mt-0.5 shrink-0" />
-              <div className="flex flex-wrap gap-1.5">
-                {reminders.map((r) => (
-                  <span
-                    key={r.id}
-                    className="text-xs bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300 px-2 py-1 rounded-full"
-                  >
-                    {formatReminderOffset(r.remind_minutes_before)}
-                    {(event.is_all_day || r.remind_minutes_before < 0) && (
-                      <span className="ml-1">
-                        · {REMINDER_DATE_FORMAT.format(new Date(getReminderTriggerAt(event.start_at, event.is_all_day, r.remind_minutes_before)))}
-                      </span>
-                    )}
-                  </span>
-                ))}
-              </div>
-            </div>
-          )}
+          <EventReminders key={event.id} event={event} />
         </div>
 
         {/* 삭제 버튼 */}
@@ -198,6 +175,53 @@ export function EventDetailSheet({ event, calendars, onClose, onEdit, onDelete }
             </button>
           )}
         </div>
+      </div>
+    </div>
+  )
+}
+
+function EventReminders({ event }: { event: CalendarEvent }) {
+  const { value: reminders, error, loading, reload } = useAsyncData<EventReminder[]>({
+    enabled: true,
+    initialValue: [],
+    load: () => getReminders(event.id),
+  })
+
+  if (error) {
+    return (
+      <div className="flex items-center justify-between gap-2 rounded-xl bg-[#fff7ed] py-1 pl-3 pr-2 text-sm text-[#9a3412] dark:bg-orange-950 dark:text-orange-100">
+        <span role="alert">알람을 불러오지 못했어요.</span>
+        <button
+          type="button"
+          onClick={reload}
+          disabled={loading}
+          className="min-h-11 shrink-0 px-2 font-bold text-[#c2410c] disabled:opacity-60 dark:text-orange-300"
+        >
+          다시 시도
+        </button>
+      </div>
+    )
+  }
+
+  if (!reminders.length) return null
+
+  return (
+    <div className="flex items-start gap-3">
+      <Bell size={16} className="text-stone-400 mt-0.5 shrink-0" />
+      <div className="flex flex-wrap gap-1.5">
+        {reminders.map((r) => (
+          <span
+            key={r.id}
+            className="text-xs bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300 px-2 py-1 rounded-full"
+          >
+            {formatReminderOffset(r.remind_minutes_before)}
+            {(event.is_all_day || r.remind_minutes_before < 0) && (
+              <span className="ml-1">
+                · {REMINDER_DATE_FORMAT.format(new Date(getReminderTriggerAt(event.start_at, event.is_all_day, r.remind_minutes_before)))}
+              </span>
+            )}
+          </span>
+        ))}
       </div>
     </div>
   )

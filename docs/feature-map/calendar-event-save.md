@@ -11,6 +11,7 @@ sources:
   - supabase/migrations/20260418000000_event_label_color.sql
   - supabase/migrations/20261116000000_calendar_alarm_offsets.sql
 tests:
+  - src/__tests__/components/EventDetailSheet.test.tsx
   - src/__tests__/components/CalendarTab.test.tsx
   - src/__tests__/components/EventFormModal.test.tsx
   - src/__tests__/api/events/post.test.ts
@@ -44,6 +45,7 @@ tests:
 | ID | 조작 | 확인할 결과와 근거 |
 |---|---|---|
 | create | 알람 하나를 지정해 생성한 뒤 다시 연다. | 같은 ID가 한 번 표시되고 알람이 남는다. POST와 CalendarTab 검사 후 재열기는 별도 확인한다. |
+| read-alarm | 일정 상세에서 알람 조회를 실패시킨 뒤 다시 시도한다. | 오류와 재시도 버튼을 표시하고 알람만 다시 읽는다. 성공하면 저장된 알람을 표시하고 0건이면 영역을 숨긴다. EventDetailSheet 검사 참조. |
 | edit | 제목만 바꾸고 다시 연다. | 알람 필드 생략과 기존 알람 유지를 각각 확인한다. EventFormModal과 PATCH 검사 참조. |
 | clear-alarm | 마지막 알람을 명시적으로 제거한 뒤 다시 연다. | 빈 배열 전달 후 알람이 없어야 한다. 미변경 요청과 구분한다. |
 | move | 다른 날짜로 옮기고 별도 시도에서 PATCH를 실패시킨다. | 성공하면 이동한 날짜, 실패하면 원래 날짜로 표시된다. CalendarTab 이동 검사 참조. |
