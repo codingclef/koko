@@ -3,10 +3,10 @@ do $$
 begin
   if exists (
     select 1 from pg_policies
-    where schemaname = 'public' and tablename = 'shopping_items'
+    where schemaname = 'public' and tablename = 'reminder_items'
       and policyname = 'authenticated users can manage shopping items'
   ) then
-    raise exception 'shopping_items has a family-wide bypass policy';
+    raise exception 'reminder_items has a family-wide bypass policy';
   end if;
 
   if has_column_privilege('authenticated', 'public.family_members', 'family_id', 'UPDATE')
@@ -20,6 +20,8 @@ begin
   end if;
 
   if has_table_privilege('authenticated', 'public.families', 'INSERT')
+     or has_table_privilege('authenticated', 'public.reminder_items', 'INSERT')
+     or has_table_privilege('authenticated', 'public.reminder_lists', 'INSERT')
      or has_table_privilege('authenticated', 'public.shopping_items', 'INSERT')
      or has_table_privilege('authenticated', 'public.shopping_lists', 'INSERT') then
     raise exception 'direct creation still bypasses an authorized RPC';

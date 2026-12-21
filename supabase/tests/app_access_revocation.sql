@@ -8,8 +8,8 @@ declare
   v_subscription uuid;
   v_calendar public.calendars;
   v_group public.reminder_groups;
-  v_list public.shopping_lists;
-  v_item public.shopping_items;
+  v_list public.reminder_lists;
+  v_item public.reminder_items;
   v_call text;
   v_rule uuid;
   v_series uuid;
@@ -26,11 +26,11 @@ begin
   v_family := public.create_family_with_name(v_user, 'SECURITY-REVOCATION-TEST');
   v_calendar := public.create_calendar_with_members_authorized(v_user, v_family, 'test', '#3b82f6', array[]::uuid[]);
   v_group := public.create_reminder_group_with_members_authorized(v_user, v_family, 'test', '#3b82f6', array[]::uuid[]);
-  v_list := public.create_shopping_list_authorized(v_user, v_family, 'test', 'strikethrough', v_group.id);
-  v_item := public.add_shopping_item_authorized(v_user, v_list.id, 'test', null);
+  v_list := public.create_reminder_list_authorized(v_user, v_family, 'test', 'strikethrough', v_group.id);
+  v_item := public.add_reminder_item_authorized(v_user, v_list.id, 'test', null);
   perform public.update_calendar_with_members_authorized(v_user, v_calendar.id, 'updated', '#3b82f6', array[]::uuid[]);
   perform public.update_reminder_group_with_members_authorized(v_user, v_group.id, 'updated', '#3b82f6', array[]::uuid[]);
-  perform public.update_shopping_list_group_authorized(v_user, v_list.id, null);
+  perform public.update_reminder_list_group_authorized(v_user, v_list.id, null);
   insert into public.recurrence_rules (freq) values ('weekly') returning id into v_rule;
   insert into public.recurrence_series (family_id, calendar_id, title, rule_id, created_by)
   values (v_family, v_calendar.id, 'test', v_rule, v_user) returning id into v_series;
@@ -85,6 +85,9 @@ begin
       format('select public.update_calendar_with_members_authorized(%L,%L,%L,%L,array[]::uuid[])', v_user, v_calendar.id, 'denied', '#3b82f6'),
       format('select public.create_reminder_group_with_members_authorized(%L,%L,%L,%L,array[]::uuid[])', v_user, v_family, 'denied', '#3b82f6'),
       format('select public.update_reminder_group_with_members_authorized(%L,%L,%L,%L,array[]::uuid[])', v_user, v_group.id, 'denied', '#3b82f6'),
+      format('select public.create_reminder_list_authorized(%L,%L,%L,%L,null)', v_user, v_family, 'denied', 'strikethrough'),
+      format('select public.update_reminder_list_group_authorized(%L,%L,null)', v_user, v_list.id),
+      format('select public.add_reminder_item_authorized(%L,%L,%L,null)', v_user, v_list.id, 'denied'),
       format('select public.create_shopping_list_authorized(%L,%L,%L,%L,null)', v_user, v_family, 'denied', 'strikethrough'),
       format('select public.update_shopping_list_group_authorized(%L,%L,null)', v_user, v_list.id),
       format('select public.add_shopping_item_authorized(%L,%L,%L,null)', v_user, v_list.id, 'denied')
@@ -103,12 +106,18 @@ begin
     if v_count <> 0 then raise exception 'revoked recurring series read allowed: %', v_state; end if;
     select count(*) into v_count from public.recurrence_rules where id = v_rule;
     if v_count <> 0 then raise exception 'revoked recurrence rule read allowed: %', v_state; end if;
-    update public.shopping_items set name = 'denied' where id = v_item.id;
+    update public.reminder_items set name = 'denied' where id = v_item.id;
     get diagnostics v_count = row_count;
     if v_count <> 0 then raise exception 'revoked item update allowed: %', v_state; end if;
-    delete from public.shopping_items where id = v_item.id;
+    delete from public.reminder_items where id = v_item.id;
     get diagnostics v_count = row_count;
     if v_count <> 0 then raise exception 'revoked item deletion allowed: %', v_state; end if;
+    update public.shopping_items set name = 'denied' where id = v_item.id;
+    get diagnostics v_count = row_count;
+    if v_count <> 0 then raise exception 'revoked legacy item update allowed: %', v_state; end if;
+    delete from public.shopping_items where id = v_item.id;
+    get diagnostics v_count = row_count;
+    if v_count <> 0 then raise exception 'revoked legacy item deletion allowed: %', v_state; end if;
     reset role;
 
     if v_state = 'allowlist-removed' then
@@ -123,7 +132,7 @@ begin
 
   foreach v_table in array array[
     'families', 'family_members', 'calendars', 'calendar_members', 'events',
-    'event_reminders', 'event_votes', 'memos', 'shopping_lists', 'shopping_items',
+    'event_reminders', 'event_votes', 'memos', 'reminder_lists', 'reminder_items',
     'reminder_groups', 'reminder_group_members', 'user_preferences',
     'user_calendar_preferences', 'push_subscriptions'
   ] loop
