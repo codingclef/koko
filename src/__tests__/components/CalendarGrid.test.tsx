@@ -462,6 +462,23 @@ describe('getSingleEventDisplayBudget', () => {
     })).toEqual({ visibleCount: 3, showOverflow: true })
   })
 
+  it.each([0, 1, 2, 3, 4, 5])('작은 셀의 실제 일정 %i개를 안전하게 표시한다', (singleEventCount) => {
+    expect(getSingleEventDisplayBudget({
+      ...base,
+      rowHeight: 80,
+      singleEventCount,
+    })).toEqual({ visibleCount: Math.min(3, singleEventCount), showOverflow: singleEventCount > 3 })
+  })
+
+  it('앞 열의 멀티데이 때문에 생긴 빈 lane은 표시된 일정에 포함하지 않는다', () => {
+    expect(getSingleEventDisplayBudget({
+      ...base,
+      rowHeight: 80,
+      laneAreaHeight: 36,
+      singleEventCount: 4,
+    })).toEqual({ visibleCount: 3, showOverflow: true })
+  })
+
   it('셀 높이가 충분하면 고정 상한 없이 들어가는 만큼 표시한다', () => {
     expect(getSingleEventDisplayBudget({
       ...base,
@@ -502,12 +519,12 @@ describe('getSingleEventDisplayBudget', () => {
     })).toEqual({ visibleCount: 4, showOverflow: false })
   })
 
-  it('행 높이가 임계값보다 낮으면 일정 4개를 2개와 +2로 표시한다', () => {
+  it('행 높이가 임계값보다 낮으면 일정 4개를 3개와 +1로 표시한다', () => {
     expect(getSingleEventDisplayBudget({
       ...base,
       rowHeight: 102,
       singleEventCount: 4,
-    })).toEqual({ visibleCount: 2, showOverflow: true })
+    })).toEqual({ visibleCount: 3, showOverflow: true })
   })
 
   it('6주 월처럼 낮은 셀에서는 표시 개수를 줄여 overflow 줄까지 포함해 맞춘다', () => {
@@ -515,7 +532,7 @@ describe('getSingleEventDisplayBudget', () => {
       ...base,
       rowHeight: 96,
       singleEventCount: 5,
-    })).toEqual({ visibleCount: 2, showOverflow: true })
+    })).toEqual({ visibleCount: 3, showOverflow: true })
   })
 
   it('하단 내비게이션 여백을 회수한 6주 셀에서는 일정 3개를 모두 표시한다', () => {
@@ -526,15 +543,16 @@ describe('getSingleEventDisplayBudget', () => {
     })).toEqual({ visibleCount: 3, showOverflow: false })
   })
 
-  it('단일 일정 영역이 0줄이면 +N도 표시하지 않는다', () => {
+  it('단일 일정 영역이 0줄이어도 실제 공휴일·멀티데이 포함 세 개와 +N을 유지한다', () => {
     expect(getSingleEventDisplayBudget({
       rowHeight: 60,
       dateHeaderHeight: 40,
       laneAreaHeight: 18,
       holidayCount: 1,
+      multiDayCount: 1,
       hasHolidaysAndEvents: true,
       singleEventCount: 3,
-    })).toEqual({ visibleCount: 0, showOverflow: false })
+    })).toEqual({ visibleCount: 1, showOverflow: true })
   })
 
   it('음력, 멀티데이 lane, 공휴일이 있으면 남은 공간 기준으로 더 적게 표시한다', () => {
@@ -543,6 +561,7 @@ describe('getSingleEventDisplayBudget', () => {
       dateHeaderHeight: 40,
       laneAreaHeight: 18,
       holidayCount: 1,
+      multiDayCount: 1,
       hasHolidaysAndEvents: true,
       singleEventCount: 4,
     })).toEqual({ visibleCount: 1, showOverflow: true })
@@ -622,9 +641,9 @@ describe('CalendarGrid', () => {
     expect(screen.getByText('반복 일정')).toHaveAttribute('data-draggable', 'false')
   })
 
-  it('이벤트 pill은 role=button 없이 렌더링된다', () => {
+  it('이벤트 pill과 날짜 버튼은 서로 중첩되지 않는다', () => {
     render(<CalendarGrid {...defaultProps} />)
-    expect(screen.getByText('생일파티')).not.toHaveAttribute('role', 'button')
+    expect(screen.getByRole('button', { name: '생일파티' }).parentElement?.closest('button')).toBeNull()
   })
 
   it('이벤트 pill 클릭 시 onSelectDate가 호출된다 (날짜 셀과 동일 동작)', () => {
@@ -633,12 +652,43 @@ describe('CalendarGrid', () => {
     expect(defaultProps.onSelectDate).toHaveBeenCalledTimes(1)
   })
 
+  it('이벤트 pill은 상세를 열고 날짜 버튼은 날짜 시트를 연다', () => {
+    const onSelectEvent = jest.fn()
+    render(<CalendarGrid {...defaultProps} onSelectEvent={onSelectEvent} />)
+    fireEvent.click(screen.getByRole('button', { name: '생일파티' }))
+    expect(onSelectEvent).toHaveBeenCalledWith(expect.objectContaining({ title: '생일파티' }))
+    expect(defaultProps.onSelectDate).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '2025년 6월 15일' }))
+    expect(defaultProps.onSelectDate).toHaveBeenCalledTimes(1)
+  })
+
+  it('일정 3개는 전부 표시하고 4개째부터 가운데의 +N으로 같은 날짜를 연다', () => {
+    const events = Array.from({ length: 4 }, (_, index) => makeEvent({
+      id: `overflow-${index}`, title: `일정 ${index + 1}`,
+    }))
+    const moreLabel = '2025년 6월 15일 일정 1개 더 보기'
+    const { rerender } = render(<CalendarGrid {...defaultProps} events={events.slice(0, 3)} />)
+    expect(screen.queryByRole('button', { name: /일정 .*개 더 보기/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '일정 3' })).toBeInTheDocument()
+
+    rerender(<CalendarGrid {...defaultProps} events={events} />)
+    const more = screen.getByRole('button', { name: moreLabel })
+    expect(more).toHaveTextContent('+1')
+    expect(more).toHaveClass('w-full', 'text-center', 'text-stone-600', 'dark:text-stone-400')
+    expect(screen.queryByRole('button', { name: '일정 4' })).not.toBeInTheDocument()
+    fireEvent.click(more)
+    expect(defaultProps.onSelectDate).toHaveBeenCalledWith(new Date(2025, 5, 15))
+  })
+
   it('holidays prop이 있으면 해당 날짜에 공휴일 칩이 렌더링된다', () => {
     const holidays: Holiday[] = [
       { date: '2025-06-06', localName: '현충일', countryCode: 'KR' },
     ]
     render(<CalendarGrid {...defaultProps} holidays={holidays} />)
-    expect(screen.getByText('현충일')).toBeInTheDocument()
+    const chip = screen.getByText('현충일')
+    expect(chip).toHaveAttribute('title', '현충일')
+    expect(chip).toHaveClass('overflow-hidden', 'text-clip', 'whitespace-nowrap', 'text-center')
+    expect(chip).not.toHaveClass('truncate')
   })
 
   it('holidays가 없으면 공휴일 칩이 렌더링되지 않는다', () => {
@@ -831,8 +881,8 @@ describe('라벨 색상 우선순위', () => {
     const event = makeEvent({ is_all_day: true, label_color: '#10b981', title: '에메랄드 일정' })
     render(<CalendarGrid {...defaultProps} events={[event]} />)
     const chip = screen.getByText('에메랄드 일정')
-    // #10b981 → toDisplayColor → #30b87c = rgb(48, 184, 124)
-    expect(chip.style.backgroundColor).toBe('rgb(48, 184, 124)')
+    expect(chip.style.backgroundColor).toBe('var(--event-label-fill)')
+    expect(chip.style.getPropertyValue('--event-label-light-fill')).toBe('#3db888')
   })
 
   it('label_color가 null이면 캘린더 색상의 display 색상을 사용한다', () => {
@@ -855,67 +905,126 @@ describe('라벨 색상 우선순위', () => {
     const event = makeEvent({ is_all_day: false, label_color: null, calendar_id: null, title: '폴백 timed' })
     render(<CalendarGrid {...defaultProps} events={[event]} />)
     const chip = screen.getByText('폴백 timed')
-    // timed: color+'26' tint bg + fallback color text (no var() concatenation bug)
+    // timed: fallback tint and theme-aware foreground
     // #94a3b826 → rgba(148, 163, 184, 0.15)
     expect(chip.style.backgroundColor).toBe('rgba(148, 163, 184, 0.15)')
-    expect(chip.style.color).toBe('rgb(148, 163, 184)')
-    expect(chip.className).not.toContain('text-white')
+    expect(chip.style.getPropertyValue('--calendar-label-color')).toBe('#94a3b8')
+    expect(chip).toHaveClass('calendar-tinted-label')
   })
 })
 
 // ── 칩 variant: allDay vs timed ──────────────────────────────
 
 describe('칩 variant', () => {
-  it('is_all_day=true 단일 일정은 solid fill + white text로 렌더된다', () => {
-    const event = makeEvent({ is_all_day: true, title: '종일일정' })
+  it('is_all_day=true 단일 일정은 solid fill + contrasting ink로 렌더된다', () => {
+    const event = makeEvent({ label_color: '#f97316', is_all_day: true, title: '종일일정' })
     render(<CalendarGrid {...defaultProps} events={[event]} />)
     const chip = screen.getByText('종일일정')
-    // #f97316 → toDisplayColor → #e89454 = rgb(232, 148, 84)
-    expect(chip.style.backgroundColor).toBe('rgb(232, 148, 84)')
-    expect(chip.style.color).toBe('')
-    expect(chip.style.boxShadow).toBe('')
-    expect(chip.className).toContain('text-white')
+    expect(chip.style.getPropertyValue('--event-label-light-fill')).toBe('#ed9c6c')
+    expect(chip.style.getPropertyValue('--event-label-light-ink')).toBe('#59260c')
+    expect(chip.style.backgroundColor).toBe('var(--event-label-fill)')
+    expect(chip.style.color).toBe('var(--event-label-ink)')
+    expect(chip).not.toHaveClass('calendar-tinted-label')
   })
 
   it('is_all_day=false 단일 일정은 tint 배경 + colored text로 렌더된다', () => {
-    const event = makeEvent({ is_all_day: false, title: '시간일정' })
+    const event = makeEvent({ label_color: '#f97316', is_all_day: false, title: '시간일정' })
     render(<CalendarGrid {...defaultProps} events={[event]} />)
     const chip = screen.getByText('시간일정')
-    // #e8945426 → rgba(232, 148, 84, 0.15)
-    expect(chip.style.backgroundColor).toBe('rgba(232, 148, 84, 0.15)')
-    expect(chip.style.color).toBe('rgb(232, 148, 84)')
-    expect(chip.style.boxShadow).toBe('')
-    expect(chip.className).not.toContain('text-white')
+    expect(chip.style.backgroundColor).toBe('var(--event-label-fill)')
+    expect(chip.style.color).toBe('var(--event-label-ink)')
+    expect(chip.style.getPropertyValue('--event-label-light-fill')).toBe('#fbe9df')
+    expect(chip.style.getPropertyValue('--event-label-dark-fill')).toBe('#473023')
+    expect(chip.style.getPropertyValue('--event-label-dark-ink')).toBe('#f8d7c4')
   })
 
   it('같은 날 allDay + timed 이벤트가 함께 있을 때 둘 다 올바른 variant로 렌더된다', () => {
-    const allDay = makeEvent({ id: 'a1', is_all_day: true, title: '종일', start_at: '2025-06-15T00:00:00Z' })
-    const timed = makeEvent({ id: 'a2', is_all_day: false, title: '시간', start_at: '2025-06-15T10:00:00Z' })
+    const allDay = makeEvent({ id: 'a1', label_color: '#f97316', is_all_day: true, title: '종일', start_at: '2025-06-15T00:00:00Z' })
+    const timed = makeEvent({ id: 'a2', label_color: '#f97316', is_all_day: false, title: '시간', start_at: '2025-06-15T10:00:00Z' })
     render(<CalendarGrid {...defaultProps} events={[allDay, timed]} />)
 
     const allDayChip = screen.getByText('종일')
-    expect(allDayChip.style.backgroundColor).toBe('rgb(232, 148, 84)')
-    expect(allDayChip.className).toContain('text-white')
+    expect(allDayChip.style.getPropertyValue('--event-label-light-fill')).toBe('#ed9c6c')
+    expect(allDayChip.style.getPropertyValue('--event-label-light-ink')).toBe('#59260c')
 
     const timedChip = screen.getByText('시간')
-    expect(timedChip.style.backgroundColor).toBe('rgba(232, 148, 84, 0.15)')
-    expect(timedChip.style.color).toBe('rgb(232, 148, 84)')
+    expect(timedChip.style.getPropertyValue('--event-label-light-fill')).toBe('#fbe9df')
+    expect(timedChip.style.getPropertyValue('--event-label-light-ink')).toBe('#5f3e2b')
   })
 
-  it('공휴일 칩은 variant 영향 없이 기존 red solid를 유지한다', () => {
-    const holidays = [{ date: '2025-06-06', localName: '현충일', countryCode: 'KR' }]
+  it('선명한 색의 종일·시간·여러 날 칩에 같은 테마 쌍을 전달한다', () => {
+    const allDay = makeEvent({ id: 'v1', title: '선명한 종일', label_color: '#ffaccf', is_all_day: true })
+    const timed = makeEvent({ id: 'v2', title: '선명한 시간', label_color: '#ffaccf', is_all_day: false })
+    const multi = makeEvent({
+      id: 'v3',
+      title: '선명한 여러 날',
+      label_color: '#ffaccf',
+      is_all_day: true,
+      start_at: '2025-06-21T00:00:00Z',
+      end_at: '2025-06-23T00:00:00Z',
+    })
+    render(<CalendarGrid {...defaultProps} events={[allDay, timed, multi]} />)
+    for (const title of ['선명한 종일', '선명한 시간', '선명한 여러 날']) {
+      const chip = screen.getAllByRole('button', { name: title })[0]
+      const timed = title === '선명한 시간'
+      expect(chip.style.getPropertyValue('--event-label-dark-fill')).toBe(timed ? '#9a1853' : '#aa1a5b')
+      expect(chip.style.getPropertyValue('--event-label-dark-ink')).toBe('#ffd4e6')
+      expect(chip.style.getPropertyValue('--event-label-light-fill')).toBe(timed ? '#f7559c' : '#f64a96')
+      expect(chip.style.getPropertyValue('--event-label-light-ink')).toBe('#4d0027')
+      expect(chip.style.color).toBe('var(--event-label-ink)')
+      expect(chip.style.backgroundColor).toBe('var(--event-label-fill)')
+    }
+  })
+
+  it('같은 날의 종일·시간 일정 칩을 가운데 정렬한다', () => {
+    const allDay = makeEvent({ id: 'a1', title: '휴가', is_all_day: true })
+    const timed = makeEvent({ id: 'a2', title: 'ランチ', is_all_day: false })
+    render(<CalendarGrid {...defaultProps} events={[allDay, timed]} />)
+    for (const title of ['휴가', 'ランチ']) {
+      const chip = screen.getByRole('button', { name: title })
+      expect(chip).toHaveClass('text-center', 'text-[10px]', 'text-clip', 'whitespace-nowrap')
+      expect(chip).toHaveAttribute('title', title)
+    }
+  })
+
+  it('같은 날 여러 공휴일 칩을 기존 색상·크기로 가운데 정렬하고 넘친 부분만 자른다', () => {
+    const holidays = [
+      { date: '2025-06-06', localName: '현충일', countryCode: 'KR' },
+      { date: '2025-06-06', localName: '振替休日（スポーツの日）', countryCode: 'JP' },
+    ]
     render(<CalendarGrid {...defaultProps} holidays={holidays} />)
-    const chip = screen.getByText('현충일')
-    expect(chip.className).toContain('bg-red-400')
+    for (const { localName } of holidays) {
+      const chip = screen.getByText(localName)
+      expect(chip).toHaveClass(
+        'text-center', 'text-clip', 'overflow-hidden', 'whitespace-nowrap', 'h-[17px]', 'text-[11px]',
+        'bg-red-200', 'text-red-950', 'dark:bg-red-900', 'dark:text-red-100'
+      )
+      expect(chip).not.toHaveClass('truncate')
+      expect(chip).toHaveAttribute('title', localName)
+      expect(screen.queryByRole('button', { name: localName })).not.toBeInTheDocument()
+    }
+    expect(screen.getByText(holidays[0].localName).nextElementSibling).toHaveTextContent(holidays[1].localName)
   })
 
-  it('긴 제목의 timed 칩도 overflow-hidden whitespace-nowrap을 유지한다', () => {
+  it('긴 제목의 timed 칩은 10px 한 줄로 표시하고 넘친 부분만 자른다', () => {
     const event = makeEvent({ is_all_day: false, title: '제목이매우긴시간지정일정입니다넘치면어떻게되나요' })
     render(<CalendarGrid {...defaultProps} events={[event]} />)
     const chip = screen.getByText('제목이매우긴시간지정일정입니다넘치면어떻게되나요')
-    expect(chip.className).toContain('overflow-hidden')
-    expect(chip.className).toContain('whitespace-nowrap')
+    expect(chip).toHaveClass('text-[10px]', 'text-clip', 'whitespace-nowrap', 'overflow-hidden')
+    expect(chip).not.toHaveClass('truncate')
+    expect(chip).toHaveAttribute('title', chip.textContent)
   })
+  it('여러 날 일정 제목도 10px 한 줄 자르기를 사용하며 접근 가능한 원문은 유지한다', () => {
+    const title = '家族旅行 오사카 family trip'
+    const event = makeEvent({ is_all_day: true, start_at: '2025-06-10T00:00:00+09:00', end_at: '2025-06-12T00:00:00+09:00', title })
+    render(<CalendarGrid {...defaultProps} events={[event]} />)
+    const chip = screen.getByRole('button', { name: title })
+    expect(chip).toHaveClass('text-[10px]', 'justify-center')
+    expect(chip).not.toHaveClass('text-center')
+    expect(chip).toHaveAttribute('data-multi-day', 'true')
+    expect(screen.getByText(title)).toHaveClass('text-clip', 'overflow-hidden', 'whitespace-nowrap')
+  })
+
 })
 
 // ── 공휴일·이벤트 칩 간격 ────────────────────────────────────

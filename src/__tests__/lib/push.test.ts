@@ -2,15 +2,27 @@
  * @jest-environment jsdom
  */
 import {
+  canOfferEventAlarmPush,
+  registerEventAlarmPush,
   registerPushSubscription,
   repairPushSubscription,
   syncPushSubscriptionIfGranted,
 } from '@/lib/push'
 
 const mockPostJsonWithAuth = jest.fn()
+const mockPostJson = jest.fn()
+const mockGetSession = jest.fn()
+const mockAuth = jest.fn()
+jest.mock('@/lib/supabase', () => ({
+  supabase: { auth: {
+    getSession: () => mockGetSession(),
+    onAuthStateChange: (fn: unknown) => mockAuth(fn),
+  } },
+}))
 
 jest.mock('@/lib/api-client', () => ({
   postJsonWithAuth: (...args: unknown[]) => mockPostJsonWithAuth(...args),
+  postJson: (...args: unknown[]) => mockPostJson(...args),
 }))
 
 const mockGetSubscription = jest.fn()
@@ -305,5 +317,128 @@ describe('repairPushSubscription', () => {
     await expect(repairPushSubscription()).rejects.toThrow('subscribe unavailable')
     expect(mockSubscribe).toHaveBeenCalledTimes(2)
     expect(mockPostJsonWithAuth).not.toHaveBeenCalled()
+  })
+})
+
+
+describe('foreground event alarm ownership', () => {
+  const prefix = 'koko_event_alarm_push_confirmation:'
+  const markers = () => Object.keys(localStorage).filter((key) => key.startsWith(prefix))
+  const session = (id: string) => ({ data: { session: { user: { id }, access_token: `token-${id}` } }, error: null })
+  const permission = (state: NotificationPermission) => {
+    Object.defineProperty(window, 'Notification', {
+      value: { permission: state, requestPermission: jest.fn().mockResolvedValue('granted') }, configurable: true,
+    })
+  }
+  beforeEach(() => {
+    localStorage.clear()
+    sessionStorage.clear()
+    mockGetSession.mockReset().mockResolvedValue(session('A'))
+    mockAuth.mockReset().mockReturnValue({ data: { subscription: { unsubscribe: jest.fn() } } })
+    mockGetSubscription.mockReset().mockResolvedValue({ toJSON: () => mockSubscriptionJSON })
+    mockPostJson.mockReset().mockResolvedValue(undefined)
+  })
+
+  it('invokes native permission during the tap call before waiting, then posts with frozen owner', async () => {
+    const connect = registerEventAlarmPush('A', new AbortController().signal)
+    expect(Notification.requestPermission).toHaveBeenCalledTimes(1)
+    expect(mockGetSession).not.toHaveBeenCalled()
+    expect(await connect).toBe('connected')
+    expect(mockPostJson).toHaveBeenCalledWith('/api/push/subscribe', {
+      endpoint: mockSubscriptionJSON.endpoint, p256dh: mockSubscriptionJSON.keys.p256dh, auth: mockSubscriptionJSON.keys.auth,
+    }, expect.objectContaining({ headers: { Authorization: 'Bearer token-A' }, signal: expect.anything() }))
+    expect(mockPostJsonWithAuth).not.toHaveBeenCalled()
+    expect(markers()).toEqual([])
+  })
+
+  it.each(['granted','denied'] as const)('keeps already %s permissions quiet', async (state) => {
+    permission(state)
+    expect(canOfferEventAlarmPush()).toBe(false)
+    expect(await registerEventAlarmPush('A', new AbortController().signal)).toBe('blocked')
+    expect(Notification.requestPermission).not.toHaveBeenCalled()
+  })
+
+  it.each(['denied','default'] as const)('a %s result removes only that particular attempt', async (result) => {
+    let finish!: (state: NotificationPermission) => void
+    ;(Notification.requestPermission as jest.Mock).mockReturnValueOnce(new Promise<NotificationPermission>((res) => { finish = res }))
+    const action = registerEventAlarmPush('A', new AbortController().signal)
+    const later = prefix+'later'
+    localStorage.setItem(later,'1')
+    finish(result)
+    expect(await action).toBe(result === 'denied' ? 'blocked' : 'permission-required')
+    expect(markers()).toEqual([later])
+    expect(mockPostJson).not.toHaveBeenCalled()
+  })
+
+  it('an abandoned grant cannot start new account automatic binding, but deliberate B repair recovers', async () => {
+    let finish!: (state: NotificationPermission) => void
+    ;(Notification.requestPermission as jest.Mock).mockReturnValueOnce(new Promise<NotificationPermission>((res) => { finish = res }))
+    const scope = new AbortController()
+    const action = registerEventAlarmPush('A', scope.signal)
+    expect(markers()).toHaveLength(1)
+    scope.abort()
+    mockGetSession.mockResolvedValue(session('B'))
+    permission('granted')
+    finish('granted')
+    expect(await action).toBe('blocked')
+    expect(await syncPushSubscriptionIfGranted()).toBe('permission-required')
+    expect(mockRegister).not.toHaveBeenCalled()
+    expect(mockPostJson).not.toHaveBeenCalled()
+    expect(mockPostJsonWithAuth).not.toHaveBeenCalled()
+    mockGetSubscription.mockResolvedValueOnce(null)
+    mockSubscribe.mockResolvedValueOnce({ toJSON: () => mockSubscriptionJSON })
+    expect(await repairPushSubscription('B')).toBe('connected')
+    expect(mockPostJson.mock.calls[0][2].headers).toEqual({ Authorization: 'Bearer token-B' })
+    expect(markers()).toEqual([])
+  })
+
+  it('one older blocked service-worker ready wait cannot block an explicit current-owner repair', async () => {
+    let older = true
+    let reached = false
+    Object.defineProperty(navigator,'serviceWorker',{
+      configurable:true, value:{ register:mockRegister, get ready() {
+        if (!older) return Promise.resolve(mockRegistration)
+        reached=true
+        return new Promise(() => {})
+      }},
+    })
+    const scope = new AbortController()
+    const action = registerEventAlarmPush('A', scope.signal)
+    for (let i=0; i<36 && !reached; i++) await Promise.resolve()
+    expect(reached).toBe(true)
+    scope.abort()
+    older=false
+    permission('granted')
+    mockGetSession.mockResolvedValue(session('B'))
+    mockGetSubscription.mockResolvedValueOnce(null)
+    mockSubscribe.mockResolvedValueOnce({ toJSON: () => mockSubscriptionJSON })
+    expect(await repairPushSubscription('B')).toBe('connected')
+    expect(await action).toBe('blocked')
+    expect(mockPostJson).toHaveBeenCalledTimes(1)
+    expect(mockPostJson.mock.calls[0][2].headers).toEqual({ Authorization: 'Bearer token-B' })
+  })
+
+  it('a fresh contextual default tap can safely replace abandoned markers', async () => {
+    localStorage.setItem(prefix+'old','1')
+    expect(canOfferEventAlarmPush()).toBe(true)
+    expect(await registerEventAlarmPush('A', new AbortController().signal)).toBe('connected')
+    expect(markers()).toEqual([])
+  })
+
+  it('rejects mismatched owners before posting and preserves the secure provenance fence', async () => {
+    mockGetSession.mockResolvedValueOnce(session('A')).mockResolvedValueOnce(session('B'))
+    expect(await registerEventAlarmPush('A', new AbortController().signal)).toBe('blocked')
+    expect(mockPostJson).not.toHaveBeenCalled()
+    expect(markers()).toHaveLength(1)
+  })
+
+  it('cannot initiate contextual permission without durable storage; ordinary Settings still works', async () => {
+    const fail = jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('unavailable') })
+    try {
+      expect(await registerEventAlarmPush('A', new AbortController().signal)).toBe('blocked')
+      expect(Notification.requestPermission).not.toHaveBeenCalled()
+      expect(await registerPushSubscription('A')).toBe('connected')
+      expect(mockPostJsonWithAuth).toHaveBeenCalledTimes(1)
+    } finally { fail.mockRestore() }
   })
 })

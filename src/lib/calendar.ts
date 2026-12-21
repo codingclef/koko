@@ -1,3 +1,4 @@
+import type { FollowingRuleSnapshot } from '@/lib/following-edit'
 import { supabase } from '@/lib/supabase'
 import type { Database } from '@/types/database'
 import type { RecurrenceRule } from '@/types/recurrence'
@@ -233,7 +234,7 @@ function toRecurrenceRule(rule: RecurrenceRuleRow): RecurrenceRule {
   }
 }
 
-export async function getRecurrenceRule(seriesId: string): Promise<RecurrenceRule | null> {
+export async function getFollowingRecurrence(seriesId: string): Promise<{ rule: RecurrenceRule; snapshot: FollowingRuleSnapshot } | null> {
   const { data: series, error: seriesError } = await supabase
     .from('recurrence_series')
     .select('rule_id')
@@ -250,5 +251,15 @@ export async function getRecurrenceRule(seriesId: string): Promise<RecurrenceRul
     .maybeSingle<RecurrenceRuleRow>()
 
   if (ruleError) throw ruleError
-  return rule ? toRecurrenceRule(rule) : null
+  if (!rule) return null
+  const snapshot: FollowingRuleSnapshot = {
+    id: rule.id, freq: rule.freq, interval: rule.interval, days_of_week: rule.days_of_week,
+    day_of_month: rule.day_of_month, end_date: rule.end_date, lunar_month: rule.lunar_month,
+    lunar_day: rule.lunar_day, lunar_leap: rule.lunar_leap,
+  }
+  return { rule: toRecurrenceRule(rule), snapshot }
+}
+
+export async function getRecurrenceRule(seriesId: string): Promise<RecurrenceRule | null> {
+  return (await getFollowingRecurrence(seriesId))?.rule ?? null
 }

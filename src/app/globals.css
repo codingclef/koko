@@ -10,6 +10,7 @@
   --app-viewport-height: 100dvh;
   --ios-header-gap: 0px;
   --ios-overlay-top: 0px;
+  --calendar-ink: #000000;
 
   /* Default theme: tangerine (orange) */
   --accent-50: #fff7ed;
@@ -42,6 +43,19 @@
   }
 }
 
+/* These full-screen layouts are outside TabsShell, so apply its safe inset once.
+   Trade existing bottom padding for top clearance before growing the header. */
+.koko-fullscreen-list-header {
+  padding-top: max(3rem, var(--ios-overlay-top));
+  padding-bottom: max(0px, calc(4rem - max(3rem, var(--ios-overlay-top))));
+}
+
+/* Move only the visible home heading/control, without pushing the list down. */
+.koko-home-header-clearance {
+  position: relative;
+  inset-block-start: min(4px, var(--ios-header-gap));
+}
+
 @media (display-mode: standalone) {
   :root {
     --app-viewport-height: 100vh;
@@ -59,6 +73,7 @@
   --foreground: #f5f4f2;
   --surface-overlay: rgba(255, 255, 255, 0.1);
   --surface-ring: rgba(255, 255, 255, 0.1);
+  --calendar-ink: #ffffff;
 }
 
 /* Theme: sage (teal) */
@@ -124,6 +139,34 @@
   --accent-600: #4f46e5;
   --accent-700: #4338ca;
   --accent-950: #1e1b4b;
+}
+
+/* Theme: Mulberry */
+[data-theme="mulberry"] {
+  --accent-50: #fff1f7;
+  --accent-100: #fce1ed;
+  --accent-200: #f2c2db;
+  --accent-300: #e7afce;
+  --accent-400: #cf82ad;
+  --accent-500: #ba6793;
+  --accent-600: #a45680;
+  --accent-700: #833a65;
+  --accent-950: #411e33;
+  --dark-settings-toggle: #a76587;
+}
+
+/* Theme: Celadon */
+[data-theme="celadon"] {
+  --accent-50: #edf7f2;
+  --accent-100: #dcf1e8;
+  --accent-200: #bce4d5;
+  --accent-300: #9fd4c2;
+  --accent-400: #73bba3;
+  --accent-500: #4ca28a;
+  --accent-600: #35816e;
+  --accent-700: #206350;
+  --accent-950: #0f332c;
+  --dark-settings-toggle: #41826f;
 }
 
 @theme inline {
@@ -228,6 +271,37 @@ h1, h2, h3, h4, h5, h6 {
 
 .splash-logo-fade-in {
   animation: splash-logo-fade-in 0.36s ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .calendar-slide-from-right,
+  .calendar-slide-from-left,
+  .modal-slide-up,
+  .modal-slide-down,
+  .shake {
+    animation: none;
+  }
+}
+
+.calendar-tinted-label {
+  color: var(--calendar-ink);
+  color: color-mix(in srgb, var(--calendar-label-color) 40%, var(--calendar-ink));
+}
+
+.event-label-tone {
+  --event-label-fill: var(--event-label-light-fill);
+  --event-label-ink: var(--event-label-light-ink);
+  --event-label-swatch-ink: var(--event-label-light-swatch-ink);
+}
+
+.dark .event-label-tone {
+  --event-label-fill: var(--event-label-dark-fill);
+  --event-label-ink: var(--event-label-dark-ink);
+  --event-label-swatch-ink: var(--event-label-dark-ink);
+}
+
+.event-label-swatch-bordered {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--event-label-swatch-ink) 45%, transparent);
 }
 
 .no-scrollbar::-webkit-scrollbar {

@@ -1,11 +1,13 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import dynamic from 'next/dynamic'
 import { useSwipe } from '@/hooks/useSwipe'
-import { ChevronDown, ChevronLeft, ChevronRight, Plus } from 'lucide-react'
+import { CalendarX2, ChevronDown, ChevronLeft, ChevronRight, List, Plus } from 'lucide-react'
 import { useHolidays } from '@/hooks/useHolidays'
+import { useModalFocus } from '@/hooks/useModalFocus'
 import type { UserPreferences } from '@/lib/preferences'
+import { registerEventAlarmPush } from '@/lib/push'
 import type { AuthState } from '@/types/tabs'
 import {
   getEventsByRange,
@@ -15,7 +17,7 @@ import {
   getCalendarMembers,
   getFamilyMembers,
   getReminders,
-  getRecurrenceRule,
+  getFollowingRecurrence,
   moveEventToDate,
   type CalendarEvent,
   type FamilyMember,
@@ -23,8 +25,9 @@ import {
 import { getCalendarGridRange } from '@/lib/calendar-grid'
 import { CalendarFilter } from '@/components/calendar/CalendarFilter'
 import { CalendarGrid } from '@/components/calendar/CalendarGrid'
-import type { RecurrenceRule, RecurrenceScope } from '@/types/recurrence'
+import type { RecurrenceScope } from '@/types/recurrence'
 import { useRealtimeSync } from '@/hooks/useRealtimeSync'
+import type { FollowingEditIntent, FollowingRuleSnapshot } from '@/lib/following-edit'
 import { postJsonWithAuth, patchJsonWithAuth, deleteWithAuth } from '@/lib/api-client'
 import type { Calendar } from '@/lib/calendar'
 import { scheduleIdleWork } from '@/lib/idle-work'
@@ -32,6 +35,7 @@ import {
   getUserCalendarPreferences,
   upsertUserCalendarLabelColor,
 } from '@/lib/calendar-label-preferences'
+import { queueLabelPreferenceWrite } from '@/lib/label-preference-writes'
 
 interface Props extends AuthState {
   preferences: UserPreferences | null
@@ -148,12 +152,6 @@ function saveStoredFilter(familyId: string, ids: Set<string>) {
   } catch {}
 }
 
-function getLocalDatePart(isoString: string) {
-  const date = new Date(isoString)
-  return [date.getFullYear(), date.getMonth() + 1, date.getDate()]
-    .map((part) => String(part).padStart(2, '0')).join('-')
-}
-
 function getUtcTimePart(isoString: string | null) {
   return isoString ? new Date(isoString).toISOString().slice(11, 19) : null
 }
@@ -183,11 +181,13 @@ export function CalendarTab({
 
   const [calendarMemberIds, setCalendarMemberIds] = useState<string[]>([])
   const [showCalendarList, setShowCalendarList] = useState(false)
+  const [familyMembersRefreshUnavailable, setFamilyMembersRefreshUnavailable] = useState(false)
   const [showYearMonthPicker, setShowYearMonthPicker] = useState(false)
   const [mutationError, setMutationError] = useState<string | null>(null)
   const [eventSyncWarning, setEventSyncWarning] = useState<string | null>(null)
   const [movingEventId, setMovingEventId] = useState<string | null>(null)
   const [seriesScopeTarget, setSeriesScopeTarget] = useState<{ event: CalendarEvent; mode: 'edit' | 'delete' } | null>(null)
+  const [savedLabelColor, setSavedLabelColor] = useState<string | null>()
   const [calendarLabelColors, setCalendarLabelColors] = useState<Record<string, string | null>>({})
 
   const containerRef = useRef<HTMLDivElement>(null)
@@ -209,6 +209,7 @@ export function CalendarTab({
 
   const familyMembersCacheRef = useRef(new Map<string, FamilyMember[]>())
   const familyMembersRequestsRef = useRef(new Map<string, Promise<FamilyMember[]>>())
+  const familyMembersReadGenerationRef = useRef(0)
   const [familyMembersState, setFamilyMembersState] = useState<FamilyMembersState>(() => ({
     familyId: familyId ?? null,
     members: [],
@@ -224,15 +225,16 @@ export function CalendarTab({
   const familyEventGenerationRef = useRef(new Map<string, number>())
   const currentFamilyIdRef = useRef<string | null>(familyId ?? null)
   const currentUserIdRef = useRef<string | null>(user?.id ?? null)
+  const eventAlarmScopeRef = useRef<{ userId: string; familyId: string; controller: AbortController } | null>(null)
   const calendarLabelPreferencesUserIdRef = useRef<string | null>(null)
   const calendarLabelPreferencesRequestRef = useRef<{
     userId: string
     promise: Promise<void>
   } | null>(null)
-  const calendarLabelPreferencesRevisionRef = useRef(0)
   const eventSaveRequestSeqRef = useRef(0)
   const eventMoveRequestSeqRef = useRef(0)
   const calendarOpenRequestSeqRef = useRef(0)
+  const familyMemberVerificationSeqRef = useRef(0)
   const eventDragGestureRef = useRef(false)
   const eventDragResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const previousFamilyIdRef = useRef<string | null>(familyId ?? null)
@@ -242,12 +244,43 @@ export function CalendarTab({
   currentFamilyIdRef.current = familyId ?? null
   currentUserIdRef.current = user?.id ?? null
 
+  const closeCalendarEditors = useCallback(() => {
+    calendarOpenRequestSeqRef.current += 1
+    setPreparingCalendarForm(false)
+    setShowCalendarList(false)
+    setCalendarForm(null)
+  }, [])
+
+  useLayoutEffect(() => {
+    if (calendarsError) closeCalendarEditors()
+  }, [calendarsError, closeCalendarEditors])
+
+  // The calendar's scope outlives one edit form, but not an identity/family change.
+  useLayoutEffect(() => {
+    if (!user?.id || !familyId) return
+    const controller = new AbortController()
+    eventAlarmScopeRef.current = { userId: user.id, familyId, controller }
+    return () => {
+      controller.abort()
+      eventAlarmScopeRef.current = null
+    }
+  }, [user?.id, familyId])
+
+  const enableEventAlarmPush = async (expectedUserId: string, expectedFamilyId: string) => {
+    const scope = eventAlarmScopeRef.current
+    if (!scope || scope.userId !== expectedUserId || scope.familyId !== expectedFamilyId) return
+    await registerEventAlarmPush(expectedUserId, scope.controller.signal)
+  }
+
   useEffect(() => {
-    calendarLabelPreferencesRevisionRef.current += 1
     calendarLabelPreferencesUserIdRef.current = null
-    calendarLabelPreferencesRequestRef.current = null
     setCalendarLabelColors({})
-  }, [user?.id])
+    setSavedLabelColor(undefined)
+    return () => {
+      eventSaveRequestSeqRef.current += 1
+      calendarLabelPreferencesRequestRef.current = null
+    }
+  }, [user?.id, familyId])
 
   useEffect(() => {
     const nextFamilyId = familyId ?? null
@@ -259,6 +292,7 @@ export function CalendarTab({
     setMovingEventId(null)
     setShowCalendarList(false)
     setCalendarForm(null)
+    setFamilyMembersRefreshUnavailable(false)
     setCalendarMemberIds([])
     setPreparingCalendarForm(false)
     setEventSyncWarning(null)
@@ -296,23 +330,19 @@ export function CalendarTab({
 
     const inFlight = calendarLabelPreferencesRequestRef.current
     if (inFlight?.userId === targetUserId) return inFlight.promise
-    const requestRevision = calendarLabelPreferencesRevisionRef.current
 
     const request = getUserCalendarPreferences(targetUserId)
       .then((preferences) => {
-        if (currentUserIdRef.current !== targetUserId) return
+        if (calendarLabelPreferencesRequestRef.current?.promise !== request) return
         const loadedColors = Object.fromEntries(
           preferences.map((preference) => [
             preference.calendar_id,
             preference.last_label_color,
           ])
         )
-        if (calendarLabelPreferencesRevisionRef.current === requestRevision) {
-          setCalendarLabelColors(loadedColors)
-          calendarLabelPreferencesUserIdRef.current = targetUserId
-        } else {
-          setCalendarLabelColors((current) => ({ ...loadedColors, ...current }))
-        }
+        // A save may finish while this initial read is in flight.
+        setCalendarLabelColors((current) => ({ ...loadedColors, ...current }))
+        calendarLabelPreferencesUserIdRef.current = targetUserId
       })
       .finally(() => {
         if (calendarLabelPreferencesRequestRef.current?.promise === request) {
@@ -327,39 +357,45 @@ export function CalendarTab({
     return request
   }, [user?.id])
 
-  const rememberCalendarLabelColor = useCallback((
-    calendarId: string | null,
-    labelColor: string | null
-  ) => {
-    const targetUserId = user?.id
-    if (!targetUserId || !calendarId) return
+  const rememberLabelColor = (calendarId: string | null, color: string | null) => {
+    if (!user) return
 
-    calendarLabelPreferencesRevisionRef.current += 1
-    setCalendarLabelColors((current) => ({
-      ...current,
-      [calendarId]: labelColor,
-    }))
-    void upsertUserCalendarLabelColor(targetUserId, calendarId, labelColor)
-      .catch((error) => {
-        console.error('[CalendarTab] save calendar label preference failed:', error)
-        if (currentUserIdRef.current === targetUserId) {
-          calendarLabelPreferencesUserIdRef.current = null
-        }
-      })
-  }, [user?.id])
+    const ownerId = user.id
+    const reportWriteFailure = (error: unknown) => {
+      // Keep the last successfully saved event's color in this screen.
+      console.error('[CalendarTab] save label preference failed:', error)
+    }
+
+    if (calendarId) {
+      setCalendarLabelColors((current) => ({ ...current, [calendarId]: color }))
+      void queueLabelPreferenceWrite(ownerId, calendarId, () =>
+        upsertUserCalendarLabelColor(ownerId, calendarId, color)
+      ).catch(reportWriteFailure)
+    }
+    // A calendar-specific "use calendar color" must not clear the account fallback.
+    if (color !== null || !calendarId) {
+      setSavedLabelColor(color)
+      void updatePreferences({ last_label_color: color }).catch(reportWriteFailure)
+    }
+  }
 
   const loadFamilyMembers = useCallback(async ({
     force = false,
     silent = false,
+    requireFresh = false,
   }: {
     force?: boolean
     // silent is only for background preload/refresh paths; user-initiated opens must surface failures.
     silent?: boolean
+    requireFresh?: boolean
   } = {}) => {
     if (!familyId) return []
 
     const targetFamilyId = familyId
-    const inFlight = familyMembersRequestsRef.current.get(targetFamilyId)
+    // Access retries cannot reuse a read that started before access became uncertain.
+    const generation = requireFresh ? ++familyMembersReadGenerationRef.current : familyMembersReadGenerationRef.current
+    const isCurrent = () => generation === familyMembersReadGenerationRef.current
+    const inFlight = requireFresh ? undefined : familyMembersRequestsRef.current.get(targetFamilyId)
     if (inFlight) {
       if (!silent) {
         setFamilyMembersState((prev) => (
@@ -371,7 +407,7 @@ export function CalendarTab({
       try {
         return await inFlight
       } catch (error) {
-        if (!silent) {
+        if (!silent && isCurrent()) {
           setFamilyMembersState((prev) => (
             prev.familyId === targetFamilyId
               ? { ...prev, status: 'error' }
@@ -382,7 +418,7 @@ export function CalendarTab({
       }
     }
 
-    if (!force) {
+    if (!force && !requireFresh) {
       const cachedMembers = familyMembersCacheRef.current.get(targetFamilyId)
       if (cachedMembers) {
         setFamilyMembersState({
@@ -404,6 +440,7 @@ export function CalendarTab({
 
     const request = getFamilyMembers(targetFamilyId)
       .then((members) => {
+        if (!isCurrent()) return members
         familyMembersRequestsRef.current.delete(targetFamilyId)
         familyMembersCacheRef.current.set(targetFamilyId, members)
         setFamilyMembersState((prev) => (
@@ -414,6 +451,7 @@ export function CalendarTab({
         return members
       })
       .catch((error) => {
+        if (!isCurrent()) throw error
         familyMembersRequestsRef.current.delete(targetFamilyId)
         console.error('[CalendarTab] getFamilyMembers failed:', error)
         if (!silent) {
@@ -695,12 +733,35 @@ export function CalendarTab({
     })
   }, [clearFamilyEventRangeCache, loadVisibleEvents])
 
-  const reloadCalendarContext = useCallback(async () => {
-    await Promise.allSettled([
-      reloadCalendars(),
-      loadFamilyMembers({ force: true, silent: true }),
-    ])
-  }, [reloadCalendars, loadFamilyMembers])
+  const validateFamilyMembersRefresh = useCallback((
+    result: PromiseSettledResult<FamilyMember[]>,
+    verification: number,
+    recovering = false,
+  ) => {
+    const actorId = user?.id
+    if (verification !== familyMemberVerificationSeqRef.current || !actorId || !familyId
+      || currentFamilyIdRef.current !== familyId || currentUserIdRef.current !== actorId) return
+    if (result.status === 'fulfilled' && result.value.some((member) => member.user_id === actorId)) {
+      // Only an explicit retry of both reads can clear a prior access doubt.
+      if (recovering) setFamilyMembersRefreshUnavailable(false)
+      return
+    }
+    familyMembersCacheRef.current.delete(familyId)
+    setFamilyMembersState({ familyId, members: [], status: 'error' })
+    closeCalendarEditors()
+    setFamilyMembersRefreshUnavailable(true)
+  }, [closeCalendarEditors, familyId, user?.id])
+
+  const reloadCalendarContext = useCallback(async (verifyMembership = false) => {
+    const verification = verifyMembership ? ++familyMemberVerificationSeqRef.current : null
+    const calendarsRead = reloadCalendars()
+    const membersRead = loadFamilyMembers({ force: true, silent: true })
+    const checkedMembersRead = verification === null ? membersRead : membersRead.then(
+      (value) => validateFamilyMembersRefresh({ status: 'fulfilled', value }, verification),
+      (reason: unknown) => validateFamilyMembersRefresh({ status: 'rejected', reason }, verification),
+    )
+    await Promise.allSettled([calendarsRead, checkedMembersRead])
+  }, [reloadCalendars, loadFamilyMembers, validateFamilyMembersRefresh])
 
   const channelName = familyId ? `family_events_${familyId}` : null
   const broadcast = useRealtimeSync(channelName, refreshEvents)
@@ -733,9 +794,10 @@ export function CalendarTab({
     setSelectedDate(null)
   }
 
-  const { onTouchStart, onTouchEnd } = useSwipe({
+  const { onTouchStart, onTouchEnd, onTouchCancel } = useSwipe({
     onSwipeLeft: nextMonth,
     onSwipeRight: prevMonth,
+    requireSingleTouch: () => document.documentElement.hasAttribute('data-home-screen-touch'),
   })
 
   const toggleCalendar = (id: string) => {
@@ -839,11 +901,11 @@ export function CalendarTab({
         next.delete(calendarForm.calendar!.id)
         return next
       })
-      await Promise.allSettled([reloadCalendarContext(), refreshEvents()])
+      await Promise.allSettled([reloadCalendarContext(true), refreshEvents()])
     } catch (e) {
       console.error('[CalendarTab] handleCalendarDelete failed:', e)
       setMutationError('캘린더를 삭제하지 못했어요')
-      await Promise.allSettled([reloadCalendarContext(), refreshEvents()])
+      await Promise.allSettled([reloadCalendarContext(true), refreshEvents()])
       throw e
     }
   }
@@ -882,11 +944,11 @@ export function CalendarTab({
         next.delete(calendarId)
         return next
       })
-      await Promise.allSettled([reloadCalendarContext(), refreshEvents()])
+      await Promise.allSettled([reloadCalendarContext(true), refreshEvents()])
     } catch (e) {
       console.error('[CalendarTab] handleCalendarDeleteById failed:', e)
       setMutationError('캘린더를 삭제하지 못했어요')
-      await Promise.allSettled([reloadCalendarContext(), refreshEvents()])
+      await Promise.allSettled([reloadCalendarContext(true), refreshEvents()])
       throw e
     }
   }
@@ -901,6 +963,8 @@ export function CalendarTab({
     localEndDate: string
     isAllDay: boolean
     reminderMinutes: number[]
+    followingIntent?: FollowingEditIntent
+    expectedRule?: FollowingRuleSnapshot
     remindersChanged?: boolean
     recurrence: import('@/types/recurrence').RecurrenceRule | null
     labelColor: string | null
@@ -913,6 +977,7 @@ export function CalendarTab({
     const requestRange = getVisibleEventRange(requestFamilyId, requestYear, requestMonth)
     const requestSeq = ++eventSaveRequestSeqRef.current
     const isCurrentSaveRequest = () => (
+      currentUserIdRef.current === (user?.id ?? null) &&
       currentFamilyIdRef.current === requestFamilyId &&
       eventSaveRequestSeqRef.current === requestSeq
     )
@@ -920,36 +985,11 @@ export function CalendarTab({
     setEventSyncWarning(null)
 
     try {
-      const saveLastLabelColor = ({
-        calendarId,
-        color,
-        previousColor = null,
-        isNewEvent = false,
-      }: {
-        calendarId: string | null
-        color: string | null
-        previousColor?: string | null
-        isNewEvent?: boolean
-      }) => {
-        if (isNewEvent || color !== previousColor) {
-          rememberCalendarLabelColor(calendarId, color)
-        }
-        if (color !== null && color !== previousColor) {
-          updatePreferences({ last_label_color: color }).catch(() => {})
-        }
-      }
-
       let createdEvent: CalendarEvent | null = null
 
       if (editingEvent?.event) {
-        const prevLabelColor = editingEvent.event.label_color ?? null
         const scope = (editingEvent.event as CalendarEvent & { _seriesScope?: RecurrenceScope })._seriesScope ?? params.scope ?? 'single'
         const isScopedSeriesEdit = Boolean(editingEvent.event.series_id && scope !== 'single')
-        const isFollowingDateChange = Boolean(
-          isScopedSeriesEdit &&
-          scope === 'following' &&
-          params.localStartDate !== getLocalDatePart(editingEvent.event.start_at)
-        )
         const isFollowingRecurrenceChange = Boolean(
           isScopedSeriesEdit &&
           scope === 'following' &&
@@ -958,64 +998,60 @@ export function CalendarTab({
         const isRegularRecurrenceConversion = Boolean(
           !editingEvent.event.series_id && params.recurrence
         )
-        const shouldSplitFollowingSeries = isFollowingDateChange || isFollowingRecurrenceChange
-        await Promise.all([
-          patchJsonWithAuth(`/api/events/${editingEvent.event.id}`, {
-            calendarId: params.calendarId,
-            title: params.title,
-            description: params.description,
-            startAt: isScopedSeriesEdit && !shouldSplitFollowingSeries ? undefined : params.startAt,
-            endAt: isScopedSeriesEdit && !shouldSplitFollowingSeries ? undefined : params.endAt,
-            localStartDate: isScopedSeriesEdit && !shouldSplitFollowingSeries ? undefined : params.localStartDate,
-            localEndDate: params.localEndDate,
-            isAllDay: params.isAllDay,
-            reminderOffsets: params.remindersChanged === false ? undefined : params.reminderMinutes,
-            labelColor: params.labelColor,
-            ...(isFollowingRecurrenceChange || isRegularRecurrenceConversion
-              ? { recurrence: params.recurrence }
-              : {}),
-            ...(isScopedSeriesEdit && !params.isAllDay ? {
-              startTime: editingEvent.event.is_all_day || getUtcTimePart(params.startAt) !== getUtcTimePart(editingEvent.event.start_at)
-                ? getUtcTimePart(params.startAt) : undefined,
-              endTime: editingEvent.event.is_all_day || getUtcTimePart(params.endAt) !== getUtcTimePart(editingEvent.event.end_at)
-                ? getUtcTimePart(params.endAt) : undefined,
-            } : {}),
-            ...(editingEvent.event.series_id ? {
-              scope,
-              anchorOccurrenceDate: editingEvent.event.series_occurrence_date,
-            } : {}),
-          }),
-          Promise.resolve(saveLastLabelColor({
-            calendarId: params.calendarId,
-            color: params.labelColor,
-            previousColor: prevLabelColor,
-          })),
-        ])
+        const shouldSplitFollowingSeries = Boolean(isScopedSeriesEdit && scope === 'following')
+        await patchJsonWithAuth(`/api/events/${editingEvent.event.id}`, {
+          calendarId: params.calendarId,
+          title: params.title,
+          description: params.description,
+          startAt: isScopedSeriesEdit && !shouldSplitFollowingSeries ? undefined : params.startAt,
+          endAt: isScopedSeriesEdit && !shouldSplitFollowingSeries ? undefined : params.endAt,
+          localStartDate: isScopedSeriesEdit && !shouldSplitFollowingSeries ? undefined : params.localStartDate,
+          localEndDate: params.localEndDate,
+          isAllDay: params.isAllDay,
+          reminderOffsets: params.remindersChanged === false ? undefined : params.reminderMinutes,
+          labelColor: params.labelColor,
+          ...(isFollowingRecurrenceChange || isRegularRecurrenceConversion
+            ? { recurrence: params.recurrence }
+            : {}),
+          ...(isScopedSeriesEdit && !params.isAllDay ? {
+            startTime: editingEvent.event.is_all_day || getUtcTimePart(params.startAt) !== getUtcTimePart(editingEvent.event.start_at)
+              ? getUtcTimePart(params.startAt) : undefined,
+            endTime: editingEvent.event.is_all_day || getUtcTimePart(params.endAt) !== getUtcTimePart(editingEvent.event.end_at)
+              ? getUtcTimePart(params.endAt) : undefined,
+          } : {}),
+          ...(scope === 'following' && editingEvent.event.series_id ? {
+            expectedSeriesId: editingEvent.event.series_id,
+            expectedRevision: editingEvent.event.updated_at,
+            followingIntent: params.followingIntent,
+            expectedRule: params.expectedRule,
+          } : {}),
+          ...(editingEvent.event.series_id ? {
+            scope,
+            anchorOccurrenceDate: editingEvent.event.series_occurrence_date,
+          } : {}),
+        })
       } else {
-        const [createResult] = await Promise.all([
-          postJsonWithAuth<CalendarEvent | RecurringEventCreateResult>('/api/events', {
-            calendarId: params.calendarId,
-            title: params.title,
-            description: params.description,
-            startAt: params.startAt,
-            endAt: params.endAt,
-            isAllDay: params.isAllDay,
-            reminderOffsets: params.reminderMinutes,
-            labelColor: params.labelColor,
-            ...(params.recurrence ? { recurrence: params.recurrence } : {}),
-          }),
-          Promise.resolve(saveLastLabelColor({
-            calendarId: params.calendarId,
-            color: params.labelColor,
-            isNewEvent: true,
-          })),
-        ])
+        const createResult = await postJsonWithAuth<CalendarEvent | RecurringEventCreateResult>('/api/events', {
+          calendarId: params.calendarId,
+          title: params.title,
+          description: params.description,
+          startAt: params.startAt,
+          endAt: params.endAt,
+          isAllDay: params.isAllDay,
+          reminderOffsets: params.reminderMinutes,
+          labelColor: params.labelColor,
+          ...(params.recurrence ? { recurrence: params.recurrence } : {}),
+        })
         if (!params.recurrence && 'id' in createResult) {
           createdEvent = createResult
         }
       }
 
       if (!isCurrentSaveRequest()) return
+
+      if (!editingEvent?.event || params.labelColor !== editingEvent.event.label_color) {
+        rememberLabelColor(params.calendarId, params.labelColor)
+      }
 
       if (
         createdEvent &&
@@ -1029,6 +1065,7 @@ export function CalendarTab({
       }
 
       broadcast()
+      if (editingEvent?.event) setSelectedEvent(null)
       void reconcileEventsAfterSave({
         targetFamilyId: requestFamilyId,
         targetYear: requestYear,
@@ -1137,7 +1174,7 @@ export function CalendarTab({
     // Series event: show scope picker if no scope provided
     if (targetEvent.series_id && !scope) {
       setSeriesScopeTarget({ event: targetEvent, mode: 'delete' })
-      return
+      return false as const
     }
 
     try {
@@ -1149,19 +1186,19 @@ export function CalendarTab({
 
       await deleteWithAuth(url)
       setSelectedEvent(null)
-      await refreshEvents()
       broadcast()
     } catch (e) {
       console.error('[CalendarTab] handleEventDelete failed:', e)
-      setMutationError('일정을 삭제하지 못했어요')
-      await refreshEvents()
       throw e
     }
+    void refreshEvents().catch((error) => {
+      console.error('[CalendarTab] refresh after delete failed:', error)
+      setEventSyncWarning('일정은 삭제됐지만 최신 목록을 확인하지 못했어요')
+    })
   }
 
   const handleSeriesScopeSelect = async (scope: RecurrenceScope) => {
     const target = seriesScopeTarget
-    setSeriesScopeTarget(null)
     if (!target) return
 
     if (target.mode === 'delete') {
@@ -1169,8 +1206,8 @@ export function CalendarTab({
     } else {
       // mode === 'edit': open edit form with scope context
       setEditingEvent({ event: { ...target.event, _seriesScope: scope } as CalendarEvent & { _seriesScope: RecurrenceScope } })
-      setSelectedEvent(null)
     }
+    setSeriesScopeTarget(null)
   }
 
   const openEditEvent = async () => {
@@ -1179,12 +1216,10 @@ export function CalendarTab({
     // Series event: show scope picker first
     if (selectedEvent.series_id) {
       setSeriesScopeTarget({ event: selectedEvent, mode: 'edit' })
-      setSelectedEvent(null)
       return
     }
 
     setEditingEvent({ event: selectedEvent })
-    setSelectedEvent(null)
   }
 
   const openNewEvent = (date: Date) => {
@@ -1194,14 +1229,19 @@ export function CalendarTab({
     setEditingEvent({ date })
   }
 
-  const fetchError = calendarsError
+  const fetchError = calendarsError || familyMembersRefreshUnavailable
 
   const handleRetry = async () => {
-    const [, , eventResult] = await Promise.allSettled([
+    const verification = familyMembersRefreshUnavailable || calendarsError
+      ? ++familyMemberVerificationSeqRef.current
+      : null
+    if (verification !== null) setFamilyMembersRefreshUnavailable(true)
+    const [, membersResult, eventResult] = await Promise.allSettled([
       reloadCalendars(),
-      loadFamilyMembers({ force: true, silent: true }),
+      loadFamilyMembers({ force: true, silent: true, requireFresh: verification !== null }),
       reloadEvents(),
     ])
+    if (verification !== null) validateFamilyMembersRefresh(membersResult, verification, true)
     if (eventResult.status === 'fulfilled') setEventSyncWarning(null)
   }
 
@@ -1225,12 +1265,13 @@ export function CalendarTab({
         </div>
 
         <div className="flex-1 flex flex-col items-center justify-center px-6 text-center">
-          <div className="text-5xl mb-4">📡</div>
-          <p className="text-stone-600 dark:text-stone-300 font-medium">캘린더를 불러오지 못했어요</p>
-          <p className="text-sm text-stone-400 dark:text-stone-500 mt-2">잠시 후 다시 시도해주세요</p>
+          <CalendarX2 size={24} aria-hidden="true" className="mb-3 text-stone-600 dark:text-stone-400" />
+          <p role="alert" className="text-stone-800 dark:text-stone-200 font-semibold">
+            {calendarsError ? '캘린더를 불러오지 못했어요.' : '가족 멤버를 불러오지 못했어요.'}
+          </p>
           <button
             onClick={handleRetry}
-            className="mt-6 px-4 py-2.5 rounded-xl bg-accent-400 hover:bg-accent-500 text-white font-semibold text-sm transition-colors"
+            className="mt-4 min-h-11 px-4 rounded-xl bg-accent-700 text-white dark:bg-accent-300 dark:text-stone-950 font-semibold text-sm"
           >
             다시 시도
           </button>
@@ -1242,38 +1283,51 @@ export function CalendarTab({
   return (
     <div
       ref={containerRef}
-      className="relative w-full flex-1 min-h-0 flex flex-col bg-white dark:bg-stone-950 overflow-hidden"
-      style={{ touchAction: isModalOpen ? 'auto' : 'none' }}
-      onTouchStart={onTouchStart}
+      className={`relative w-full flex-1 min-h-0 flex flex-col bg-white dark:bg-stone-950 overflow-hidden${isModalOpen ? '' : ' calendar-touch-navigation'}`}
+      onTouchStart={(event) => { if (!isModalOpen) onTouchStart(event) }}
       onTouchEnd={(event) => {
-        if (!eventDragGestureRef.current) onTouchEnd(event)
+        if (!isModalOpen && !eventDragGestureRef.current) onTouchEnd(event)
       }}
+      onTouchCancel={onTouchCancel}
     >
       {/* 헤더 */}
       <div
         data-testid="calendar-tab-header"
-        className="px-4 pt-1.5 pb-1.5 shrink-0"
+        className="px-3 pt-1.5 pb-1 shrink-0"
         style={{ marginTop: 'var(--ios-header-gap)' }}
       >
-        <div className="flex items-center justify-between mb-1">
-          <button onClick={prevMonth} className="p-2 text-stone-400 hover:text-stone-600">
-            <span className="sr-only">이전 달</span>
-            <ChevronLeft size={20} />
-          </button>
+        <div className="mb-1 flex items-center justify-between gap-1">
+          <div className="flex min-w-0 items-center">
+            <button type="button" onClick={prevMonth} aria-label="이전 달" className="grid size-11 shrink-0 place-items-center rounded-xl text-stone-600 hover:bg-stone-100 dark:text-stone-400 dark:hover:bg-stone-800">
+              <ChevronLeft size={20} />
+            </button>
+            <button
+              type="button"
+              ref={yearMonthButtonRef}
+              onClick={() => setShowYearMonthPicker((v) => !v)}
+              aria-haspopup="dialog"
+              aria-expanded={showYearMonthPicker}
+              className="flex min-h-11 items-center gap-0.5 whitespace-nowrap rounded-xl text-lg font-bold text-stone-800 dark:text-stone-100"
+            >
+              {year}년 {month + 1}월
+              <ChevronDown
+                size={15}
+                className={`motion-safe:transition-transform ${showYearMonthPicker ? 'rotate-180' : ''}`}
+              />
+            </button>
+            <button type="button" onClick={nextMonth} aria-label="다음 달" className="grid size-11 shrink-0 place-items-center rounded-xl text-stone-600 hover:bg-stone-100 dark:text-stone-400 dark:hover:bg-stone-800">
+              <ChevronRight size={20} />
+            </button>
+          </div>
           <button
-            ref={yearMonthButtonRef}
-            onClick={() => setShowYearMonthPicker((v) => !v)}
-            className="flex items-center gap-1 text-lg font-bold text-stone-800 dark:text-stone-100"
+            type="button"
+            aria-label="일정 추가"
+            onClick={() => openNewEvent(selectedDate ?? today)}
+            disabled={!calendarContextReady}
+            className="flex min-h-11 shrink-0 items-center justify-center gap-1 rounded-full bg-accent-700 px-3 text-xs font-semibold text-white hover:brightness-90 disabled:opacity-50 dark:bg-accent-300 dark:text-stone-950 dark:hover:brightness-110"
           >
-            {year}년 {month + 1}월
-            <ChevronDown
-              size={16}
-              className={`transition-transform duration-200 ${showYearMonthPicker ? 'rotate-180' : ''}`}
-            />
-          </button>
-          <button onClick={nextMonth} className="p-2 text-stone-400 hover:text-stone-600">
-            <span className="sr-only">다음 달</span>
-            <ChevronRight size={20} />
+            <Plus size={16} />
+            일정
           </button>
         </div>
 
@@ -1291,37 +1345,30 @@ export function CalendarTab({
           <button
             onClick={() => void openCalendarList()}
             disabled={!calendarContextReady}
-            className="shrink-0 p-1.5 text-stone-400 hover:text-stone-600 disabled:cursor-default disabled:opacity-40 dark:hover:text-stone-300"
+            className="grid h-8 w-9 shrink-0 place-items-center rounded-lg text-stone-600 hover:bg-stone-100 disabled:cursor-default disabled:opacity-40 dark:text-stone-400 dark:hover:bg-stone-800"
             aria-label="캘린더 리스트"
           >
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <line x1="8" y1="6" x2="21" y2="6" />
-              <line x1="8" y1="12" x2="21" y2="12" />
-              <line x1="8" y1="18" x2="21" y2="18" />
-              <line x1="3" y1="6" x2="3.01" y2="6" />
-              <line x1="3" y1="12" x2="3.01" y2="12" />
-              <line x1="3" y1="18" x2="3.01" y2="18" />
-            </svg>
+            <List size={18} aria-hidden="true" />
           </button>
         </div>
 
         {mutationError && (
-          <div className="mt-3 rounded-xl border border-red-100 bg-red-50 px-4 py-3 text-sm text-red-500 dark:border-red-900/40 dark:bg-red-950/30 dark:text-red-400">
+          <div role="alert" className="mt-2 rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950/50 dark:text-red-300">
             {mutationError}
           </div>
         )}
 
         {eventSyncWarning && (
-          <div className="mt-3 rounded-xl border border-amber-100 bg-amber-50 px-4 py-3 text-sm text-amber-600 dark:border-amber-900/40 dark:bg-amber-950/30 dark:text-amber-400">
+          <div role="status" className="mt-2 rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:bg-amber-950/50 dark:text-amber-200">
             {eventSyncWarning}
             <button onClick={() => void handleRetry()} className="ml-2 font-semibold underline underline-offset-2">
-              다시 시도
+              목록 새로고침
             </button>
           </div>
         )}
 
         {!eventsLoading && Boolean(eventsError) && (
-          <div className="mt-3 rounded-xl border border-amber-100 bg-amber-50 px-4 py-3 text-sm text-amber-600 dark:border-amber-900/40 dark:bg-amber-950/30 dark:text-amber-400">
+          <div role="alert" className="mt-2 rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:bg-amber-950/50 dark:text-amber-200">
             이번 달 일정을 불러오지 못했어요.
             <button onClick={() => void handleRetry()} className="ml-2 font-semibold underline underline-offset-2">
               다시 시도
@@ -1348,6 +1395,9 @@ export function CalendarTab({
               prev?.toDateString() === date.toDateString() ? null : date
             )
           }}
+          onSelectEvent={(event) => {
+            if (calendarContextReady && !eventDragGestureRef.current) setSelectedEvent(event)
+          }}
           onMoveEvent={handleEventMove}
           movingEventId={movingEventId}
           onEventDragStateChange={handleEventDragStateChange}
@@ -1356,19 +1406,11 @@ export function CalendarTab({
         />
       </div>
 
-      <button
-        aria-label="일정 추가"
-        onClick={() => openNewEvent(selectedDate ?? today)}
-        disabled={!calendarContextReady}
-        className="absolute right-4 bottom-2 w-11 h-11 rounded-full bg-accent-400 hover:bg-accent-500 disabled:cursor-default disabled:bg-stone-300 disabled:shadow-none dark:disabled:bg-stone-700 text-white shadow-lg flex items-center justify-center transition-colors z-30"
-      >
-        <Plus size={18} />
-      </button>
-
-      {selectedDate && !selectedEvent && !editingEvent && !calendarForm && (
+      {selectedDate && !calendarForm && (
         <DayEventsSheet
           date={selectedDate}
           events={filteredEvents}
+          holidays={holidays}
           calendars={calendars}
           onClose={() => setSelectedDate(null)}
           onSelectEvent={setSelectedEvent}
@@ -1376,7 +1418,7 @@ export function CalendarTab({
         />
       )}
 
-      {selectedEvent && !editingEvent && (
+      {selectedEvent && (
         <EventDetailSheet
           event={selectedEvent}
           calendars={calendars}
@@ -1393,10 +1435,13 @@ export function CalendarTab({
             : 'new'}
           event={editingEvent.event}
           date={editingEvent.date}
-          defaultLabelColor={preferences?.last_label_color ?? null}
+          defaultLabelColor={savedLabelColor !== undefined
+            ? savedLabelColor
+            : preferences?.user_id === user?.id ? preferences?.last_label_color : null}
           defaultLabelColorsByCalendar={calendarLabelColors}
           familyId={familyId}
           userId={user?.id}
+          onEnableEventAlarmPush={enableEventAlarmPush}
           calendars={calendars}
           onClose={() => setEditingEvent(null)}
           onSave={handleEventSave}
@@ -1406,6 +1451,7 @@ export function CalendarTab({
       {seriesScopeTarget && (
         <RecurrenceScopeSheet
           mode={seriesScopeTarget.mode}
+          anchorOccurrenceDate={seriesScopeTarget.event.series_occurrence_date}
           onSelect={handleSeriesScopeSelect}
           onClose={() => setSeriesScopeTarget(null)}
         />
@@ -1459,6 +1505,7 @@ function EventFormModalWithReminders({
   defaultLabelColorsByCalendar,
   familyId,
   userId,
+  onEnableEventAlarmPush,
   calendars,
   onClose,
   onSave,
@@ -1469,6 +1516,7 @@ function EventFormModalWithReminders({
   defaultLabelColorsByCalendar?: Record<string, string | null>
   familyId?: string | null
   userId?: string | null
+  onEnableEventAlarmPush: (expectedUserId: string, expectedFamilyId: string) => Promise<void>
   calendars: Calendar[]
   onClose: () => void
   onSave: (params: {
@@ -1481,6 +1529,8 @@ function EventFormModalWithReminders({
     localEndDate: string
     isAllDay: boolean
     reminderMinutes: number[]
+    followingIntent?: FollowingEditIntent
+    expectedRule?: FollowingRuleSnapshot
     remindersChanged?: boolean
     recurrence: import('@/types/recurrence').RecurrenceRule | null
     labelColor: string | null
@@ -1490,9 +1540,10 @@ function EventFormModalWithReminders({
   const [reminderMinutes, setReminderMinutes] = useState<number[] | null>(event ? null : [])
   const [reminderLoadFailed, setReminderLoadFailed] = useState(false)
   const [reminderLoadAttempt, setReminderLoadAttempt] = useState(0)
+  const reminderErrorDialogRef = useModalFocus(onClose, reminderLoadFailed)
   const recurrenceScope = (event as (CalendarEvent & { _seriesScope?: RecurrenceScope }) | undefined)?._seriesScope
   const shouldLoadRecurrence = Boolean(event?.series_id && recurrenceScope === 'following')
-  const [initialRecurrence, setInitialRecurrence] = useState<RecurrenceRule | null | undefined>(
+  const [recurrenceSource, setRecurrenceSource] = useState<Awaited<ReturnType<typeof getFollowingRecurrence>> | undefined>(
     shouldLoadRecurrence ? undefined : null
   )
 
@@ -1508,19 +1559,21 @@ function EventFormModalWithReminders({
   useEffect(() => {
     if (!event?.series_id || recurrenceScope !== 'following') return
 
-    getRecurrenceRule(event.series_id)
-      .then((rule) => setInitialRecurrence(rule))
-      .catch(() => setInitialRecurrence(null))
-  }, [event?.series_id, recurrenceScope])
+    let active = true
+    getFollowingRecurrence(event.series_id)
+      .then((loaded) => { if (active) { if (loaded) setRecurrenceSource(loaded); else setReminderLoadFailed(true) } })
+      .catch(() => { if (active) setReminderLoadFailed(true) })
+    return () => { active = false }
+  }, [event?.series_id, recurrenceScope, reminderLoadAttempt])
 
   if (reminderLoadFailed) {
     return (
       <div className="fixed inset-0 z-[70] grid place-items-center bg-stone-950/50 p-4">
-        <div role="alert" className="rounded-2xl bg-stone-50 p-5 text-stone-900 dark:bg-stone-900 dark:text-stone-100">
-          <p>기존 알람을 불러오지 못했어요.</p>
+        <div ref={reminderErrorDialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="알람을 불러오지 못했어요" className="rounded-2xl bg-stone-50 p-5 text-stone-900 dark:bg-stone-900 dark:text-stone-100">
+          <p role="alert">기존 알람을 불러오지 못했어요.</p>
           <div className="mt-3 flex justify-end gap-3">
             <button type="button" onClick={onClose} className="min-h-11 px-3">닫기</button>
-            <button type="button" className="min-h-11 rounded-xl bg-accent-600 px-3 text-white" onClick={() => {
+            <button type="button" className="min-h-11 rounded-xl bg-accent-700 px-3 text-white dark:bg-accent-300 dark:text-stone-950" onClick={() => {
               setReminderLoadFailed(false)
               setReminderLoadAttempt((attempt) => attempt + 1)
             }}>다시 시도</button>
@@ -1529,22 +1582,23 @@ function EventFormModalWithReminders({
       </div>
     )
   }
-  if (reminderMinutes === null || initialRecurrence === undefined) return null
+  if (reminderMinutes === null || recurrenceSource === undefined) return null
 
   return (
     <EventFormModal
       initial={event}
       initialDate={date}
       initialReminderMinutes={reminderMinutes}
-      initialRecurrence={initialRecurrence}
+      initialRecurrence={recurrenceSource?.rule ?? null}
       recurrenceScope={recurrenceScope}
       defaultLabelColor={defaultLabelColor}
       defaultLabelColorsByCalendar={defaultLabelColorsByCalendar}
       familyId={familyId}
       userId={userId}
+      onEnableEventAlarmPush={onEnableEventAlarmPush}
       calendars={calendars}
       onClose={onClose}
-      onSave={onSave}
+      onSave={(params) => onSave({ ...params, expectedRule: recurrenceSource?.snapshot })}
     />
   )
 }

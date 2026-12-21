@@ -3,15 +3,18 @@ import {
   createReminderGroup,
   updateReminderGroup,
   deleteReminderGroup,
+  getReminderGroupListSummaries,
   getReminderGroupMembers,
   getReminderGroupMembersForGroups,
   createReminderList,
   deleteReminderList,
   getReminderList,
+  getReminderListsWithPreviews,
   getReminderItems,
   addReminderItem,
   checkReminderItem,
   deleteReminderItem,
+  deleteReminderItemWithResult,
   clearReminderItems,
   renameReminderList,
   updateReminderListGroup,
@@ -21,10 +24,10 @@ import {
 } from '@/lib/reminder-lists'
 
 // Supabase 체이닝 쿼리 빌더 목업 팩토리
-function makeChain(result: { data: unknown; error: unknown }) {
+function makeChain(result: { data: unknown; error: unknown; status?: number }) {
   const p = Promise.resolve(result)
   const chain: Record<string, unknown> = {}
-  ;['select', 'insert', 'update', 'delete', 'eq', 'neq', 'in', 'ilike', 'order'].forEach((m) => {
+  ;['select', 'insert', 'update', 'delete', 'eq', 'neq', 'in', 'ilike', 'order', 'not', 'range'].forEach((m) => {
     chain[m] = jest.fn().mockReturnValue(chain)
   })
   chain.single = jest.fn().mockReturnValue(p)
@@ -119,10 +122,51 @@ describe('updateReminderGroup', () => {
   })
 })
 
+describe('getReminderGroupListSummaries', () => {
+  it('현재 가족의 그룹 연결 목록만 집계용으로 모두 페이지 조회한다', async () => {
+    const fixture = Array.from({ length: 501 }, (_, i) => ({
+      id: `list-${i}`, name: `목록 ${i}`, reminder_group_id: 'group-1',
+    }))
+    const first = makeChain({ data: fixture.slice(0, 500), error: null })
+    const last = makeChain({ data: fixture.slice(500), error: null })
+    mockFrom.mockReturnValueOnce(first).mockReturnValueOnce(last)
+    await expect(getReminderGroupListSummaries('fam-1')).resolves.toEqual(fixture)
+    expect(first.select).toHaveBeenCalledWith('id, name, reminder_group_id')
+    expect(first.eq).toHaveBeenCalledWith('family_id', 'fam-1')
+    expect(first.not).toHaveBeenCalledWith('reminder_group_id', 'is', null)
+    expect(first.range).toHaveBeenCalledWith(0, 499)
+    expect(last.range).toHaveBeenCalledWith(500, 999)
+  })
+
+  it('조회 실패를 0개로 취급하지 않는다', async () => {
+    mockFrom.mockReturnValue(makeChain({ data: null, error: { message: 'read failed' } }))
+    await expect(getReminderGroupListSummaries('fam-1')).rejects.toEqual({ message: 'read failed' })
+  })
+})
+
 describe('deleteReminderGroup', () => {
-  it('에러 없이 완료된다', async () => {
+  it('현재 가족과 그룹을 지정해 반환된 삭제 행을 확인한다', async () => {
+    const chain = makeChain({ data: { id: 'group-1' }, error: null })
+    mockFrom.mockReturnValue(chain)
+    await expect(deleteReminderGroup('fam-1', 'group-1')).resolves.toBe('deleted')
+    expect(chain.eq).toHaveBeenCalledWith('family_id', 'fam-1')
+    expect(chain.eq).toHaveBeenCalledWith('id', 'group-1')
+    expect(chain.select).toHaveBeenCalledWith('id')
+  })
+
+  it('RLS로 삭제된 행이 없으면 성공이 아니다', async () => {
     mockFrom.mockReturnValue(makeChain({ data: null, error: null }))
-    await expect(deleteReminderGroup('group-1')).resolves.toBeUndefined()
+    await expect(deleteReminderGroup('fam-1', 'group-1')).resolves.toBe('unavailable')
+  })
+
+  it('리마인더 그룹 외래 키만 목록 충돌로 해석한다', async () => {
+    const conflict = { code: '23503', message: 'violates shopping_lists_reminder_group_family_fkey' }
+    const unrelated = { code: '23503', message: 'different relation' }
+    mockFrom
+      .mockReturnValueOnce(makeChain({ data: null, error: conflict }))
+      .mockReturnValueOnce(makeChain({ data: null, error: unrelated }))
+    await expect(deleteReminderGroup('fam-1', 'group-1')).resolves.toBe('in-use')
+    await expect(deleteReminderGroup('fam-1', 'group-1')).rejects.toEqual(unrelated)
   })
 })
 
@@ -246,14 +290,36 @@ describe('updateReminderListGroup', () => {
 })
 
 describe('deleteReminderList', () => {
-  it('에러 없이 완료된다', async () => {
+  it('가족 범위에서 요청한 id가 반환된 경우에만 삭제 결과를 확인한다', async () => {
+    const chain = makeChain({ data: { id: 'list-1' }, error: null })
+    mockFrom.mockReturnValue(chain)
+    await expect(deleteReminderList('fam-1', 'list-1')).resolves.toBe(true)
+    expect(chain.eq).toHaveBeenCalledWith('family_id', 'fam-1')
+    expect(chain.eq).toHaveBeenCalledWith('id', 'list-1')
+    expect(chain.select).toHaveBeenCalledWith('id')
+  })
+
+  it('2xx로 반환된 0행은 삭제가 아니다', async () => {
     mockFrom.mockReturnValue(makeChain({ data: null, error: null }))
-    await expect(deleteReminderList('list-1')).resolves.toBeUndefined()
+    await expect(deleteReminderList('fam-1', 'list-1')).resolves.toBe(false)
   })
 
   it('error가 있으면 throw한다', async () => {
     mockFrom.mockReturnValue(makeChain({ data: null, error: { message: 'delete error' } }))
-    await expect(deleteReminderList('list-1')).rejects.toEqual({ message: 'delete error' })
+    await expect(deleteReminderList('fam-1', 'list-1')).rejects.toEqual({ message: 'delete error' })
+  })
+})
+
+describe('getReminderListsWithPreviews', () => {
+  it.each([401, 403])('HTTP %i 바깥 상태를 응답 본문 오류 코드가 없어도 보존한다', async (status) => {
+    mockFrom.mockReturnValueOnce(makeChain({ data: null, error: { message: 'fixture denied' }, status }))
+    await expect(getReminderListsWithPreviews('family-1')).rejects.toMatchObject({ status })
+  })
+
+  it('일반 연결 오류는 권한 거절로 바꾸지 않는다', async () => {
+    const error = { message: 'fixture offline' }
+    mockFrom.mockReturnValueOnce(makeChain({ data: null, error, status: 0 }))
+    await expect(getReminderListsWithPreviews('family-1')).rejects.toBe(error)
   })
 })
 
@@ -279,14 +345,29 @@ describe('getReminderList', () => {
 })
 
 describe('renameReminderList', () => {
-  it('에러 없이 완료된다', async () => {
-    mockFrom.mockReturnValue(makeChain({ data: null, error: null }))
-    await expect(renameReminderList('list-1', '코스트코')).resolves.toBeUndefined()
+  it('같은 가족·목록의 저장된 이름을 확인했을 때만 성공을 반환한다', async () => {
+    const chain = makeChain({ data: { family_id: 'family-1', id: 'list-1', name: '코스트코' }, error: null })
+    mockFrom.mockReturnValue(chain)
+    await expect(renameReminderList('family-1', 'list-1', '코스트코')).resolves.toBe(true)
+    expect(mockFrom).toHaveBeenCalledWith('shopping_lists')
+    expect(chain.update).toHaveBeenCalledWith({ name: '코스트코' })
+    expect(chain.eq).toHaveBeenNthCalledWith(1, 'id', 'list-1')
+    expect(chain.eq).toHaveBeenNthCalledWith(2, 'family_id', 'family-1')
+    expect(chain.select).toHaveBeenCalledWith('id,family_id,name')
+    expect(chain.maybeSingle).toHaveBeenCalledTimes(1)
   })
 
-  it('error가 있으면 throw한다', async () => {
+  it.each([null, { family_id: 'family-2', id: 'list-1', name: '코스트코' }, { family_id: 'family-1', id: 'list-2', name: '코스트코' }, { family_id: 'family-1', id: 'list-1', name: '다른 이름' }])(
+    '저장 결과가 대상과 맞지 않으면 성공으로 보지 않는다 (%j)',
+    async (data) => {
+      mockFrom.mockReturnValue(makeChain({ data, error: null }))
+      await expect(renameReminderList('family-1', 'list-1', '코스트코')).resolves.toBe(false)
+    }
+  )
+
+  it('error가 있으면 성공으로 간주하지 않는다', async () => {
     mockFrom.mockReturnValue(makeChain({ data: null, error: { message: 'update error' } }))
-    await expect(renameReminderList('list-1', '코스트코')).rejects.toEqual({ message: 'update error' })
+    await expect(renameReminderList('family-1', 'list-1', '코스트코')).rejects.toEqual({ message: 'update error' })
   })
 })
 
@@ -382,6 +463,19 @@ describe('deleteReminderItem', () => {
   it('error가 있으면 throw한다', async () => {
     mockFrom.mockReturnValue(makeChain({ data: null, error: { message: 'delete error' } }))
     await expect(deleteReminderItem('item-1')).rejects.toEqual({ message: 'delete error' })
+  })
+})
+
+describe('deleteReminderItemWithResult', () => {
+  it('그 목록에서 요청한 id가 반환된 경우에만 개별 삭제 결과를 확인한다', async () => {
+    const chain = makeChain({ data: { id: 'item-1' }, error: null })
+    mockFrom.mockReturnValue(chain)
+    await expect(deleteReminderItemWithResult('list-1', 'item-1')).resolves.toBe(true)
+    expect(chain.eq).toHaveBeenCalledWith('list_id', 'list-1')
+    expect(chain.eq).toHaveBeenCalledWith('id', 'item-1')
+    expect(chain.select).toHaveBeenCalledWith('id')
+    mockFrom.mockReturnValue(makeChain({ data: null, error: null }))
+    await expect(deleteReminderItemWithResult('list-1', 'item-1')).resolves.toBe(false)
   })
 })
 

@@ -8,6 +8,7 @@ let mockTabParam: string | null = null
 let mockAuthLoading = false
 let mockFamilyLoading = false
 let mockCalendarsLoading = false
+let mockCalendarsInitialLoading = false
 let mockAuthUser: { id: string } | null = { id: 'user-1' }
 let mockFamilyError: Error | null = null
 let mockCalendarsError: Error | null = null
@@ -39,6 +40,7 @@ jest.mock('@/hooks/useCalendars', () => ({
   useCalendars: () => ({
     calendars: [],
     loading: mockCalendarsLoading,
+    initialLoading: mockCalendarsInitialLoading,
     error: mockCalendarsError,
     reload: mockReloadCalendars,
   }),
@@ -111,6 +113,7 @@ describe('TabsShell', () => {
     mockAuthLoading = false
     mockFamilyLoading = false
     mockCalendarsLoading = false
+    mockCalendarsInitialLoading = false
     mockFamilyError = null
     mockCalendarsError = null
     mockAuthUser = { id: 'user-1' }
@@ -143,6 +146,7 @@ describe('TabsShell', () => {
 
   it('캘린더 데이터 로딩 중에는 viewport가 안정될 때까지 splash를 유지한다', () => {
     mockCalendarsLoading = true
+    mockCalendarsInitialLoading = true
     render(<TabsShell />)
     expect(screen.getByTestId('app-splash')).toBeInTheDocument()
     expect(screen.queryByTestId('calendar-tab')).not.toBeInTheDocument()
@@ -151,9 +155,11 @@ describe('TabsShell', () => {
 
   it('캘린더 데이터 로딩이 끝나면 splash를 닫고 셸을 마운트한다', () => {
     mockCalendarsLoading = true
+    mockCalendarsInitialLoading = true
     const { rerender } = render(<TabsShell />)
 
     mockCalendarsLoading = false
+    mockCalendarsInitialLoading = false
     rerender(<TabsShell />)
 
     expect(screen.queryByTestId('app-splash')).not.toBeInTheDocument()
@@ -294,6 +300,7 @@ describe('TabsShell', () => {
     expect(screen.getByTestId('app-splash')).toBeInTheDocument()
     expect(screen.getByRole('alertdialog')).toBeInTheDocument()
     expect(screen.getByText('앱을 시작하지 못했어요')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '앱 새로고침' })).toBeInTheDocument()
   })
 
   it('가족 초기 로딩 다시 시도 시 가족과 캘린더 로드를 모두 재시도한다', async () => {
@@ -314,6 +321,16 @@ describe('TabsShell', () => {
     expect(screen.queryByTestId('app-splash')).not.toBeInTheDocument()
     expect(screen.getByTestId('calendar-tab')).toHaveAttribute('data-calendars-error', 'true')
     expect(screen.getByTestId('bottom-nav')).toBeInTheDocument()
+  })
+
+  it('캘린더 재시도 중에는 오류가 있는 탭을 유지한다', () => {
+    mockCalendarsLoading = true
+    mockCalendarsError = new Error('calendar failed')
+    render(<TabsShell />)
+
+    expect(screen.queryByTestId('app-splash')).not.toBeInTheDocument()
+    expect(screen.getByTestId('calendar-tab')).toHaveAttribute('data-calendars-error', 'true')
+    expect(screen.getByTestId('calendar-tab')).toHaveAttribute('data-calendars-loading', 'true')
   })
 
   it('캘린더 로드 실패 중에도 URL로 선택한 리마인더 탭을 연다', async () => {

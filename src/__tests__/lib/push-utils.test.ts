@@ -45,3 +45,24 @@ it('구독이 없으면 추가 조회를 하지 않는다', async () => {
   expect(await dispatchPushNotifications([], 'payload')).toEqual({ sent: 0, removed: 0, failed: 0 })
   expect(mockRpc).not.toHaveBeenCalled()
 })
+
+it('공급자 오류에는 건수만 기록하고 만료 구독 정리 동작은 그대로 유지한다', async () => {
+  mockRpc.mockResolvedValue({ data: ['active', 'revoked'], error: null })
+  mockSend
+    .mockRejectedValueOnce({ statusCode: 410, body: 'private-provider-body' })
+    .mockRejectedValueOnce({ statusCode: 503, message: 'private-provider-message' })
+  const remove = { delete: jest.fn().mockReturnThis(), in: jest.fn().mockResolvedValue({ error: null }) }
+  mockFrom.mockReturnValueOnce(remove)
+  const log = jest.spyOn(console, 'error').mockImplementation(() => {})
+  try {
+    expect(await dispatchPushNotifications(subscriptions, 'private-payload-marker'))
+      .toEqual({ sent: 0, removed: 1, failed: 1 })
+    expect(mockSend).toHaveBeenCalledTimes(2)
+    expect(mockFrom.mock.calls).toEqual([['push_subscriptions']])
+    expect(remove.delete).toHaveBeenCalledTimes(1)
+    expect(remove.in).toHaveBeenCalledWith('id', ['active'])
+    expect(log.mock.calls).toEqual([['[push-utils] delivery_failed', { count: 1 }]])
+  } finally {
+    log.mockRestore()
+  }
+})

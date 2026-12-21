@@ -8,9 +8,20 @@ jest.mock('next/navigation', () => ({
   usePathname: () => '/calendar',
   useSearchParams: () => new URLSearchParams(window.location.search),
 }))
-jest.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 'tester' }, loading: false }) }))
+jest.mock('@/hooks/useAuth', () => ({
+  useAuth: () => ({
+    user: { id: 'tester' },
+    loading: false,
+    authGeneration: 1,
+    isAuthGenerationCurrent: (generation: number) => generation === 1,
+  }),
+}))
 jest.mock('@/hooks/useCalendars', () => ({
-  useCalendars: (familyId: string | null) => ({ calendars: [], loading: familyId === 'new-family' }),
+  useCalendars: (familyId: string | null) => ({
+    calendars: [],
+    loading: familyId === 'new-family',
+    initialLoading: familyId === 'new-family',
+  }),
 }))
 jest.mock('@/hooks/useUserPreferences', () => ({ useUserPreferences: () => ({ preferences: null }) }))
 jest.mock('@/components/tabs/CalendarTab', () => ({
@@ -43,6 +54,7 @@ it.each(['new-family', 'old-family'])('uses the join response for %s with no app
   })
   const view = render(<TabsShell />)
   fireEvent.click(await screen.findByRole('button', { name: /가족.*기존 가족/ }))
+  fireEvent.click(screen.getByRole('button', { name: '다른 가족에 합류' }))
   fireEvent.change(screen.getByRole('textbox', { name: '초대 코드' }), { target: { value: 'ABC123' } })
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: '합류' })) })
   expect(joined).toBe(true)
@@ -51,5 +63,5 @@ it.each(['new-family', 'old-family'])('uses the join response for %s with no app
   expect(await screen.findByTestId('reminder-family')).toHaveTextContent(joinedFamilyId)
   expect(screen.getByTestId('calendar-family')).toHaveTextContent(joinedFamilyId)
   expect(screen.queryByText('앱을 시작하지 못했어요')).not.toBeInTheDocument()
-  expect(api.mock.calls.filter(([path]) => path === '/api/family/me')).toHaveLength(1)
+  expect(api.mock.calls.filter(([path]) => path === '/api/family/me')).toHaveLength(joinedFamilyId === 'new-family' ? 2 : 1)
 })

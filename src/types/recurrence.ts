@@ -63,6 +63,14 @@ export function formatRecurrenceDate(date: string): string {
   return `${value.getFullYear()}년 ${value.getMonth() + 1}월 ${value.getDate()}일`
 }
 
+const cutoffDateFormatter = new Intl.DateTimeFormat('ko-KR', {
+  month: 'long', day: 'numeric', timeZone: 'UTC',
+})
+
+export function formatRecurrenceCutoffDate(date: string): string {
+  return cutoffDateFormatter.format(new Date(date + 'T00:00:00Z'))
+}
+
 export function getRecurrenceEndCapYears(freq: RecurrenceFreq): number {
   return freq === 'yearly' || freq === 'lunar_yearly' ? 20 : 2
 }

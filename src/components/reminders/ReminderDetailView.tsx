@@ -1,6 +1,8 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ConfirmationDialog } from '@/components/ConfirmationDialog'
+import { DeletionStatus, type DeletionStatusHandle } from '@/components/reminders/DeletionStatus'
 import { ArrowLeft, ListChecks, Plus } from 'lucide-react'
 import {
   DndContext,
@@ -17,6 +19,7 @@ import {
   addReminderItem,
   checkReminderItem,
   deleteReminderItem,
+  deleteReminderItemWithResult,
   clearReminderItems,
   renameReminderItem,
   reorderReminderItems,
@@ -35,7 +38,7 @@ export type ReminderPreviewRead = { items: Promise<ReminderItemType[]>; order: n
 type AddSession =
   | null
   | { mode: 'bottom' }
-  | { mode: 'inline'; anchorItemId: string }
+  | { mode: 'inline'; anchorItemId: string; token: symbol; completedAnchorId?: string }
 
 const compareItems = (a: ReminderItemType, b: ReminderItemType) =>
   a.sort_order - b.sort_order || a.created_at.localeCompare(b.created_at)
@@ -66,6 +69,7 @@ function restoreRemovedItems(current: DetailItem[], removed: DetailItem[]): Deta
 
 interface Props {
   listId: string
+  isActive?: boolean
   user: User
   groups?: ReminderGroup[]
   onClose: () => void
@@ -80,6 +84,7 @@ interface Props {
 
 export function ReminderDetailView({
   listId,
+  isActive = true,
   user,
   groups = [],
   onClose,
@@ -103,7 +108,10 @@ export function ReminderDetailView({
   const [clearingItems, setClearingItems] = useState(false)
   const [itemWritePending, setItemWritePending] = useState(false)
   const addInputRef = useRef<HTMLInputElement>(null)
+  const addWriteRef = useRef(false)
   const shellRef = useRef<HTMLDivElement>(null)
+  const titleRef = useRef<HTMLHeadingElement>(null)
+  const deletionStatusRef = useRef<DeletionStatusHandle>(null)
   const mountedRef = useRef(false)
   const itemSyncRef = useRef({
     latest: 0,
@@ -139,7 +147,7 @@ export function ReminderDetailView({
 
   const closeAddSessionIfDraftEmpty = useCallback(() => {
     const input = addInputRef.current
-    if (input?.getAttribute('aria-busy') === 'true') return
+    if (input?.closest('[data-preserve-session]')) return
     if (input?.value.trim()) return
     setAddSession(null)
   }, [])
@@ -313,7 +321,7 @@ export function ReminderDetailView({
       if (!(target instanceof Node) || !input || !shell || !shell.contains(target)) return
 
       if (input === target || input.contains(target)) return
-      if (target instanceof Element && target.closest('form')?.contains(input)) return
+      if (target instanceof Element && target.closest('[data-reminder-add-session]')?.contains(input)) return
 
       closeAddSessionIfDraftEmpty()
     }
@@ -344,7 +352,8 @@ export function ReminderDetailView({
     afterItemId?: string,
     optimisticId = crypto.randomUUID()
   ): Promise<ReminderItemType | null> => {
-    setMutationError(null)
+    if (addWriteRef.current) return null
+    addWriteRef.current = true
     const optimisticItem: DetailItem = {
       id: optimisticId,
       list_id: listId,
@@ -386,36 +395,34 @@ export function ReminderDetailView({
       setItems((currentItems) => (
         currentItems.filter((item) => item.id !== optimisticItem.id)
       ))
-      setMutationError('아이템을 저장하지 못했어요')
       return null
     } finally {
+      addWriteRef.current = false
       finishItemWrite()
     }
   }, [beginItemWrite, broadcast, finishItemWrite, listId, setItems, user.id])
 
   const handleBottomAdd = useCallback(
-    async (name: string): Promise<boolean> => {
-      const createdItem = await handleAddItem(name)
-      if (createdItem) {
-        requestAnimationFrame(() => {
-          addInputRef.current?.focus()
-        })
-      }
-      return createdItem !== null
-    },
+    async (name: string) => (await handleAddItem(name)) !== null,
     [handleAddItem]
   )
 
   const handleInlineAdd = useCallback(
-    (afterItemId: string, pendingAnchor = false) =>
+    (origin: Extract<AddSession, { mode: 'inline' }>, afterItemId?: string) =>
       async (name: string): Promise<boolean> => {
-        if (pendingAnchor) return false
+        if (addWriteRef.current) return false
         const optimisticId = crypto.randomUUID()
-        setAddSession({ mode: 'inline', anchorItemId: optimisticId })
+        setAddSession((session) =>
+          session?.mode === 'inline' && session.token === origin.token && session.anchorItemId === origin.anchorItemId
+            ? { ...session, anchorItemId: optimisticId }
+            : session
+        )
         const createdItem = await handleAddItem(name, afterItemId, optimisticId)
-        setAddSession((session) => session?.mode === 'inline' && session.anchorItemId === optimisticId
-          ? { mode: 'inline', anchorItemId: createdItem?.id ?? afterItemId }
-          : session)
+        setAddSession((session) =>
+          session?.mode === 'inline' && session.token === origin.token && session.anchorItemId === optimisticId
+            ? { ...session, anchorItemId: createdItem?.id ?? origin.anchorItemId }
+            : session
+        )
         return createdItem !== null
       },
     [handleAddItem]
@@ -468,6 +475,7 @@ export function ReminderDetailView({
   }
 
   const handleDelete = async (itemId: string) => {
+    const currentStatus = deletionStatusRef.current
     setDeleteConfirmItem(null)
     const previousItem = items.find((item) => item.id === itemId)
     if (!previousItem || previousItem.pending) return
@@ -481,8 +489,13 @@ export function ReminderDetailView({
     setItems((prev) => prev.filter((item) => item.id !== itemId))
 
     try {
-      await deleteReminderItem(itemId)
+      const deleted = await deleteReminderItemWithResult(listId, itemId)
+      if (!deleted) {
+        itemSyncRef.current.refreshQueued = true
+        return
+      }
       broadcast()
+      if (currentStatus === deletionStatusRef.current) currentStatus?.announce('항목을 삭제했어요')
     } catch (e) {
       console.error('[ReminderDetailView] deleteReminderItem failed:', e)
       setItems((prev) => restoreRemovedItems(prev, [previousItem]))
@@ -630,16 +643,18 @@ export function ReminderDetailView({
     ? groups.find((group) => group.id === list.reminder_group_id) ?? null
     : null
   const handleAdvanceEdit = useCallback((itemId: string) => {
+    const token = Symbol()
+    const completedAnchorId = items.find((item) => item.id === itemId)?.is_checked ? itemId : undefined
     setEditingItemId((currentItemId) => {
       if (currentItemId !== itemId) return currentItemId
 
-      setAddSession({ mode: 'inline', anchorItemId: itemId })
+      setAddSession({ mode: 'inline', anchorItemId: itemId, token, completedAnchorId })
       requestAnimationFrame(() => {
         addInputRef.current?.focus()
       })
       return null
     })
-  }, [])
+  }, [items])
   const handleEditStart = useCallback((itemId: string) => {
     setAddSession(null)
     setDeleteConfirmItem(null)
@@ -674,6 +689,57 @@ export function ReminderDetailView({
   const handleConfirmClear = () => {
     void handleClearItems()
   }
+
+  // A single keyed add control retains its draft even across optimistic ID changes.
+  // Opening from a completed row keeps that visual slot; writes still advance the real insertion anchor.
+  const inlineSession = addSession?.mode === 'inline' ? addSession : null
+  const inlineAnchor = inlineSession ? items.find((item) => item.id === inlineSession.anchorItemId) : undefined
+  const renderedCheckedItems = list?.type === 'strikethrough' ? checkedItems : []
+  const displayAnchorId = inlineSession?.completedAnchorId ?? inlineAnchor?.id
+  const hasDisplayAnchor = uncheckedItems.some((item) => item.id === displayAnchorId) ||
+    renderedCheckedItems.some((item) => item.id === displayAnchorId)
+  const addControl = addSession && (
+    <AddItemInput
+      key="add-item-input"
+      ref={addInputRef}
+      onAdd={inlineSession ? handleInlineAdd(inlineSession, inlineAnchor?.id) : handleBottomAdd}
+      onCancelEmpty={closeAddSessionIfDraftEmpty}
+      inline
+      testId={inlineSession ? 'inline-add-item-input' : 'bottom-add-item-input'}
+    />
+  )
+  const renderItem = (item: DetailItem) => (
+    <ReminderItem
+      key={'item:' + item.id}
+      item={item}
+      listType={list?.type === 'delete' ? 'delete' : 'strikethrough'}
+      onCheck={handleCheck}
+      onDelete={() => {
+        setAddSession(null)
+        setDeleteConfirmItem(item)
+      }}
+      onRename={handleRename}
+      isEditing={editingItemId === item.id}
+      onEditStart={handleEditStart}
+      onEditEnd={handleEditEnd}
+      onAdvanceEdit={handleAdvanceEdit}
+      draggable={!item.is_checked}
+      dragDisabled={hasPendingItems}
+      pending={item.pending}
+    />
+  )
+  const reminderRows = [
+    ...uncheckedItems.flatMap((item) => [renderItem(item), ...(displayAnchorId === item.id ? [addControl] : [])]),
+    ...(addSession && !hasDisplayAnchor ? [addControl] : []),
+    ...(renderedCheckedItems.length > 0 ? [
+      <div key="completed-heading" className="px-4 py-2 mt-2">
+        <p className="text-xs font-semibold text-stone-600 dark:text-stone-400 uppercase tracking-wide">
+          완료 ({renderedCheckedItems.length})
+        </p>
+      </div>,
+      ...renderedCheckedItems.flatMap((item) => [renderItem(item), ...(displayAnchorId === item.id ? [addControl] : [])]),
+    ] : []),
+  ]
 
   return (
     <div
@@ -714,16 +780,16 @@ export function ReminderDetailView({
           <div className="flex items-center gap-3 px-4 py-5 border-b border-stone-100 dark:border-stone-800">
             <button
               onClick={onClose}
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-stone-400 transition-colors hover:bg-stone-100 hover:text-stone-700 dark:hover:bg-stone-800 dark:hover:text-stone-200"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-stone-600 dark:text-stone-400 transition-colors hover:bg-stone-100 hover:text-stone-700 dark:hover:bg-stone-800 dark:hover:text-stone-200"
               aria-label="목록으로 돌아가기"
             >
               <ArrowLeft size={20} />
             </button>
             <div className="min-w-0 flex-1">
-              <h2 className="text-xl font-bold text-stone-800 dark:text-stone-100">
+              <h2 ref={titleRef} tabIndex={-1} className="text-xl font-bold text-stone-800 dark:text-stone-100">
                 {list?.name ?? '리마인더'}
               </h2>
-              <p className="text-xs text-stone-400 dark:text-stone-500 mt-0.5">
+              <p className="text-xs text-stone-600 dark:text-stone-400 mt-0.5">
                 {uncheckedItems.length > 0
                   ? `${uncheckedItems.length}개 남음`
                   : items.length > 0
@@ -736,7 +802,7 @@ export function ReminderDetailView({
                 type="button"
                 onClick={handleOpenClearConfirm}
                 disabled={itemWritePending}
-                className="h-10 shrink-0 rounded-xl border border-red-200 px-3 text-sm font-semibold text-red-500 transition-colors hover:bg-red-50 disabled:opacity-50 dark:border-red-900/60 dark:hover:bg-red-950/30"
+                className="h-10 shrink-0 rounded-xl border border-red-200 px-3 text-sm font-semibold text-red-700 dark:text-red-400 transition-colors hover:bg-red-50 disabled:opacity-50 dark:border-red-900/60 dark:hover:bg-red-950/30"
                 aria-label="아이템 비우기"
               >
                 비우기
@@ -752,7 +818,7 @@ export function ReminderDetailView({
               />
               <label
                 htmlFor="reminder-list-group"
-                className="shrink-0 text-xs font-semibold text-stone-400 dark:text-stone-500"
+                className="shrink-0 text-xs font-semibold text-stone-600 dark:text-stone-400"
               >
                 그룹
               </label>
@@ -761,7 +827,7 @@ export function ReminderDetailView({
                 value={list.reminder_group_id ?? ''}
                 disabled={groupSaving}
                 onChange={(event) => void handleGroupChange(event.target.value)}
-                className="min-w-0 flex-1 rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-2 text-sm font-medium text-stone-700 outline-none transition-colors focus:ring-2 focus:ring-accent-300 disabled:opacity-50 dark:border-stone-700 dark:bg-stone-900 dark:text-stone-200"
+                className="min-w-0 flex-1 rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-2 text-sm pwa-focus-min font-medium text-stone-700 outline-none transition-colors focus:ring-2 focus:ring-accent-300 disabled:opacity-50 dark:border-stone-700 dark:bg-stone-900 dark:text-stone-200"
               >
                 <option value="">가족 전체</option>
                 {groups.map((group) => (
@@ -790,7 +856,7 @@ export function ReminderDetailView({
               <div className="flex flex-col items-center justify-center py-24 text-center">
                 <div className="text-5xl mb-4">📝</div>
                 <p className="text-stone-500 dark:text-stone-400 font-medium">아직 아이템이 없어요</p>
-                <p className="text-sm text-stone-400 dark:text-stone-500 mt-1">오른쪽 아래에서 추가해보세요</p>
+                <p className="text-sm text-stone-600 dark:text-stone-400 mt-1">오른쪽 아래에서 추가해보세요</p>
               </div>
             )}
 
@@ -799,85 +865,9 @@ export function ReminderDetailView({
                 items={uncheckedItems.map((item) => item.id)}
                 strategy={verticalListSortingStrategy}
               >
-                {uncheckedItems.flatMap((item) => [
-                  <ReminderItem
-                    key={item.id}
-                    item={item}
-                    listType={list?.type === 'delete' ? 'delete' : 'strikethrough'}
-                    onCheck={handleCheck}
-                    onDelete={() => {
-                      setAddSession(null)
-                      setDeleteConfirmItem(item)
-                    }}
-                    onRename={handleRename}
-                    isEditing={editingItemId === item.id}
-                    onEditStart={handleEditStart}
-                    onEditEnd={handleEditEnd}
-                    onAdvanceEdit={handleAdvanceEdit}
-                    draggable
-                    dragDisabled={hasPendingItems}
-                    pending={item.pending}
-                  />,
-                  ...(addSession?.mode === 'inline' && addSession.anchorItemId === item.id ? [
-                    <AddItemInput
-                      key="inline-add"
-                      ref={addInputRef}
-                      onAdd={handleInlineAdd(item.id, item.pending)}
-                      onCancelEmpty={closeAddSessionIfDraftEmpty}
-                      inline
-                      testId="inline-add-item-input"
-                    />
-                  ] : []),
-                ])}
+                {reminderRows}
               </SortableContext>
             </DndContext>
-
-            {addSession?.mode === 'bottom' && (
-              <AddItemInput
-                ref={addInputRef}
-                onAdd={handleBottomAdd}
-                onCancelEmpty={closeAddSessionIfDraftEmpty}
-                inline
-                testId="bottom-add-item-input"
-              />
-            )}
-
-            {list?.type === 'strikethrough' && checkedItems.length > 0 && (
-              <>
-                <div className="px-4 py-2 mt-2">
-                  <p className="text-xs font-semibold text-stone-400 dark:text-stone-500 uppercase tracking-wide">
-                    완료 ({checkedItems.length})
-                  </p>
-                </div>
-                {checkedItems.map((item) => (
-                  <div key={item.id}>
-                    <ReminderItem
-                      item={item}
-                      listType="strikethrough"
-                      onCheck={handleCheck}
-                      onDelete={() => {
-                        setAddSession(null)
-                        setDeleteConfirmItem(item)
-                      }}
-                      onRename={handleRename}
-                      isEditing={editingItemId === item.id}
-                      onEditStart={handleEditStart}
-                      onEditEnd={handleEditEnd}
-                      onAdvanceEdit={handleAdvanceEdit}
-                    />
-                    {addSession?.mode === 'inline' && addSession.anchorItemId === item.id && (
-                      <AddItemInput
-                        ref={addInputRef}
-                        onAdd={handleInlineAdd(item.id)}
-                        onCancelEmpty={closeAddSessionIfDraftEmpty}
-                        inline
-                        testId="inline-add-item-input"
-                      />
-                    )}
-                  </div>
-                ))}
-              </>
-            )}
           </div>
 
           {showFloatingAddButton && (
@@ -885,7 +875,7 @@ export function ReminderDetailView({
               type="button"
               onClick={handleOpenBottomAdd}
               disabled={clearingItems}
-              className="absolute right-4 bottom-4 z-30 flex h-11 w-11 items-center justify-center rounded-full bg-accent-400 text-white shadow-lg transition-colors hover:bg-accent-500 focus:outline-none focus:ring-2 focus:ring-accent-300"
+              className="absolute right-4 bottom-4 z-30 flex h-11 w-11 items-center justify-center rounded-full bg-accent-700 text-white shadow-lg transition-colors dark:bg-accent-300 dark:text-stone-950 focus:outline-none focus:ring-2 focus:ring-accent-300"
               aria-label="아이템 추가"
               data-testid="floating-add-item-button"
             >
@@ -893,39 +883,19 @@ export function ReminderDetailView({
             </button>
           )}
 
+          {isActive && <DeletionStatus ref={deletionStatusRef} position="detail" />}
+
           {deleteConfirmItem && (
-            <div
-              role="dialog"
-              aria-modal="true"
-              aria-labelledby="reminder-item-delete-title"
-              className="fixed inset-0 z-[60] flex items-end justify-center p-4 sm:items-center"
-            >
-              <div className="absolute inset-0 bg-black/40" onClick={handleCancelDelete} />
-              <div className="relative w-full rounded-2xl bg-stone-50 p-6 shadow-xl dark:bg-stone-900 sm:max-w-xs">
-                <p id="reminder-item-delete-title" className="mb-1 font-semibold text-stone-800 dark:text-stone-100">
-                  아이템 삭제
-                </p>
-                <p className="mb-6 text-sm text-stone-500 dark:text-stone-400">
-                  &ldquo;{deleteConfirmItem.name}&rdquo;을(를) 삭제할까요?
-                </p>
-                <div className="flex gap-3">
-                  <button
-                    onClick={handleCancelDelete}
-                    className="flex-1 rounded-xl bg-stone-100 py-2.5 text-sm font-semibold text-stone-700 transition-colors hover:bg-stone-200 dark:bg-stone-800 dark:text-stone-300 dark:hover:bg-stone-700"
-                    aria-label="취소"
-                  >
-                    취소
-                  </button>
-                  <button
-                    onClick={handleConfirmDelete}
-                    className="flex-1 rounded-xl bg-red-500 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-red-600"
-                    aria-label="삭제 확인"
-                  >
-                    삭제
-                  </button>
-                </div>
-              </div>
-            </div>
+            <ConfirmationDialog
+              title="아이템 삭제"
+              description={<>“{deleteConfirmItem.name}”을(를) 삭제할까요?</>}
+              confirmLabel="삭제"
+              confirmAriaLabel="삭제 확인"
+              layout="detail"
+              onCancel={handleCancelDelete}
+              onConfirm={handleConfirmDelete}
+              fallbackFocus={() => titleRef.current}
+            />
           )}
 
           {clearConfirmOpen && (
@@ -998,14 +968,14 @@ function DetailStateShell({
         </button>
         <div>
           <h2 className="text-xl font-bold text-stone-800 dark:text-stone-100">리마인더</h2>
-          <p className="text-xs text-stone-400 dark:text-stone-500 mt-0.5">{title}</p>
+          <p className="text-xs text-stone-600 dark:text-stone-400 mt-0.5">{title}</p>
         </div>
       </div>
 
       <div className="flex-1 min-h-0 flex flex-col items-center justify-center px-6 text-center">
         <ListChecks size={48} className="mb-4 text-stone-300 dark:text-stone-600" />
         <p className="text-stone-600 dark:text-stone-300 font-medium">{title}</p>
-        <p className="text-sm text-stone-400 dark:text-stone-500 mt-2">{description}</p>
+        <p className="text-sm text-stone-600 dark:text-stone-400 mt-2">{description}</p>
         <div className="mt-6 flex gap-2">
           <button
             onClick={onAction}

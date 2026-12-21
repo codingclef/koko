@@ -168,7 +168,7 @@ Current behavior:
 - 아이템 추가/체크/삭제/이름 변경
 - 목록/아이템 drag-and-drop 정렬
 - 생성 계열 optimistic UI + 서버 row 치환
-- 가족별 module-level cache로 탭 전환과 상세 진입 시 초기 스피너를 최소화
+- keep-alive 탭에서만 이전 화면 상태를 유지하며, 계정·가족 변경과 그룹 조회 경계에서는 권한이 적용된 목록을 다시 조회
 - 상세 상태는 별도 페이지가 아니라 `/calendar?tab=reminders&list=<id>` search param으로 유지한다
 
 ### Settings And Preferences

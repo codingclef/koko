@@ -2,7 +2,7 @@ import { render, screen, waitFor, act } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { User } from '@supabase/supabase-js'
 import type { ReminderItem } from '@/lib/reminder-lists'
-import { ReminderTab, clearReminderTabCache } from '@/components/tabs/ReminderTab'
+import { ReminderTab } from '@/components/tabs/ReminderTab'
 
 const mockCreateReminderList = jest.fn()
 const mockGetReminderGroups = jest.fn()
@@ -48,15 +48,18 @@ jest.mock('@/components/reminders/ReminderGroupListSheet', () => ({
     groups,
     familyMembers,
     onClose,
+    onViewGroupLists,
   }: {
     groups: Array<{ id: string; name: string }>
     familyMembers: Array<{ user_id: string }>
     onClose: () => void
+    onViewGroupLists: (groupId: string) => void
   }) => (
     <div>
       <p>groups:{groups.length}</p>
       <p>members:{familyMembers.length}</p>
       <button onClick={onClose}>close-groups</button>
+      {groups.map((group) => <button key={group.id} onClick={() => onViewGroupLists(group.id)}>view-group:{group.name}</button>)}
     </div>
   ),
 }))
@@ -102,17 +105,23 @@ jest.mock('@dnd-kit/sortable', () => ({
 }))
 
 jest.mock('@/components/reminders/ReminderListCard', () => ({
+  createReminderRenameDraftStore: jest.requireActual<typeof import('@/components/reminders/ReminderListCard')>(
+    '@/components/reminders/ReminderListCard',
+  ).createReminderRenameDraftStore,
   ReminderListCard: ({
     list,
     onOpen,
+    onDelete,
     previewItems,
   }: {
     list: { id: string; name: string }
     onOpen: (listId: string) => void
+    onDelete: (listId: string) => void
     previewItems: { id: string; name: string }[]
   }) => (
     <div>
       <button onClick={() => onOpen(list.id)}>{list.name}</button>
+      <button onClick={() => onDelete(list.id)}>delete:{list.name}</button>
       {previewItems.map((item) => <span key={item.id}>{item.name}</span>)}
     </div>
   ),
@@ -154,7 +163,6 @@ jest.mock('@/components/reminders/ReminderDetailView', () => ({
 describe('ReminderTab', () => {
   beforeEach(() => {
     jest.clearAllMocks()
-    clearReminderTabCache()
     mockListParam = null
     mockPendingPreview = null
     mockPreviewItems = []
@@ -169,6 +177,13 @@ describe('ReminderTab', () => {
 
   afterAll(() => {
     consoleErrorSpy.mockRestore()
+  })
+
+  it('빈 목록 안내를 한 곳에서 표시하고 추가 버튼 위치를 알려준다', async () => {
+    render(<ReminderTab user={{ id: 'user-1' } as User} familyId="fam-1" isInitializing={false} />)
+    expect(await screen.findByText('아직 리마인더가 없어요')).toBeInTheDocument()
+    expect(screen.getByText('오른쪽 위 + 버튼으로 목록을 만들어보세요.')).toBeInTheDocument()
+    expect(screen.queryByText('리마인더를 만들어보세요')).not.toBeInTheDocument()
   })
 
   it('refreshOnSubscribed: false를 전달하지 않는다', async () => {
@@ -289,6 +304,123 @@ describe('ReminderTab', () => {
     })
 
     expect(screen.queryByText('첫째 가족 목록')).not.toBeInTheDocument()
+  })
+
+  it('같은 가족에서도 계정 변경 후 이전 권한의 캐시와 관리 화면을 사용하지 않는다', async () => {
+    const user = userEvent.setup()
+    mockGetReminderListsWithPreviews.mockResolvedValueOnce([{
+      id: 'list-private', family_id: 'fam-1', created_by: 'user-1', name: '이전 계정의 목록',
+      reminder_group_id: 'group-secret', type: 'strikethrough', sort_order: 0,
+      created_at: '2026-01-01T00:00:00Z', previewItems: [],
+    }]).mockRejectedValueOnce(new Error('new actor read failed'))
+    const { rerender } = render(<ReminderTab user={{ id: 'user-1' } as User} familyId="fam-1" isInitializing={false} />)
+    await screen.findByText('이전 계정의 목록')
+    await user.click(screen.getByRole('button', { name: '리마인더 그룹 관리' }))
+    expect(screen.getByText('groups:0')).toBeInTheDocument()
+
+    rerender(<ReminderTab user={{ id: 'user-2' } as User} familyId="fam-1" isInitializing={false} />)
+    expect(screen.queryByText('이전 계정의 목록')).not.toBeInTheDocument()
+    expect(screen.queryByText('groups:0')).not.toBeInTheDocument()
+    await screen.findByText('목록을 불러오지 못했어요')
+  })
+
+  it('관리 화면에서 그룹 목록을 누르면 기존 그룹 필터만 사용한다', async () => {
+    const user = userEvent.setup()
+    const base = { family_id: 'fam-1', type: 'strikethrough', created_by: 'user-1', created_at: '2026-01-01T00:00:00Z', sort_order: 0 }
+    mockGetReminderGroups.mockResolvedValue([{ ...base, id: 'group-1', name: '집안일', color: '#3b82f6' }])
+    mockGetReminderListsWithPreviews.mockResolvedValue([
+      { ...base, id: 'list-1', reminder_group_id: 'group-1', name: '장보기', previewItems: [] },
+      { ...base, id: 'list-2', reminder_group_id: null, name: '가족 목록', previewItems: [] },
+    ])
+    render(<ReminderTab user={{ id: 'user-1' } as User} familyId="fam-1" isInitializing={false} />)
+    await screen.findByText('가족 목록')
+    await user.click(screen.getByRole('button', { name: '리마인더 그룹 관리' }))
+    await user.click(await screen.findByRole('button', { name: 'view-group:집안일' }))
+    expect(screen.getByRole('button', { name: '집안일' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByText('장보기')).toBeInTheDocument()
+    expect(screen.queryByText('가족 목록')).not.toBeInTheDocument()
+    expect(mockDeleteReminderGroup).not.toHaveBeenCalled()
+  })
+
+  it('관리에서 그룹을 열면 예전 제목과 항목을 감추고 최신 응답으로만 재시도한다', async () => {
+    const user = userEvent.setup()
+    const base = { family_id: 'fam-1', type: 'strikethrough', created_by: 'user-1', created_at: '2026-01-01T00:00:00Z', sort_order: 0 }
+    const stillVisible = { ...base, id: 'list-2', reminder_group_id: 'group-1', name: '볼 수 있는 목록', previewItems: [] }
+    const oldList = { ...base, id: 'list-1', reminder_group_id: 'group-1', name: '이전 제목', previewItems: [
+      { id: 'item-1', name: '이전 항목', is_checked: false, sort_order: 0 },
+    ] }
+    mockGetReminderGroups.mockResolvedValue([{ ...base, id: 'group-1', name: '집안일', color: '#3b82f6' }])
+    let finishOlder!: (lists: Array<typeof oldList | typeof stillVisible>) => void
+    let failFresh!: (error: Error) => void
+    mockGetReminderListsWithPreviews
+      .mockResolvedValueOnce([oldList, stillVisible])
+      .mockReturnValueOnce(new Promise(resolve => { finishOlder = resolve }))
+      .mockReturnValueOnce(new Promise((_, reject) => { failFresh = reject }))
+      .mockResolvedValueOnce([stillVisible])
+    render(<ReminderTab user={{ id: 'user-1' } as User} familyId="fam-1" isInitializing={false} />)
+    await screen.findByText('이전 항목')
+    const refresh = mockUseRealtimeSync.mock.lastCall?.[1] as () => void
+    act(() => { refresh() })
+    await user.click(screen.getByRole('button', { name: '리마인더 그룹 관리' }))
+    await user.click(await screen.findByRole('button', { name: 'view-group:집안일' }))
+    expect(screen.getByRole('status', { name: '리마인더 불러오는 중' })).toBeInTheDocument()
+    expect(screen.queryByText('이전 제목')).not.toBeInTheDocument()
+    await act(async () => { failFresh(new Error('latest transport failed')) })
+    await act(async () => { finishOlder([oldList, stillVisible]) })
+    expect(screen.queryByText('이전 항목')).not.toBeInTheDocument()
+    expect(screen.getByText('목록을 불러오지 못했어요')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '다시 시도' }))
+    await screen.findByText('볼 수 있는 목록')
+    expect(screen.queryByText('이전 제목')).not.toBeInTheDocument()
+    expect(mockDeleteReminderGroup).not.toHaveBeenCalled()
+    expect(mockUpdateReminderGroup).not.toHaveBeenCalled()
+    expect(mockBroadcast).not.toHaveBeenCalled()
+  })
+
+  it('같은 계정·가족 조합으로 다시 들어갈 때 예전 사본을 다시 사용하지 않는다', async () => {
+    const user = { id: 'user-1' } as User
+    const original = <ReminderTab user={user} familyId="fam-1" isInitializing={false} />
+    mockGetReminderListsWithPreviews.mockResolvedValueOnce([{
+      id: 'list-private', family_id: 'fam-1', created_by: 'user-1', name: '이전 목록',
+      reminder_group_id: 'group-private', type: 'strikethrough', sort_order: 0,
+      created_at: '2026-01-01T00:00:00Z', previewItems: [],
+    }]).mockResolvedValueOnce([]).mockRejectedValueOnce(new Error('cannot revalidate'))
+    const { rerender } = render(original)
+    await screen.findByText('이전 목록')
+    rerender(<ReminderTab user={user} familyId="fam-2" isInitializing={false} />)
+    await screen.findByText('아직 리마인더가 없어요')
+    rerender(original)
+    expect(screen.queryByText('이전 목록')).not.toBeInTheDocument()
+    await screen.findByText('목록을 불러오지 못했어요')
+    expect(screen.queryByText('이전 목록')).not.toBeInTheDocument()
+  })
+
+  it.each(['success', 'zero', 'error', 'hidden'])('삭제 목록 성공 알림은 실제 행이 확인된 현재 열린 화면에서만 표시한다 (%s)', async (outcome) => {
+    const user = userEvent.setup()
+    const props = { user: { id: 'user-1' } as User, familyId: 'fam-1', isInitializing: false }
+    mockGetReminderListsWithPreviews.mockResolvedValueOnce([{
+      id: 'list-1', family_id: 'fam-1', created_by: 'user-1', name: '장보기',
+      reminder_group_id: null, type: 'strikethrough', sort_order: 0,
+      created_at: '2026-01-01T00:00:00Z', previewItems: [],
+    }])
+    let finish!: (value: boolean) => void
+    let fail!: (error: Error) => void
+    mockDeleteReminderList.mockReturnValueOnce(new Promise((resolve, reject) => { finish = resolve; fail = reject }))
+    const { rerender } = render(<ReminderTab {...props} />)
+    await user.click(await screen.findByRole('button', { name: 'delete:장보기' }))
+    expect(mockDeleteReminderList).toHaveBeenCalledWith('fam-1', 'list-1')
+    expect(screen.queryByText('목록을 삭제했어요')).not.toBeInTheDocument()
+    if (outcome === 'hidden') {
+      rerender(<ReminderTab {...props} isActive={false} />)
+      rerender(<ReminderTab {...props} isActive />)
+    }
+    await act(async () => {
+      if (outcome === 'error') fail(new Error('fixture failure'))
+      else finish(outcome !== 'zero')
+    })
+    if (outcome === 'success') expect(screen.getByRole('status')).toHaveTextContent('목록을 삭제했어요')
+    else expect(screen.queryByText('목록을 삭제했어요')).not.toBeInTheDocument()
+    if (outcome === 'error') expect(screen.getByText('목록을 삭제하지 못했어요')).toBeInTheDocument()
   })
 
   it('목록 카드 열기 시 canonical reminder detail URL로 push한다', async () => {
@@ -457,7 +589,7 @@ describe('ReminderTab', () => {
         updated_at: '2026-01-01T00:00:00Z',
       },
     ])
-    mockGetReminderListsWithPreviews.mockResolvedValueOnce([
+    mockGetReminderListsWithPreviews.mockResolvedValue([
       {
         id: 'list-1',
         family_id: 'fam-1',
@@ -509,7 +641,7 @@ describe('ReminderTab', () => {
         updated_at: '2026-01-01T00:00:00Z',
       },
     ])
-    mockGetReminderListsWithPreviews.mockResolvedValueOnce([
+    mockGetReminderListsWithPreviews.mockResolvedValue([
       {
         id: 'family-a',
         family_id: 'fam-1',
@@ -589,7 +721,7 @@ describe('ReminderTab', () => {
         updated_at: '2026-01-01T00:00:00Z',
       },
     ])
-    mockGetReminderListsWithPreviews.mockResolvedValueOnce([
+    mockGetReminderListsWithPreviews.mockResolvedValue([
       {
         id: 'family-a',
         family_id: 'fam-1',
@@ -732,7 +864,6 @@ describe('ReminderTab', () => {
 
 it('keeps a successful initial read after a newer read fails', async () => {
   jest.clearAllMocks()
-  clearReminderTabCache()
   mockListParam = null
   const list = {
     id: 'list-1', family_id: 'fam-1', created_by: 'tester', name: 'Groceries',

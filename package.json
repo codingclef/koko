@@ -1,6 +1,6 @@
 {
   "name": "koko",
-  "version": "0.6.1",
+  "version": "0.11.1",
   "private": true,
   "scripts": {
     "assets:logo": "node scripts/generate-icons.mjs",
@@ -19,10 +19,11 @@
     "date-holidays": "^3.26.12",
     "korean-lunar-calendar": "^0.3.6",
     "lucide-react": "^1.7.0",
-    "next": "16.3.7",
+    "next": "16.5.2",
     "next-themes": "^0.4.6",
     "react": "19.2.4",
     "react-dom": "19.2.4",
+    "sharp": "0.35.6",
     "web-push": "^3.6.7"
   },
   "devDependencies": {
@@ -39,10 +40,12 @@
     "eslint-config-next": "16.3.7",
     "jest": "^30.3.0",
     "jest-environment-jsdom": "^30.3.0",
-    "sharp": "^0.35.5",
     "tailwindcss": "^4",
     "ts-jest": "^29.4.6",
     "ts-node": "^10.9.2",
     "typescript": "^5"
+  },
+  "overrides": {
+    "ws": "8.23.2"
   }
 }

@@ -5,7 +5,7 @@ import { ReminderDetailView } from '@/components/reminders/ReminderDetailView'
 import {
   addReminderItem,
   checkReminderItem,
-  deleteReminderItem,
+  deleteReminderItemWithResult,
   clearReminderItems,
   getReminderItems,
   getReminderList,
@@ -32,6 +32,7 @@ jest.mock('@/lib/reminder-lists', () => ({
   addReminderItem: jest.fn(),
   checkReminderItem: jest.fn(),
   deleteReminderItem: jest.fn(),
+  deleteReminderItemWithResult: jest.fn(),
   clearReminderItems: jest.fn(),
   renameReminderItem: jest.fn(),
   reorderReminderItems: jest.fn(),
@@ -68,7 +69,7 @@ const mockGetReminderList = getReminderList as jest.MockedFunction<typeof getRem
 const mockGetReminderItems = getReminderItems as jest.MockedFunction<typeof getReminderItems>
 const mockAddReminderItem = addReminderItem as jest.MockedFunction<typeof addReminderItem>
 const mockCheckReminderItem = checkReminderItem as jest.MockedFunction<typeof checkReminderItem>
-const mockDeleteReminderItem = deleteReminderItem as jest.MockedFunction<typeof deleteReminderItem>
+const mockDeleteReminderItemWithResult = jest.mocked(deleteReminderItemWithResult)
 const mockClearReminderItems = clearReminderItems as jest.MockedFunction<typeof clearReminderItems>
 const mockRenameReminderItem = renameReminderItem as jest.MockedFunction<typeof renameReminderItem>
 const mockReorderReminderItems = reorderReminderItems as jest.MockedFunction<typeof reorderReminderItems>
@@ -105,7 +106,7 @@ describe('ReminderDetailView', () => {
     } as never)
     mockRenameReminderItem.mockResolvedValue(undefined as never)
     mockCheckReminderItem.mockResolvedValue(undefined as never)
-    mockDeleteReminderItem.mockResolvedValue(undefined as never)
+    mockDeleteReminderItemWithResult.mockReset().mockResolvedValue(true)
     mockClearReminderItems.mockResolvedValue(undefined as never)
     mockReorderReminderItems.mockResolvedValue(undefined as never)
     mockUpdateReminderListGroup.mockResolvedValue({
@@ -506,7 +507,7 @@ describe('ReminderDetailView', () => {
     await user.click(screen.getAllByLabelText('삭제')[0])
     await user.click(screen.getByLabelText('삭제 확인'))
 
-    expect(mockDeleteReminderItem).toHaveBeenCalledWith('item-1')
+    expect(mockDeleteReminderItemWithResult).toHaveBeenCalledWith('list-1', 'item-1')
     await waitFor(() => {
       expect(screen.queryByTestId('inline-add-item-input')).not.toBeInTheDocument()
     })
@@ -545,7 +546,30 @@ describe('ReminderDetailView', () => {
     expect(screen.getByText(/완료된 항목.*삭제할까요/)).toBeInTheDocument()
 
     await user.click(screen.getByLabelText('삭제 확인'))
-    expect(mockDeleteReminderItem).toHaveBeenCalledWith('item-1')
+    expect(mockDeleteReminderItemWithResult).toHaveBeenCalledWith('list-1', 'item-1')
+  })
+
+  it.each([true,false])('개별 삭제 응답 전/0행일 때 성공 알림이 없다 (%s)', async (matched) => {
+    const user = userEvent.setup()
+    mockGetReminderItems.mockResolvedValueOnce([{
+      id: 'item-1', list_id: 'list-1', name: '우유', is_checked: false, sort_order: 0,
+      created_by: 'user-1', checked_by: null, checked_at: null, created_at: '2026-01-01T00:00:00Z',
+    }])
+    let respond!: (matched: boolean) => void
+    mockDeleteReminderItemWithResult.mockReturnValueOnce(new Promise(resolve => { respond = resolve }))
+    render(<ReminderDetailView listId="list-1" user={mockUser} onClose={onClose} onPreviewItemsChange={onPreviewItemsChange} />)
+    await user.click(await screen.findByLabelText('삭제'))
+    const dialog = screen.getByRole('dialog', { name: '아이템 삭제' })
+    expect(within(dialog).getByRole('button', { name: '취소' })).toHaveFocus()
+    await user.keyboard('{Escape}')
+    expect(mockDeleteReminderItemWithResult).not.toHaveBeenCalled()
+    await user.click(screen.getByLabelText('삭제'))
+    await user.click(screen.getByLabelText('삭제 확인'))
+    expect(screen.queryByText('항목을 삭제했어요')).not.toBeInTheDocument()
+    await act(async () => { respond(matched) })
+    if (matched) expect(screen.getByRole('status')).toHaveTextContent('항목을 삭제했어요')
+    else expect(screen.queryByText('항목을 삭제했어요')).not.toBeInTheDocument()
+    expect(mockDeleteReminderItemWithResult).toHaveBeenCalledTimes(1)
   })
 
   it('아이템 비우기 확인 후 현재 리마인더 아이템을 모두 삭제한다', async () => {
@@ -1550,6 +1574,41 @@ describe('ReminderDetailView', () => {
     expect(screen.getByTestId('floating-add-item-button')).toHaveClass('absolute')
     expect(screen.getByRole('button', { name: '목록으로 돌아가기' })).toHaveClass('h-11', 'w-11')
   })
+  it('완료된 행에서 추가해도 후속 초안과 같은 입력창을 유지하고, 실패한 항목만 같은 위치에 재시도한다', async () => {
+    const user = userEvent.setup()
+    const checkedItem = {
+      id: 'item-done', list_id: 'list-1', created_by: 'user-1', name: '달걀',
+      is_checked: true, checked_by: 'user-1', checked_at: '2026-01-01T00:00:00Z',
+      sort_order: 0, created_at: '2026-01-01T00:00:00Z',
+    }
+    const createdItem = { ...checkedItem, id: 'item-new', name: '버터', sort_order: 1, is_checked: false, checked_at: null, checked_by: null }
+    let reject!: (error: Error) => void
+    const firstSave = new Promise<never>((_, fail) => { reject = fail })
+    mockGetReminderItems.mockResolvedValueOnce([checkedItem])
+    mockAddReminderItem.mockReturnValueOnce(firstSave).mockResolvedValueOnce(createdItem).mockResolvedValueOnce({ ...createdItem, id: 'item-next', name: '치즈' })
+
+    render(<ReminderDetailView listId="list-1" user={mockUser} onClose={onClose} onPreviewItemsChange={onPreviewItemsChange} />)
+    await user.click(await screen.findByText('달걀'))
+    await user.keyboard('{Enter}')
+    const input = within(await screen.findByTestId('inline-add-item-input')).getByPlaceholderText('아이템 추가...')
+    await user.type(input, '버터{Enter}')
+    expect(input).toHaveFocus()
+    expect(input).toHaveValue('')
+    await user.keyboard('치즈{Enter}')
+    expect(input).toHaveValue('치즈')
+    expect(mockAddReminderItem).toHaveBeenCalledTimes(1)
+
+    await act(async () => { reject(new Error('fixture save failed')) })
+    expect(screen.getByPlaceholderText('아이템 추가...')).toBe(input)
+    expect(input).toHaveValue('치즈')
+    expect(input).toHaveFocus()
+    await user.click(screen.getByRole('button', { name: '버터 다시 시도' }))
+    expect(mockAddReminderItem).toHaveBeenNthCalledWith(2, 'list-1', 'user-1', '버터', 'item-done')
+    expect(input).toHaveValue('치즈')
+    await user.click(input)
+    await user.keyboard('{Enter}')
+    expect(mockAddReminderItem).toHaveBeenNthCalledWith(3, 'list-1', 'user-1', '치즈', 'item-new')
+  })
 })
 
 describe('저장과 가족 기기의 실시간 갱신', () => {
@@ -1701,4 +1760,5 @@ it('hands the active detail read over to the tab when closing', async () => {
   }
   await act(async () => { finishRead([peerItem]) })
   expect(handOff).toHaveBeenCalledWith('list-1', { items: read, order: 7 })
+
 })

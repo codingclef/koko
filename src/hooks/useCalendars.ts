@@ -34,6 +34,8 @@ export function useCalendars(familyId: string | null) {
     loading: familyId
       ? loading || (!hasCurrentFamilyData && !currentError)
       : true,
+    // A known current-family failure stays in the error screen while retrying.
+    initialLoading: !familyId || (!hasCurrentFamilyData && !currentError),
     error: currentError,
     reload,
   }

@@ -1,3 +1,5 @@
+type PhotoRpcScope = { p_actor: string; p_session: string; p_family: string; p_kind: 'cover' | 'profile'; p_subject: string }
+
 export type Json =
   | string
   | number
@@ -758,6 +760,48 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      photo_v3_read: {
+        Args: PhotoRpcScope
+        Returns: Array<{ revision: string; file_id: string | null; editable: boolean; shared: boolean }>
+      }
+      photo_v3_confirm: {
+        Args: PhotoRpcScope & { p_revision: string; p_file: string; p_editable: boolean; p_shared: boolean }
+        Returns: boolean
+      }
+      photo_v3_first_edit: { Args: PhotoRpcScope; Returns: string | null }
+      photo_v3_object_proof: {
+        Args: { p_object: string; p_enrollment: string }
+        Returns: Array<{ byte_count: number; content_sha256: string }>
+      }
+      photo_v3_storage_id: { Args: { p_bucket_created_at: string }; Returns: string | null }
+      photo_v3_reserve: {
+        Args: PhotoRpcScope & { p_expected: string | null; p_enrollment: string; p_bytes: number; p_digest: string }
+        Returns: string
+      }
+      photo_v3_commit: {
+        Args: PhotoRpcScope & { p_object: string; p_enrollment: string; p_observed_bytes: number; p_observed_digest: string }
+        Returns: string
+      }
+      photo_v3_share: {
+        Args: Omit<PhotoRpcScope, 'p_kind'> & { p_expected: string; p_share: boolean }
+        Returns: string | null
+      }
+      photo_v3_retire: { Args: PhotoRpcScope & { p_expected: string }; Returns: string | null }
+      photo_v3_cleanup_candidates: {
+        Args: { p_limit?: number }
+        Returns: Array<{ id: string; reserved_at: string; retired_at: string; storage_enrollment_id: string | null }>
+      }
+      photo_v3_mark_purged: { Args: { p_object: string }; Returns: boolean }
+      get_following_event_rule_authorized: {
+        Args: { p_actor_user_id: string; p_event_id: string; p_anchor_date: string }
+        Returns: Json
+      }
+      family_invite_v2_contract: { Args: Record<PropertyKey, never>; Returns: string }
+      family_invite_v2_capability: { Args: { p_actor: string }; Returns: Json }
+      issue_family_invite_v2: { Args: { p_actor: string }; Returns: Json }
+      list_family_invites_v2: { Args: { p_actor: string }; Returns: Json }
+      revoke_family_invite_v2: { Args: { p_actor: string; p_invite_id: string }; Returns: boolean }
+      accept_family_invite_v2: { Args: { p_actor: string; p_code: string; p_display_name: string | null }; Returns: string }
       get_app_access: {
         Args: { p_user_id: string }
         Returns: Json
@@ -1126,6 +1170,13 @@ export type Database = {
           p_occurrence_dates: string[]
           p_label_color: string | null
           p_today: string
+        }
+        Returns: Json
+      }
+      apply_following_event_edit_authorized: {
+        Args: {
+          actor: string; anchor: string; expected_series: string; expected_revision: string
+          cutoff: string; first_day: string; wanted: Json; rule_patch: Json; lunar_dates: string[] | null
         }
         Returns: Json
       }

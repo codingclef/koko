@@ -27,6 +27,7 @@ import {
   computeSegments,
   dateOnly,
   getSingleEventDisplayBudget,
+  getRequiredCalendarCellHeight,
   getMultiDayDragOffset,
   isMultiDayAllDay,
   isSameDay,
@@ -34,7 +35,7 @@ import {
   splitSegmentsByHolidayOffsets,
   type CalendarDayCell as DayCell,
 } from '@/lib/calendar-grid'
-import { toDisplayColor } from '@/lib/label-colors'
+import { getEventLabelStyle, getSolidLabelInk, resolveEventDisplayColor } from '@/lib/label-colors'
 import type { Holiday } from '@/types/holidays'
 
 const DOW = ['일', '월', '화', '수', '목', '금', '토']
@@ -42,9 +43,11 @@ const DATE_HEADER_HEIGHT = 28  // px – date circle (h-6=24) + mb-0.5 (2) + bor
 const LUNAR_DATE_HEIGHT = 12   // px – text-[9px] leading-tight (9 × 1.25 ≈ 12)
 const WEEKDAY_HEADER_HEIGHT = 24
 
-function getChipStyle(isAllDay: boolean, color: string): CSSProperties {
-  if (isAllDay) return { backgroundColor: color }
-  return { backgroundColor: color + '26', color }
+function getChipStyle(isAllDay: boolean, color: string, labelColor: string | null): CSSProperties {
+  const labelStyle = getEventLabelStyle(labelColor, isAllDay ? 'solid' : 'timed')
+  if (labelStyle) return labelStyle
+  if (isAllDay) return { backgroundColor: color, color: getSolidLabelInk(color) }
+  return { backgroundColor: color + '26', '--calendar-label-color': color } as CSSProperties
 }
 
 interface Props {
@@ -56,6 +59,7 @@ interface Props {
   holidays?: Holiday[]
   selectedDate: Date | null
   onSelectDate: (date: Date) => void
+  onSelectEvent?: (event: CalendarEvent) => void
   onMoveEvent?: (event: CalendarEvent, date: Date) => void
   movingEventId?: string | null
   onEventDragStateChange?: (dragging: boolean) => void
@@ -69,7 +73,9 @@ function DroppableDay({
   dragPreview,
   className,
   ariaLabel,
+  today,
   onClick,
+  header,
   children,
 }: {
   date: Date
@@ -77,7 +83,9 @@ function DroppableDay({
   dragPreview: 'start' | 'range' | null
   className: string
   ariaLabel: string
+  today: boolean
   onClick: () => void
+  header: ReactNode
   children: ReactNode
 }) {
   const { setNodeRef } = useDroppable({
@@ -87,10 +95,8 @@ function DroppableDay({
   })
 
   return (
-    <button
+    <div
       ref={setNodeRef}
-      onClick={onClick}
-      aria-label={ariaLabel}
       data-drag-preview={dragPreview ?? undefined}
       className={`${className}${
         dragPreview === 'start'
@@ -100,8 +106,17 @@ function DroppableDay({
             : ''
       }`}
     >
+      <button
+        type="button"
+        onClick={onClick}
+        aria-label={ariaLabel}
+        aria-current={today ? 'date' : undefined}
+        className="mx-auto mb-0.5 flex flex-col items-center after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-accent-700 dark:focus-visible:after:ring-accent-300"
+      >
+        {header}
+      </button>
       {children}
-    </button>
+    </div>
   )
 }
 
@@ -109,10 +124,12 @@ function DraggableEventChip({
   event,
   color,
   disabled,
+  onClick,
 }: {
   event: CalendarEvent
   color: string
   disabled: boolean
+  onClick: () => void
 }) {
   const { isDragging, listeners, setNodeRef } = useDraggable({
     id: `event:${event.id}`,
@@ -121,19 +138,22 @@ function DraggableEventChip({
   })
 
   return (
-    <div
+    <button
       ref={setNodeRef}
       {...listeners}
+      type="button"
+      onClick={onClick}
+      title={event.title}
       data-event-id={event.id}
       data-draggable={!disabled}
-      className={`w-full select-none rounded text-[10px] leading-tight px-1 py-0.5 overflow-hidden whitespace-nowrap${event.is_all_day ? ' text-white' : ''}${isDragging ? ' opacity-30' : ''}`}
-      style={{ ...getChipStyle(event.is_all_day, color), WebkitTouchCallout: 'none' }}
+      className={`event-label-tone relative z-10 block h-[17px] w-full select-none overflow-hidden text-clip whitespace-nowrap rounded-sm px-0.5 text-center text-[10px] font-medium leading-[17px] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent-700 dark:focus-visible:outline-accent-300${event.is_all_day ? '' : ' calendar-tinted-label'}${isDragging ? ' opacity-30' : ''}`}
+      style={{ ...getChipStyle(event.is_all_day, color, event.label_color), WebkitTouchCallout: 'none' }}
       onContextMenu={(event) => {
         if (!disabled) event.preventDefault()
       }}
     >
       {event.title}
-    </div>
+    </button>
   )
 }
 
@@ -170,6 +190,7 @@ function DraggableMultiDaySegment({
       {...listeners}
       type="button"
       title={event.title}
+      aria-label={event.title}
       data-event-id={event.id}
       data-draggable={!disabled}
       data-multi-day="true"
@@ -187,7 +208,7 @@ function DraggableMultiDaySegment({
 
 export function CalendarGrid({
   year, month, events, calendars, activeIds,
-  holidays = [], selectedDate, onSelectDate, onMoveEvent, movingEventId,
+  holidays = [], selectedDate, onSelectDate, onSelectEvent, onMoveEvent, movingEventId,
   onEventDragStateChange, showLunar = false, className,
 }: Props) {
   const gridRef = useRef<HTMLDivElement>(null)
@@ -200,6 +221,7 @@ export function CalendarGrid({
   const [dragPreviewStart, setDragPreviewStart] = useState<Date | null>(null)
   const dragDayOffsetRef = useRef(0)
   const dragOffsetReadyRef = useRef(true)
+  const dragClickTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const sensors = useSensors(
     useSensor(MouseSensor, { activationConstraint: { distance: 8 } }),
     useSensor(TouchSensor, { activationConstraint: { delay: 200, tolerance: 5 } })
@@ -246,9 +268,8 @@ export function CalendarGrid({
   }, [singleDayEvents])
 
   const getEventColor = (event: CalendarEvent): string => {
-    if (event.label_color) return toDisplayColor(event.label_color)
     const calColor = event.calendar_id ? calendarMap.get(event.calendar_id)?.color : null
-    return calColor ? toDisplayColor(calColor) : '#94a3b8'
+    return resolveEventDisplayColor(event.label_color, calColor) ?? '#94a3b8'
   }
 
   const lunarDateMap = useMemo(() => {
@@ -349,7 +370,17 @@ export function CalendarGrid({
     setDragPreviewStart(date ? addCalendarDays(date, -dragDayOffsetRef.current) : null)
   }
 
+  useEffect(() => () => {
+    if (dragClickTimerRef.current !== null) clearTimeout(dragClickTimerRef.current)
+  }, [])
+
+  const suppressDragClick = () => {
+    if (dragClickTimerRef.current !== null) clearTimeout(dragClickTimerRef.current)
+    dragClickTimerRef.current = setTimeout(() => { dragClickTimerRef.current = null }, 150)
+  }
+
   const handleDragEnd = (dragEvent: DragEndEvent) => {
+    suppressDragClick()
     const event = dragEvent.active.data.current?.event as CalendarEvent | undefined
     const date = dragEvent.over?.data.current?.date as Date | undefined
     const targetStart = date ? addCalendarDays(date, -dragDayOffsetRef.current) : undefined
@@ -360,9 +391,17 @@ export function CalendarGrid({
   }
 
   const handleDragCancel = () => {
+    suppressDragClick()
     setDraggedEvent(null)
     setDragPreviewStart(null)
     onEventDragStateChange?.(false)
+  }
+
+  const handleChipClick = (event: CalendarEvent, date: Date) => {
+    // A browser may synthesize a click at the end of a touch/drag gesture.
+    if (draggedEvent || dragClickTimerRef.current !== null) return
+    if (onSelectEvent) onSelectEvent(event)
+    else onSelectDate(date)
   }
 
   const dragPreviewEnd = draggedEvent && dragPreviewStart
@@ -390,8 +429,8 @@ export function CalendarGrid({
       <div
         ref={gridRef}
         data-testid="calendar-grid"
-        className={`w-full grid ${className ?? ''}`}
-        style={{ gridTemplateRows: `auto repeat(${rows.length}, minmax(0, 1fr))`, height: '100%' }}
+        className={`w-full grid overflow-y-auto overscroll-y-contain ${className ?? ''}`}
+        style={{ gridTemplateRows: `auto repeat(${rows.length}, minmax(auto, 1fr))`, height: '100%' }}
       >
       {/* 요일 헤더 — auto 트랙 */}
       <div ref={weekdayHeaderRef} className="grid grid-cols-7">
@@ -399,7 +438,7 @@ export function CalendarGrid({
           <div
             key={d}
             className={`text-center text-xs font-medium py-1 ${
-              i === 0 ? 'text-red-400' : i === 6 ? 'text-blue-400' : 'text-stone-400 dark:text-stone-500'
+              i === 0 ? 'text-red-700 dark:text-red-400' : i === 6 ? 'text-blue-700 dark:text-blue-400' : 'text-stone-600 dark:text-stone-400'
             }`}
           >
             {d}
@@ -407,7 +446,7 @@ export function CalendarGrid({
         ))}
       </div>
 
-      {/* 주 단위 행 — minmax(0,1fr) 트랙 */}
+      {/* 주 단위 행 — 바쁜 날짜의 최소 터치 영역을 확보하는 트랙 */}
       {rows.map((row, rowIdx) => {
         const segments = computeSegments(row, multiDayEvents)
         const holidayCountsByColumn = row.map((cell) => {
@@ -430,8 +469,33 @@ export function CalendarGrid({
           ? computeLaneHeightsByColumn(segments)
           : computeReservedLaneHeightsByColumn(displaySegments, holidayCountsByColumn)
 
+        const dayDisplays = row.map((cell, column) => {
+          const singleEventCount = singleEventsByDate.get(cell.date.getTime())?.length ?? 0
+          const holidayCount = holidayCountsByColumn[column]
+          const laneAreaHeight = laneHeightsByColumn[column] ?? 0
+          const multiDayCount = segments.filter((segment) =>
+            column >= segment.colStart && column < segment.colStart + segment.colSpan
+          ).length
+          const hasHolidaysAndEvents = holidayCount > 0 && singleEventCount > 0
+          const budget = getSingleEventDisplayBudget({
+            rowHeight,
+            dateHeaderHeight: effectiveDateHeaderHeight,
+            laneAreaHeight,
+            holidayCount,
+            hasHolidaysAndEvents,
+            singleEventCount,
+            multiDayCount,
+          })
+          const minimumHeight = getRequiredCalendarCellHeight(
+            effectiveDateHeaderHeight, laneAreaHeight, holidayCount, hasHolidaysAndEvents,
+            budget.visibleCount + Number(budget.showOverflow),
+          )
+          return { budget, minimumHeight }
+        })
+        const rowMinimumHeight = Math.max(...dayDisplays.map((day) => day.minimumHeight))
+
         return (
-            <div key={rowIdx} className="relative min-h-0">
+            <div key={rowIdx} className="relative overflow-hidden" style={{ minHeight: rowMinimumHeight }}>
               {/* 날짜 셀 그리드 */}
               <div className="grid grid-cols-7 h-full min-h-0">
                 {row.map((cell, colIdx) => {
@@ -454,16 +518,15 @@ export function CalendarGrid({
                   const laneAreaHeight = laneHeightsByColumn[colIdx] ?? 0
                   const holidaySpacerBefore = renderMultiDayAboveHolidays ? laneAreaHeight : 0
                   const holidaySpacerAfter = renderMultiDayAboveHolidays ? 0 : laneAreaHeight
-                  const singleEventDisplay = getSingleEventDisplayBudget({
-                    rowHeight,
-                    dateHeaderHeight: effectiveDateHeaderHeight,
-                    laneAreaHeight,
-                    holidayCount: dayHolidays.length,
-                    hasHolidaysAndEvents,
-                    singleEventCount: daySingleEvents.length,
-                  })
+                  const singleEventDisplay = dayDisplays[colIdx].budget
                   const visibleSingleEvents = daySingleEvents.slice(0, singleEventDisplay.visibleCount)
                   const hiddenSingleEventCount = daySingleEvents.length - visibleSingleEvents.length
+                  const dateLabel = `${d.getFullYear()}년 ${d.getMonth() + 1}월 ${d.getDate()}일`
+                  const dateTone = !cell.isCurrentMonth
+                    ? 'text-stone-600 dark:text-stone-400'
+                    : isSun ? 'text-red-700 dark:text-red-400'
+                    : isSat ? 'text-blue-700 dark:text-blue-400'
+                    : 'text-stone-700 dark:text-stone-200'
 
                   return (
                     <DroppableDay
@@ -472,50 +535,30 @@ export function CalendarGrid({
                       disabled={!onMoveEvent || Boolean(movingEventId)}
                       dragPreview={isDragPreviewStart ? 'start' : isDragPreviewRange ? 'range' : null}
                       onClick={() => onSelectDate(cell.date)}
-                      ariaLabel={`${cell.date.getFullYear()}년 ${cell.date.getMonth() + 1}월 ${cell.date.getDate()}일`}
+                      ariaLabel={dateLabel}
+                      today={isToday}
                       className={`relative flex flex-col items-start p-0.5 border-t transition-colors min-h-0 overflow-hidden ${
                         isSelected
                           ? 'bg-accent-50 dark:bg-accent-950/30'
                           : 'hover:bg-stone-50 dark:hover:bg-stone-800/50'
                       } border-stone-100 dark:border-stone-800`}
-                    >
-                      {/* 날짜 숫자 */}
-                      <div className="flex flex-col items-center mx-auto mb-0.5">
+                      header={<>
                         <span
                           className={`text-xs font-medium w-6 h-6 flex items-center justify-center rounded-full ${
                             isToday
-                              ? 'bg-accent-400 text-white font-bold'
-                              : isSelected
-                              ? 'underline underline-offset-2 decoration-accent-400 font-bold ' + (
-                                  !cell.isCurrentMonth
-                                    ? 'text-stone-400 dark:text-stone-400'
-                                    : isSun
-                                    ? 'text-red-400'
-                                    : isSat
-                                    ? 'text-blue-400'
-                                    : 'text-stone-700 dark:text-stone-200'
-                                )
-                              : !cell.isCurrentMonth
-                              ? 'text-stone-400 dark:text-stone-400'
-                              : isSun
-                              ? 'text-red-400 dark:text-red-400'
-                              : isSat
-                              ? 'text-blue-400 dark:text-blue-400'
-                              : 'text-stone-700 dark:text-stone-200'
+                              ? 'bg-accent-700 text-white font-bold dark:bg-accent-300 dark:text-stone-950'
+                              : `${dateTone}${isSelected ? ' underline underline-offset-2 decoration-accent-700 dark:decoration-accent-300 font-bold' : ''}`
                           }`}
                         >
                           {cell.date.getDate()}
                         </span>
                         {showLunar && (
-                          <span className={`text-[9px] leading-tight ${
-                            !cell.isCurrentMonth
-                              ? 'text-stone-400 dark:text-stone-400'
-                              : 'text-stone-400 dark:text-stone-500'
-                          }`}>
+                          <span className="text-[9px] leading-tight text-stone-600 dark:text-stone-400">
                             {lunarDateMap.get(cell.date.getTime())}
                           </span>
                         )}
-                      </div>
+                      </>}
+                    >
 
                       {/* 멀티데이 lane 공간 확보용 spacer - 공휴일 위 모드 */}
                       {holidaySpacerBefore > 0 && (
@@ -531,7 +574,8 @@ export function CalendarGrid({
                         {dayHolidays.map((h) => (
                           <div
                             key={`${h.countryCode}-${h.date}`}
-                            className="w-full rounded text-white text-[10px] leading-tight px-1 py-0.5 overflow-hidden whitespace-nowrap bg-red-400"
+                            title={h.localName}
+                            className="h-[17px] w-full overflow-hidden text-clip whitespace-nowrap rounded-sm bg-red-200 px-0.5 text-center text-[11px] font-medium leading-[17px] text-red-950 dark:bg-red-900 dark:text-red-100"
                           >
                             {h.localName}
                           </div>
@@ -557,13 +601,19 @@ export function CalendarGrid({
                               event={evt}
                               color={color}
                               disabled={Boolean(evt.series_id) || Boolean(movingEventId)}
+                              onClick={() => handleChipClick(evt, cell.date)}
                             />
                           )
                         })}
                         {singleEventDisplay.showOverflow && hiddenSingleEventCount > 0 && (
-                          <div className="text-[10px] text-stone-500 dark:text-stone-400 font-medium px-1">
+                          <button
+                            type="button"
+                            onClick={() => onSelectDate(cell.date)}
+                            aria-label={`${dateLabel} 일정 ${hiddenSingleEventCount}개 더 보기`}
+                            className="relative z-10 block h-[17px] w-full rounded-sm px-0.5 text-center text-[11px] font-semibold leading-[17px] text-stone-600 hover:bg-stone-100 dark:text-stone-400 dark:hover:bg-stone-800"
+                          >
                             +{hiddenSingleEventCount}
-                          </div>
+                          </button>
                         )}
                       </div>
                     </DroppableDay>
@@ -574,8 +624,7 @@ export function CalendarGrid({
               {/* 멀티데이 이벤트 overlay */}
               {displaySegments.length > 0 && (
                 <div
-                  aria-hidden="true"
-                  className="absolute inset-x-0 pointer-events-none"
+                  className="absolute inset-x-0 z-20 pointer-events-none"
                   style={{ top: effectiveDateHeaderHeight }}
                 >
                   {displaySegments.map((seg, segIdx) => {
@@ -604,18 +653,18 @@ export function CalendarGrid({
                           segmentStart={row[seg.colStart].date}
                           segmentDayCount={seg.colSpan}
                           disabled={Boolean(seg.event.series_id) || Boolean(movingEventId)}
-                          className="w-full h-full flex items-center justify-center gap-0.5 text-white text-[10px] overflow-hidden whitespace-nowrap pointer-events-auto"
+                          className="event-label-tone w-full h-full flex items-center justify-center gap-0.5 text-[10px] font-medium overflow-hidden whitespace-nowrap pointer-events-auto focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-stone-950 dark:focus-visible:outline-white"
                           style={{
-                            backgroundColor: color,
+                            ...getChipStyle(true, color, seg.event.label_color),
                             borderRadius,
                             paddingLeft: seg.isStart ? 4 : 0,
                             paddingRight: seg.isEnd ? 4 : 0,
                           }}
-                          onClick={() => onSelectDate(dateOnly(new Date(seg.event.start_at)))}
+                          onClick={() => handleChipClick(seg.event, dateOnly(new Date(seg.event.start_at)))}
                         >
-                          {seg.showLeadingContinuation && <span className="shrink-0 opacity-70">‹</span>}
-                          <span className="overflow-hidden min-w-0">{seg.event.title}</span>
-                          {seg.showTrailingContinuation && <span className="shrink-0 opacity-70">›</span>}
+                          {seg.showLeadingContinuation && <span aria-hidden="true" className="shrink-0 opacity-70">‹</span>}
+                          <span className="min-w-0 overflow-hidden text-clip whitespace-nowrap">{seg.event.title}</span>
+                          {seg.showTrailingContinuation && <span aria-hidden="true" className="shrink-0 opacity-70">›</span>}
                         </DraggableMultiDaySegment>
                       </div>
                     )
@@ -629,8 +678,11 @@ export function CalendarGrid({
       <DragOverlay>
         {draggedEvent ? (
           <div
-            className={`max-w-36 rounded text-[10px] leading-tight px-2 py-1 overflow-hidden whitespace-nowrap shadow-lg${draggedEvent.is_all_day ? ' text-white' : ''}`}
-            style={getChipStyle(draggedEvent.is_all_day, getEventColor(draggedEvent))}
+            className="event-label-tone max-w-36 truncate rounded-sm px-2 py-1 text-[11px] font-medium leading-tight shadow-lg"
+            style={
+              getEventLabelStyle(draggedEvent.label_color, draggedEvent.is_all_day ? 'solid' : 'timed')
+              ?? getChipStyle(true, getEventColor(draggedEvent), draggedEvent.label_color)
+            }
           >
             {draggedEvent.title}
           </div>

@@ -1,4 +1,4 @@
-import { getUserPreferences, upsertUserPreferences } from '@/lib/preferences'
+import { APP_THEMES, DEFAULT_THEME, getUserPreferences, persistTheme, upsertUserPreferences } from '@/lib/preferences'
 
 function makeChain(result: { data: unknown; error: unknown }) {
   const p = Promise.resolve(result)
@@ -91,5 +91,32 @@ describe('upsertUserPreferences', () => {
     await expect(
       upsertUserPreferences('user-1', { holiday_countries: ['KR'] })
     ).rejects.toEqual({ message: 'upsert failed' })
+  })
+})
+
+
+describe('additive app themes', () => {
+  it('preserves the original keys, colors, and default', () => {
+    expect(DEFAULT_THEME).toBe('tangerine')
+    expect(APP_THEMES.slice(0, 6).map(({ key, color }) => [key, color])).toEqual([
+      ['tangerine', '#fb923c'],
+      ['sage', '#2dd4bf'],
+      ['ocean', '#38bdf8'],
+      ['rose', '#fb7185'],
+      ['violet', '#a78bfa'],
+      ['denim', '#818cf8'],
+    ])
+  })
+
+  it.each(['celadon', 'mulberry'] as const)('persists the added theme %s', async (app_theme) => {
+    const chain = makeChain({ data: { app_theme }, error: null })
+    mockFrom.mockReturnValue(chain)
+    expect((await upsertUserPreferences('user-1', { app_theme })).app_theme).toBe(app_theme)
+    expect(chain.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({ user_id: 'user-1', app_theme })
+    )
+    persistTheme(app_theme)
+    expect(localStorage.getItem('koko_theme')).toBe(app_theme)
+    expect(document.cookie).toContain('koko_theme=' + app_theme)
   })
 })

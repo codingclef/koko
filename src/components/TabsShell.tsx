@@ -1,10 +1,12 @@
 'use client'
 
 import dynamic from 'next/dynamic'
+import type { User } from '@supabase/supabase-js'
 import { useEffect, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { CalendarTab } from '@/components/tabs/CalendarTab'
 import { BottomNav } from '@/components/BottomNav'
+import { PhotoScope } from '@/components/photos/PhotoScope'
 import { useAuth } from '@/hooks/useAuth'
 import { useFamily } from '@/hooks/useFamily'
 import { useCalendars } from '@/hooks/useCalendars'
@@ -36,35 +38,53 @@ function TabChunkFallback() {
 }
 
 export function TabsShell() {
+  const router = useRouter()
+  const { user, loading: authLoading, authGeneration, isAuthGenerationCurrent } = useAuth()
+
+  useEffect(() => {
+    if (!authLoading && !user) router.replace('/login')
+  }, [user, authLoading, router])
+
+  if (authLoading) return <AppSplash animateLogo />
+  if (!user) return null
+  // Do not let a new account render the previous account's async family or calendar state.
+  return <ScopedTabsShell key={user.id} user={user} authGeneration={authGeneration} isAuthGenerationCurrent={isAuthGenerationCurrent} />
+}
+
+function ScopedTabsShell({ user, authGeneration: sessionGeneration, isAuthGenerationCurrent }: {
+  user: User
+  authGeneration: number
+  isAuthGenerationCurrent: (generation: number) => boolean
+}) {
   const searchParams = useSearchParams()
   const router = useRouter()
-  const { user, loading: authLoading } = useAuth()
-  const { familyId, setFamilyId, appRole, loading: familyLoading, error: familyError, reload: reloadFamily } = useFamily(user)
-  const [joinedFamily, setJoinedFamily] = useState<{ userId: string; familyId: string } | null>(null)
+  const { familyId, setFamilyId, authGeneration, appRole, familyInviteMode, loading: familyLoading, error: familyError, reload: reloadFamily } = useFamily(user, {
+    generation: sessionGeneration,
+    isCurrent: isAuthGenerationCurrent,
+  })
+  const [joinedFamily, setJoinedFamily] = useState<{ userId: string; familyId: string; authGeneration: number } | null>(null)
   const {
     calendars,
     loading: calendarsLoading,
+    initialLoading: calendarsInitializing,
     error: calendarsError,
     reload: reloadCalendars,
   } = useCalendars(familyId)
   const { preferences, updatePreferences } = useUserPreferences(user)
   const shouldLoadCalendars = Boolean(familyId) && !familyError
   const joinedFromShell = joinedFamily?.userId === user?.id && joinedFamily?.familyId === familyId
-  const isInitializing = authLoading || familyLoading || (shouldLoadCalendars && calendarsLoading && !joinedFromShell)
+    && joinedFamily?.authGeneration === authGeneration
+  const isInitializing = familyLoading || (shouldLoadCalendars && calendarsInitializing && !joinedFromShell)
   const startupError = !isInitializing ? familyError : null
 
   // 인증됨 + 앱 접근권 있음 + 아직 가족 없음 → 온보딩 필요
   // familyError가 있으면 DB 장애로 판단, 온보딩으로 잘못 보내지 않는다
   const needsFamilyOnboarding =
-    !authLoading && !familyLoading && !familyError && Boolean(user) && familyId === null
+    !familyLoading && !familyError && familyId === null
 
   const tabParam = searchParams.get('tab')
   const activeTab: Tab = tabParam && TABS.includes(tabParam as Tab) ? (tabParam as Tab) : 'calendar'
   const [mountedTabs, setMountedTabs] = useState<Set<Tab>>(() => new Set(['calendar', activeTab]))
-
-  useEffect(() => {
-    if (!authLoading && !user) router.replace('/login')
-  }, [user, authLoading, router])
 
   useEffect(() => {
     if (needsFamilyOnboarding) router.replace('/onboarding')
@@ -151,20 +171,20 @@ export function TabsShell() {
                 id="startup-error-description"
                 className="mt-2 text-sm leading-6 text-stone-600 dark:text-stone-300"
               >
-                네트워크 또는 서버 상태를 확인한 뒤 다시 시도해주세요.
+                연결을 확인하고 다시 시도해 주세요. 계속 문제가 생기면 앱을 새로고침해 주세요.
               </p>
               <div className="mt-5 flex gap-2">
                 <button
                   onClick={() => void handleStartupRetry()}
-                  className="flex-1 rounded-2xl bg-accent-400 px-4 py-3 text-sm font-semibold text-white transition-colors hover:bg-accent-500"
+                  className="flex-1 rounded-xl bg-accent-700 px-2 py-3 text-sm font-semibold text-white transition-colors dark:bg-accent-300 dark:text-stone-950"
                 >
                   다시 시도
                 </button>
                 <button
                   onClick={() => window.location.reload()}
-                  className="flex-1 rounded-2xl border border-stone-200 px-4 py-3 text-sm font-semibold text-stone-700 transition-colors hover:bg-stone-50 dark:border-stone-700 dark:text-stone-200 dark:hover:bg-stone-800"
+                  className="flex-1 rounded-xl border border-stone-200 px-2 py-3 text-sm font-semibold text-stone-700 transition-colors hover:bg-stone-50 dark:border-stone-700 dark:text-stone-200 dark:hover:bg-stone-800"
                 >
-                  새로고침
+                  앱 새로고침
                 </button>
               </div>
             </div>
@@ -173,7 +193,6 @@ export function TabsShell() {
       </>
     )
   }
-  if (!user) return null
   if (needsFamilyOnboarding) return null
 
   const handleTabChange = (tab: Tab) => {
@@ -184,7 +203,7 @@ export function TabsShell() {
   return (
     <div
       data-testid="tabs-shell"
-      className="flex flex-col overflow-hidden"
+      className={`flex flex-col overflow-hidden${activeTab === 'settings' ? ' bg-[#f5f5f3] dark:bg-[var(--background)]' : ''}`}
       style={{
         height: 'var(--app-viewport-height)',
         boxSizing: 'border-box',
@@ -192,50 +211,54 @@ export function TabsShell() {
       }}
     >
       <div className="flex-1 min-h-0 relative">
-        <div className={`absolute inset-0 flex flex-col min-h-0 overflow-hidden${activeTab !== 'calendar' ? ' hidden' : ''}`}>
-          <CalendarTab
-            key={familyId}
-            preferences={preferences}
-            updatePreferences={updatePreferences}
-            user={user}
-            familyId={familyId}
-            isInitializing={isInitializing}
-            calendars={calendars}
-            calendarsLoading={calendarsLoading}
-            calendarsError={calendarsError}
-            reloadCalendars={reloadCalendars}
-          />
-        </div>
-        {mountedTabs.has('reminders') && (
-          <div className={`absolute inset-0 overflow-y-auto${activeTab !== 'reminders' ? ' hidden' : ''}`}>
-            <ReminderTab
-              key={familyId ?? 'no-family'}
-              user={user}
-              familyId={familyId}
-              isInitializing={isInitializing}
-            />
-          </div>
-        )}
-        {mountedTabs.has('settings') && (
-          <div className={`absolute inset-0 overflow-y-auto${activeTab !== 'settings' ? ' hidden' : ''}`}>
-            <SettingsTab
-              key={familyId}
-              onFamilyJoined={(nextFamilyId) => {
-                if (nextFamilyId !== familyId) {
-                  setJoinedFamily({ userId: user.id, familyId: nextFamilyId })
-                  setFamilyId(nextFamilyId)
-                }
-                handleTabChange('reminders')
-              }}
+        <PhotoScope user={user.id} family={familyId} tab={activeTab}>
+          <div className={`absolute inset-0 flex flex-col min-h-0 overflow-hidden${activeTab !== 'calendar' ? ' hidden' : ''}`}>
+            <CalendarTab
+              key={JSON.stringify([user.id, familyId])}
               preferences={preferences}
               updatePreferences={updatePreferences}
               user={user}
               familyId={familyId}
-              appRole={appRole}
               isInitializing={isInitializing}
+              calendars={calendars}
+              calendarsLoading={calendarsLoading}
+              calendarsError={calendarsError}
+              reloadCalendars={reloadCalendars}
             />
           </div>
-        )}
+          {mountedTabs.has('reminders') && (
+            <div data-testid="reminders-scroll-region" className={`absolute inset-x-0 top-[var(--ios-header-gap)] bottom-0 overflow-y-auto${activeTab !== 'reminders' ? ' hidden' : ''}`}>
+              <ReminderTab
+                key={familyId ?? 'no-family'}
+                isActive={activeTab === 'reminders'}
+                user={user}
+                familyId={familyId}
+                isInitializing={isInitializing}
+              />
+            </div>
+          )}
+          {mountedTabs.has('settings') && (
+            <div data-testid="settings-scroll-region" className={`absolute inset-x-0 top-[var(--ios-header-gap)] bottom-0 overflow-y-auto${activeTab !== 'settings' ? ' hidden' : ''}`}>
+              <SettingsTab
+                key={familyId}
+                onFamilyJoined={(nextFamilyId) => {
+                  if (!setFamilyId(nextFamilyId)) return
+                  if (nextFamilyId !== familyId) {
+                    setJoinedFamily({ userId: user.id, familyId: nextFamilyId, authGeneration })
+                  }
+                  handleTabChange('reminders')
+                }}
+                preferences={preferences}
+                updatePreferences={updatePreferences}
+                user={user}
+                familyId={familyId}
+                appRole={appRole}
+                familyInviteMode={familyInviteMode}
+                isInitializing={isInitializing}
+              />
+            </div>
+          )}
+        </PhotoScope>
       </div>
       <BottomNav activeTab={activeTab} onTabChange={handleTabChange} />
     </div>

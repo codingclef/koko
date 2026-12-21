@@ -1,7 +1,7 @@
 import { render, act, fireEvent, screen, waitFor } from '@testing-library/react'
 import type { User } from '@supabase/supabase-js'
 import { CalendarTab } from '@/components/tabs/CalendarTab'
-import { getCalendarMembers, getEventsByRange, getFamilyMembers, getRecurrenceRule, updateCalendar, type CalendarEvent } from '@/lib/calendar'
+import { deleteCalendar, getCalendarMembers, getEventsByRange, getFamilyMembers, getFollowingRecurrence, updateCalendar, type CalendarEvent } from '@/lib/calendar'
 import { deleteWithAuth, patchJsonWithAuth, postJsonWithAuth } from '@/lib/api-client'
 import {
   getUserCalendarPreferences,
@@ -24,7 +24,7 @@ jest.mock('@/lib/calendar', () => ({
   getCalendarMembers: jest.fn().mockResolvedValue([]),
   getCalendarMembersForCalendars: jest.fn().mockResolvedValue([]),
   getFamilyMembers: jest.fn().mockResolvedValue([]),
-  getRecurrenceRule: jest.fn().mockResolvedValue(null),
+  getFollowingRecurrence: jest.fn().mockResolvedValue(null),
   createEvent: jest.fn(),
   updateEvent: jest.fn(),
   deleteEvent: jest.fn(),
@@ -52,6 +52,10 @@ jest.mock('@/lib/calendar-label-preferences', () => ({
 }))
 jest.mock('@/lib/supabase', () => ({
   supabase: {
+    auth: {
+      onAuthStateChange: jest.fn(),
+      getSession: jest.fn().mockResolvedValue({ data: { session: { user: { id: 'user-1' } } } }),
+    },
     channel: jest.fn(() => ({
       on: jest.fn().mockReturnThis(),
       subscribe: jest.fn().mockReturnThis(),
@@ -185,8 +189,9 @@ jest.mock('@/components/calendar/EventDetailSheet', () => ({
   ),
 }))
 jest.mock('@/components/calendar/EventFormModal', () => ({
-  EventFormModal: ({ initialRecurrence, defaultLabelColorsByCalendar, onClose, onSave }: {
+  EventFormModal: ({ initialRecurrence, defaultLabelColor, defaultLabelColorsByCalendar, onClose, onSave }: {
     initialRecurrence?: import('@/types/recurrence').RecurrenceRule | null
+    defaultLabelColor?: string | null
     defaultLabelColorsByCalendar?: Record<string, string | null>
     onClose: () => void
     onSave: (params: {
@@ -215,6 +220,7 @@ jest.mock('@/components/calendar/EventFormModal', () => ({
     return <>
     <div
       data-testid="event-form-modal"
+      data-default-label-color={defaultLabelColor ?? ''}
       data-calendar-label-color={defaultLabelColorsByCalendar?.['cal-1'] ?? ''}
     />
     <button
@@ -312,7 +318,9 @@ jest.mock('@/components/calendar/EventFormModal', () => ({
   },
 }))
 jest.mock('@/components/calendar/CalendarFormModal', () => ({
-  CalendarFormModal: () => <div />,
+  CalendarFormModal: ({ onDelete }: { onDelete?: () => Promise<void> }) => (
+    <div>{onDelete && <button data-testid="form-delete-calendar" onClick={onDelete} />}</div>
+  ),
 }))
 jest.mock('@/components/calendar/CalendarListSheet', () => ({
   CalendarListSheet: ({
@@ -366,7 +374,7 @@ jest.mock('@/components/calendar/YearMonthPickerSheet', () => ({
 const mockGetEventsByRange = getEventsByRange as jest.MockedFunction<typeof getEventsByRange>
 const mockGetFamilyMembers = getFamilyMembers as jest.MockedFunction<typeof getFamilyMembers>
 const mockGetCalendarMembers = getCalendarMembers as jest.MockedFunction<typeof getCalendarMembers>
-const mockGetRecurrenceRule = getRecurrenceRule as jest.MockedFunction<typeof getRecurrenceRule>
+const mockGetRecurrenceRule = getFollowingRecurrence as jest.MockedFunction<typeof getFollowingRecurrence>
 const mockUpdateCalendar = updateCalendar as jest.MockedFunction<typeof updateCalendar>
 const mockDeleteWithAuth = deleteWithAuth as jest.MockedFunction<typeof deleteWithAuth>
 const mockPatchJsonWithAuth = patchJsonWithAuth as jest.MockedFunction<typeof patchJsonWithAuth>
@@ -445,7 +453,11 @@ describe('CalendarTab — touch-action 스크롤 차단', () => {
     mockGetEventsByRange.mockResolvedValue([])
     mockGetFamilyMembers.mockResolvedValue([])
     mockGetCalendarMembers.mockResolvedValue([])
-    mockGetRecurrenceRule.mockResolvedValue({ freq: 'weekly', interval: 1, daysOfWeek: [5] })
+    mockGetRecurrenceRule.mockResolvedValue({
+      rule: { freq: 'weekly', interval: 1, daysOfWeek: [5] },
+      snapshot: { id: 'rule-1', freq: 'weekly', interval: 1, days_of_week: [5], day_of_month: null,
+        end_date: null, lunar_month: null, lunar_day: null, lunar_leap: null },
+    })
     mockDeleteWithAuth.mockResolvedValue(undefined)
     mockPatchJsonWithAuth.mockResolvedValue(undefined)
   })
@@ -576,6 +588,67 @@ describe('CalendarTab — touch-action 스크롤 차단', () => {
     await waitFor(() => expect(screen.queryByTestId('event-form-modal')).not.toBeInTheDocument())
   })
 
+  it('일정 저장 후 늦게 조회한 색상과 실패한 설정 저장은 다음 일정의 색상을 되돌리지 않는다', async () => {
+    let resolveRead!: (rows: Awaited<ReturnType<typeof getUserCalendarPreferences>>) => void
+    mockGetUserCalendarPreferences.mockReturnValueOnce(new Promise((resolve) => {
+      resolveRead = resolve
+    }))
+    mockPostJsonWithAuth.mockResolvedValueOnce({ seriesId: 'series-1', eventCount: 2 })
+    mockUpsertUserCalendarLabelColor.mockRejectedValueOnce(new Error('preference failed'))
+    defaultProps.updatePreferences.mockRejectedValueOnce(new Error('preference failed'))
+
+    render(<CalendarTab {...defaultProps} />)
+    await screen.findByTestId('calendar-grid')
+    const add = screen.getByRole('button', { name: '일정 추가' })
+    fireEvent.click(add)
+    fireEvent.click(await screen.findByTestId('event-form-save-convert-recurrence'))
+    await waitFor(() => expect(screen.queryByTestId('event-form-modal')).not.toBeInTheDocument())
+    await act(async () => {
+      resolveRead([{
+        user_id: 'user-1', calendar_id: 'cal-1', last_label_color: '#10b981',
+        created_at: '', updated_at: '',
+      }])
+    })
+
+    fireEvent.click(add)
+    const form = await screen.findByTestId('event-form-modal')
+    expect(form).toHaveAttribute('data-calendar-label-color', '#f97316')
+    expect(form).toHaveAttribute('data-default-label-color', '#f97316')
+    expect(mockGetUserCalendarPreferences).toHaveBeenCalledTimes(1)
+  })
+
+  it('느린 색상 저장 중에도 폼을 다시 열고 같은 캘린더의 다음 선택은 순서대로 저장한다', async () => {
+    let rejectWrite!: (error: Error) => void
+    mockUpsertUserCalendarLabelColor.mockReturnValueOnce(new Promise((_, reject) => {
+      rejectWrite = reject
+    }))
+    mockPostJsonWithAuth
+      .mockResolvedValueOnce({ seriesId: 'series-1', eventCount: 2 })
+      .mockResolvedValueOnce(buildEvent())
+
+    const { rerender } = render(<CalendarTab {...defaultProps} />)
+    await screen.findByTestId('calendar-grid')
+    const add = screen.getByRole('button', { name: '일정 추가' })
+    fireEvent.click(add)
+    fireEvent.click(await screen.findByTestId('event-form-save-convert-recurrence'))
+    await waitFor(() => expect(screen.queryByTestId('event-form-modal')).not.toBeInTheDocument())
+    fireEvent.click(add)
+    expect(await screen.findByTestId('event-form-modal')).toHaveAttribute('data-calendar-label-color', '#f97316')
+    fireEvent.click(screen.getByTestId('event-form-save-new-single'))
+    await waitFor(() => expect(screen.queryByTestId('event-form-modal')).not.toBeInTheDocument())
+    expect(mockUpsertUserCalendarLabelColor).toHaveBeenCalledTimes(1)
+    await act(async () => { rejectWrite(new Error('first preference failed')) })
+    expect(mockUpsertUserCalendarLabelColor).toHaveBeenLastCalledWith('user-1', 'cal-1', null)
+    expect(defaultProps.updatePreferences).toHaveBeenCalledTimes(1)
+    fireEvent.click(add)
+    const form = await screen.findByTestId('event-form-modal')
+    expect(form).toHaveAttribute('data-calendar-label-color', '')
+    expect(form).toHaveAttribute('data-default-label-color', '#f97316')
+
+    rerender(<CalendarTab {...defaultProps} user={{ id: 'user-2' } as User} />)
+    expect(form).toHaveAttribute('data-default-label-color', '')
+  })
+
   it('반복 신규 일정은 발생 행을 추측하지 않고 목록 재조회와 별개로 폼을 닫는다', async () => {
     let resolveRefresh: ((events: CalendarEvent[]) => void) | null = null
     const refreshPromise = new Promise<CalendarEvent[]>((resolve) => {
@@ -669,6 +742,7 @@ describe('CalendarTab — touch-action 스크롤 차단', () => {
     })
 
     expect(screen.queryByText('이전 가족 일정')).not.toBeInTheDocument()
+    expect(mockUpsertUserCalendarLabelColor).not.toHaveBeenCalled()
   })
 
   it('저장 후 목록 재조회가 실패해도 기존 일정과 생성 행을 유지하고 동기화 경고를 표시한다', async () => {
@@ -704,6 +778,8 @@ describe('CalendarTab — touch-action 스크롤 차단', () => {
     expect(await screen.findByText('일정을 저장하지 못했어요')).toBeInTheDocument()
     expect(screen.getByTestId('event-form-modal')).toBeInTheDocument()
     expect(mockGetEventsByRange).toHaveBeenCalledTimes(1)
+    expect(mockUpsertUserCalendarLabelColor).not.toHaveBeenCalled()
+    expect(defaultProps.updatePreferences).not.toHaveBeenCalled()
   })
 
   it('기존 일정 수정도 목록 재조회 전에 폼을 닫는다', async () => {
@@ -807,17 +883,17 @@ describe('CalendarTab — touch-action 스크롤 차단', () => {
     expect(callsAfter).toBeGreaterThan(callsBefore)
   })
 
-  it('모달이 없을 때 컨테이너에 touch-action: none이 적용된다', async () => {
+  it('모달이 없을 때 달력 스와이프 전용 터치 규칙이 적용된다', async () => {
     const { container } = render(
       <CalendarTab {...defaultProps} />
     )
     await act(async () => {})
 
     const wrapper = container.firstChild as HTMLElement
-    expect(wrapper.style.touchAction).toBe('none')
+    expect(wrapper).toHaveClass('calendar-touch-navigation')
   })
 
-  it('일정 추가 FAB를 캘린더 콘텐츠 영역 하단에 배치한다', async () => {
+  it('일정 추가는 달력의 날짜와 겹치지 않도록 헤더에 배치한다', async () => {
     const { container } = render(<CalendarTab {...defaultProps} />)
     await act(async () => {})
 
@@ -825,9 +901,8 @@ describe('CalendarTab — touch-action 스크롤 차단', () => {
     const addButton = screen.getByRole('button', { name: '일정 추가' })
 
     expect(wrapper).toHaveClass('relative')
-    expect(addButton).toHaveClass('absolute', 'right-4', 'bottom-2')
-    expect(addButton).not.toHaveClass('fixed', 'calendar-fab')
-    expect(addButton).not.toHaveAttribute('style')
+    expect(screen.getByTestId('calendar-tab-header')).toContainElement(addButton)
+    expect(addButton).not.toHaveClass('absolute', 'fixed')
   })
 
   it('초기 이벤트 로드 실패 시 전체 스피너 대신 오류 배너와 캘린더 그리드를 유지한다', async () => {
@@ -885,6 +960,31 @@ describe('CalendarTab — touch-action 스크롤 차단', () => {
 
     expect(await screen.findByText('가족 멤버를 불러오지 못했어요')).toBeInTheDocument()
     expect(screen.queryByTestId('calendar-list-sheet')).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['목록', 'list-delete'],
+    ['편집', 'form-delete-calendar'],
+  ])('%s에서 삭제 후 가족 멤버 확인이 안 되면 재시도 성공까지 편집을 막는다', async (entry, deleteButton) => {
+    const member = { user_id: 'user-1', display_name: '가족' } as Awaited<ReturnType<typeof getFamilyMembers>>[number]
+    mockGetFamilyMembers
+      .mockResolvedValueOnce([member])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([member])
+
+    render(<CalendarTab {...defaultProps} />)
+    fireEvent.click(entry === '목록'
+      ? screen.getByRole('button', { name: '캘린더 리스트' })
+      : screen.getByTestId('calendar-filter-edit'))
+    fireEvent.click(await screen.findByTestId(deleteButton))
+
+    expect(await screen.findByTestId('calendar-tab-error')).toBeInTheDocument()
+    expect(deleteCalendar).toHaveBeenCalledWith('cal-1')
+    expect(screen.queryByTestId(deleteButton)).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '다시 시도' }))
+    expect(await screen.findByTestId('calendar-grid')).toBeInTheDocument()
+    expect(mockGetFamilyMembers).toHaveBeenCalledTimes(3)
   })
 
   it('가족 멤버 로드 중 가족이 바뀌면 이전 요청 완료로 캘린더 리스트를 열지 않는다', async () => {
@@ -1015,7 +1115,7 @@ describe('CalendarTab — touch-action 스크롤 차단', () => {
     })
   })
 
-  it('피커가 열린 상태에서 isModalOpen이 true가 되어 touch-action이 auto로 바뀐다', async () => {
+  it('피커가 열린 상태에서는 달력 스와이프 전용 터치 규칙이 해제된다', async () => {
     const today = new Date()
     const { container } = render(
       <CalendarTab {...defaultProps} />
@@ -1025,7 +1125,7 @@ describe('CalendarTab — touch-action 스크롤 차단', () => {
     fireEvent.click(screen.getByRole('button', { name: new RegExp(`${today.getFullYear()}년`) }))
 
     const wrapper = container.firstChild as HTMLElement
-    expect(wrapper.style.touchAction).toBe('auto')
+    expect(wrapper).not.toHaveClass('calendar-touch-navigation')
   })
 
   it('월 이동 중에도 전체 스피너 대신 캘린더 그리드를 유지한다', async () => {

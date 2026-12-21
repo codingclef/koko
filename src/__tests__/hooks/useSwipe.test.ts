@@ -54,6 +54,44 @@ describe('useSwipe', () => {
     expect(onSwipeLeft).not.toHaveBeenCalled()
   })
 
+  it('일반 브라우저에서는 기존 첫 터치와 취소 동작을 유지한다', () => {
+    const onSwipeLeft = jest.fn()
+    const { result } = renderHook(() => useSwipe({ onSwipeLeft, requireSingleTouch: () => false }))
+
+    result.current.onTouchStart(makeTouchEvent(200, 100))
+    result.current.onTouchStart({
+      touches: [{ clientX: 260, clientY: 100 }, { clientX: 150, clientY: 100 }],
+    } as unknown as React.TouchEvent)
+    result.current.onTouchEnd(makeChangedTouchEvent(220, 100))
+    expect(onSwipeLeft).not.toHaveBeenCalled()
+
+    result.current.onTouchCancel()
+    result.current.onTouchEnd(makeChangedTouchEvent(150, 100))
+    expect(onSwipeLeft).toHaveBeenCalledTimes(1)
+  })
+
+  it('설치형에서 두 손가락과 취소된 제스처는 날짜를 바꾸지 않는다', () => {
+    const onSwipeLeft = jest.fn()
+    const { result } = renderHook(() => useSwipe({ onSwipeLeft, requireSingleTouch: () => true }))
+    const end = { touches: [], changedTouches: [{ clientX: 100, clientY: 100 }] } as unknown as React.TouchEvent
+    result.current.onTouchStart(makeTouchEvent(200, 100))
+    result.current.onTouchStart({
+      touches: [{ clientX: 200, clientY: 100 }, { clientX: 260, clientY: 100 }],
+    } as unknown as React.TouchEvent)
+    result.current.onTouchEnd(end)
+    result.current.onTouchStart(makeTouchEvent(200, 100))
+    result.current.onTouchCancel()
+    result.current.onTouchEnd(end)
+    result.current.onTouchStart(makeTouchEvent(200, 100))
+    result.current.onTouchEnd({
+      touches: [{ clientX: 250, clientY: 100 }], changedTouches: [{ clientX: 100, clientY: 100 }],
+    } as unknown as React.TouchEvent)
+    expect(onSwipeLeft).not.toHaveBeenCalled()
+    result.current.onTouchStart(makeTouchEvent(200, 100))
+    result.current.onTouchEnd(end)
+    expect(onSwipeLeft).toHaveBeenCalledTimes(1)
+  })
+
   it('커스텀 threshold를 사용한다', () => {
     const onSwipeLeft = jest.fn()
     const { result } = renderHook(() => useSwipe({ onSwipeLeft, threshold: 100 }))

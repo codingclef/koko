@@ -4,16 +4,17 @@ import { getEventSuggestions, type Calendar } from '@/lib/calendar'
 
 jest.mock('@/lib/calendar', () => ({
   getEventSuggestions: jest.fn().mockResolvedValue([]),
-  LABEL_COLORS: ['#f97316', '#3b82f6', '#10b981'],
-  LABEL_COLOR_NAMES: {
-    '#f97316': '주황색',
-    '#3b82f6': '파란색',
-    '#10b981': '에메랄드',
-  },
 }))
 jest.mock('@/lib/supabase', () => ({
   supabase: {},
 }))
+const offerAvailable = jest.fn().mockReturnValue(true)
+const dismissOffer = jest.fn()
+jest.mock('@/lib/push', () => ({
+  canOfferEventAlarmPush: () => offerAvailable(),
+  dismissEventAlarmPushOffer: () => dismissOffer(),
+}))
+
 jest.mock('@/components/calendar/TimeWheelPicker', () => ({
   TimeWheelPicker: ({
     hours,
@@ -81,12 +82,12 @@ describe('EventFormModal', () => {
     expect(sheet).toHaveStyle({ paddingTop: 'env(safe-area-inset-top, 0px)' })
   })
 
-  it('데스크톱에서는 시트가 더 넓고 높게 렌더링된다', () => {
+  it('데스크톱에서는 입력창 너비를 640px로 제한한다', () => {
     const { container } = render(<EventFormModal {...defaultProps} />)
     const sheet = container.querySelector('.h-dvh') as HTMLElement
 
-    expect(sheet).toHaveClass('sm:h-[min(960px,calc(100dvh-24px))]')
-    expect(sheet).toHaveClass('sm:w-[min(1200px,calc(100vw-32px))]')
+    expect(sheet).toHaveClass('sm:max-w-[640px]')
+    expect(sheet).toHaveAccessibleName('일정 추가')
   })
 
   it('종일 모드에서 날짜 input만 렌더링된다', () => {
@@ -465,6 +466,89 @@ describe('EventFormModal', () => {
     expect(defaultProps.onClose).toHaveBeenCalled()
   })
 
+  it('작성 중인 내용을 보호하고 확인창에서 Escape로 돌아간 후에만 명시적으로 버린다', () => {
+    render(<EventFormModal {...defaultProps} />)
+    const title = screen.getByPlaceholderText('제목')
+    fireEvent.change(title, { target: { value: '병원 진료' } })
+    fireEvent.keyDown(title, { key: 'Escape' })
+    const prompt = screen.getByRole('alertdialog', { name: '작성을 취소할까요?' })
+    expect(within(prompt).getByText('계속 작성')).toHaveFocus()
+    fireEvent.keyDown(prompt, { key: 'Escape' })
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(title).toHaveFocus()
+    expect(title).toHaveValue('병원 진료')
+    fireEvent.click(screen.getByRole('button', { name: '닫기' }))
+    fireEvent.click(screen.getByText('계속 작성'))
+    expect(title).toHaveValue('병원 진료')
+    expect(defaultProps.onClose).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '닫기' }))
+    fireEvent.click(screen.getByText('작성 취소'))
+    act(() => { jest.advanceTimersByTime(300) })
+    expect(defaultProps.onClose).toHaveBeenCalledTimes(1)
+    expect(defaultProps.onSave).not.toHaveBeenCalled()
+  })
+
+  it('수정한 값을 원래대로 되돌리면 경고 없이 닫는다', () => {
+    render(<EventFormModal {...defaultProps} initial={appointment} initialReminderMinutes={[60, 10]} />)
+    const title = screen.getByPlaceholderText('제목')
+    fireEvent.change(title, { target: { value: '치과' } })
+    fireEvent.click(screen.getByRole('button', { name: '닫기' }))
+    expect(screen.getByRole('alertdialog', { name: '수정 사항을 버릴까요?' })).toBeVisible()
+    fireEvent.click(screen.getByText('계속 수정'))
+    fireEvent.change(title, { target: { value: appointment.title } })
+    fireEvent.click(screen.getByRole('button', { name: '1시간 전 삭제' }))
+    fireEvent.click(screen.getByRole('button', { name: '1시간 전 추가' }))
+    fireEvent.click(screen.getByRole('button', { name: '닫기' }))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    act(() => { jest.advanceTimersByTime(300) })
+    expect(defaultProps.onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    ['종일', () => fireEvent.click(screen.getByRole('button', { name: '종일' }))],
+    ['시작일', () => fireEvent.change(screen.getByLabelText(/^시작 날짜/), { target: { value: '2027-05-20' } })],
+    ['알람', () => fireEvent.click(screen.getByRole('button', { name: '1주 전 추가' }))],
+    ['메모', () => fireEvent.change(screen.getByPlaceholderText('메모 (선택)'), { target: { value: '진료 카드' } })],
+    ['캘린더', () => fireEvent.click(screen.getByText('개인'))],
+    ['라벨', () => { fireEvent.click(screen.getByText('라벨')); fireEvent.click(screen.getByTitle('연한 파랑')) }],
+    ['반복', () => { fireEvent.click(screen.getByText('안 함')); fireEvent.click(screen.getByText('매주')) }],
+  ] as const)('제목 없이 %s만 변경해도 닫기 전에 확인한다', (_, change) => {
+    render(<EventFormModal {...defaultProps} calendars={multipleCalendars} initialDate={new Date(2027, 3, 1)} />)
+    change()
+    fireEvent.click(screen.getByRole('button', { name: '닫기' }))
+    expect(screen.getByRole('alertdialog')).toBeVisible()
+    expect(defaultProps.onClose).not.toHaveBeenCalled()
+  })
+
+  it('반복 설정의 Escape는 일정 폼을 닫지 않는다', () => {
+    render(<EventFormModal {...defaultProps} />)
+    fireEvent.change(screen.getByPlaceholderText('제목'), { target: { value: '회의' } })
+    fireEvent.click(screen.getByText('안 함'))
+    fireEvent.keyDown(screen.getByRole('dialog', { name: '반복 선택' }), { key: 'Escape' })
+    expect(screen.queryByRole('dialog', { name: '반복 선택' })).toBeNull()
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(screen.getByPlaceholderText('제목')).toHaveValue('회의')
+  })
+
+  it('저장에 실패한 내용도 닫기 전에 확인하고 재시도 성공 시 바로 닫는다', async () => {
+    const onSave = jest.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(undefined)
+    const error = jest.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      render(<EventFormModal {...defaultProps} onSave={onSave} />)
+      fireEvent.change(screen.getByPlaceholderText('제목'), { target: { value: '진료' } })
+      await act(async () => { fireEvent.click(screen.getByText('저장')) })
+      expect(screen.getByRole('alert')).toHaveTextContent('저장에 실패')
+      fireEvent.click(screen.getByRole('button', { name: '닫기' }))
+      fireEvent.click(screen.getByText('계속 작성'))
+      expect(screen.getByPlaceholderText('제목')).toHaveValue('진료')
+      await act(async () => { fireEvent.click(screen.getByText('저장')) })
+      expect(defaultProps.onClose).toHaveBeenCalledTimes(1)
+      expect(screen.queryByRole('alertdialog')).toBeNull()
+    } finally {
+      error.mockRestore()
+    }
+  })
+
   it('initial event가 있을 때 편집 타이틀이 표시된다', () => {
     const initial: import('@/lib/calendar').CalendarEvent = {
       id: 'evt-1',
@@ -757,6 +841,7 @@ describe('EventFormModal', () => {
     expect((dateInputs[0] as HTMLInputElement).disabled).toBe(true)
     expect((dateInputs[1] as HTMLInputElement).disabled).toBe(true)
     expect(screen.getByText('전체 반복 일정에서는 제목, 시간, 알림 등 공통 정보만 변경할 수 있어요.')).toBeInTheDocument()
+    expect(screen.queryByText('일정부터 변경', { exact: false })).not.toBeInTheDocument()
   })
 
   it('사용자화 반복 간격을 수정해 저장할 수 있다', async () => {
@@ -925,6 +1010,41 @@ describe('EventFormModal', () => {
 
     expect(screen.getByText('여러 날에 걸친 일정은 아직 반복 일정으로 전환할 수 없어요.')).toBeInTheDocument()
     expect(screen.getByText('저장')).toBeDisabled()
+  })
+
+  it.each([
+    ['2026-12-17T14:59:59Z', false],
+    ['2026-12-17T15:00:00Z', true],
+  ])('도쿄의 날짜가 넘어갈 때 경고를 표시하고 날짜를 바꿔도 기준일은 유지한다 (%s)', (now, past) => {
+    jest.setSystemTime(new Date(now))
+    const initial: import('@/lib/calendar').CalendarEvent = {
+      id: 'evt-cutoff',
+      family_id: 'fam-1',
+      calendar_id: 'cal-1',
+      created_by: 'user-1',
+      title: '가족 회의',
+      description: null,
+      start_at: '2026-12-17T01:00:00Z',
+      end_at: '2026-12-17T02:00:00Z',
+      is_all_day: false,
+      is_cancelled: false,
+      label_color: null,
+      series_id: 'series-1',
+      series_occurrence_date: '2026-12-17',
+      created_at: '',
+      updated_at: '',
+    }
+    render(<EventFormModal {...defaultProps} initial={initial} recurrenceScope="following" />)
+
+    const dialog = screen.getByRole('dialog', { name: '일정 수정' })
+    const warning = '이미 지난 일정도 바뀔 수 있어요.'
+    const expected = '12월 17일 일정부터 변경' + (past ? ' ' + warning : '')
+    expect(dialog).toHaveAccessibleDescription(expected)
+
+    const start = screen.getByLabelText(/^시작 날짜/)
+    fireEvent.change(start, { target: { value: '2026-12-21' } })
+    expect(screen.getByLabelText(/^시작 날짜/)).toHaveValue('2026-12-21')
+    expect(dialog).toHaveAccessibleDescription(expected)
   })
 
   it('following 반복 일정은 기존 반복 규칙을 표시하고 변경된 규칙을 저장한다', async () => {
@@ -1122,7 +1242,7 @@ describe('라벨 색상', () => {
 
   it('defaultLabelColor가 있으면 색상 이름이 표시된다', () => {
     render(<EventFormModal {...defaultProps} defaultLabelColor="#10b981" />)
-    expect(screen.getByText('에메랄드')).toBeInTheDocument()
+    expect(screen.getByText('비취색')).toBeInTheDocument()
   })
 
   it('캘린더별 기본 색상이 계정 기본 색상보다 우선한다', () => {
@@ -1133,7 +1253,7 @@ describe('라벨 색상', () => {
         defaultLabelColorsByCalendar={{ 'cal-1': '#10b981' }}
       />
     )
-    expect(screen.getByText('에메랄드')).toBeInTheDocument()
+    expect(screen.getByText('비취색')).toBeInTheDocument()
   })
 
   it('색상을 직접 고르기 전에는 캘린더 변경에 맞춰 기본 색상이 바뀐다', () => {
@@ -1150,7 +1270,7 @@ describe('라벨 색상', () => {
     )
 
     fireEvent.click(screen.getByText('개인'))
-    expect(screen.getByText('파란색')).toBeInTheDocument()
+    expect(screen.getByText('연한 파랑')).toBeInTheDocument()
   })
 
   it('사용자가 직접 고른 색상은 캘린더를 변경해도 유지한다', () => {
@@ -1166,9 +1286,9 @@ describe('라벨 색상', () => {
     )
 
     fireEvent.click(screen.getByText('라벨'))
-    fireEvent.click(screen.getByTitle('파란색'))
+    fireEvent.click(screen.getByTitle('연한 파랑'))
     fireEvent.click(screen.getByText('개인'))
-    expect(screen.getByText('파란색')).toBeInTheDocument()
+    expect(screen.getByText('연한 파랑')).toBeInTheDocument()
   })
 
   it('캘린더별 null 설정은 계정 기본 색상보다 우선한다', () => {
@@ -1186,7 +1306,7 @@ describe('라벨 색상', () => {
     const { rerender } = render(
       <EventFormModal {...defaultProps} defaultLabelColor="#f97316" />
     )
-    expect(screen.getByText('주황색')).toBeInTheDocument()
+    expect(screen.getByText('살구색')).toBeInTheDocument()
 
     rerender(
       <EventFormModal
@@ -1195,7 +1315,7 @@ describe('라벨 색상', () => {
         defaultLabelColorsByCalendar={{ 'cal-1': '#10b981' }}
       />
     )
-    expect(screen.getByText('에메랄드')).toBeInTheDocument()
+    expect(screen.getByText('비취색')).toBeInTheDocument()
   })
 
   it('기존 이벤트의 label_color가 defaultLabelColor보다 우선한다', () => {
@@ -1214,7 +1334,7 @@ describe('라벨 색상', () => {
         defaultLabelColorsByCalendar={{ 'cal-1': '#f97316' }}
       />
     )
-    expect(screen.getByText('파란색')).toBeInTheDocument()
+    expect(screen.getByText('연한 파랑')).toBeInTheDocument()
   })
 
   it('기존 이벤트의 label_color가 null이면 defaultLabelColor를 무시하고 null을 유지한다', async () => {
@@ -1233,10 +1353,61 @@ describe('라벨 색상', () => {
     )
   })
 
-  it('라벨 색상 버튼 클릭 시 팔레트가 열린다', () => {
-    render(<EventFormModal {...defaultProps} />)
-    fireEvent.click(screen.getByText('라벨'))
-    expect(screen.getByTitle('주황색')).toBeInTheDocument()
+  it('파스텔에 기존 12색을 표시하고 선택 후 이전 ID를 저장한다', async () => {
+    render(<EventFormModal {...defaultProps} defaultLabelColor="#f97316" />)
+    const toggle = screen.getByRole('button', { name: /^라벨/ })
+    fireEvent.click(toggle)
+    const palette = screen.getByRole('group', { name: '파스텔' })
+    expect(within(palette).getAllByRole('button')).toHaveLength(12)
+    expect(within(palette).getByRole('button', { name: '살구색' })).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(within(palette).getByRole('button', { name: '연두색' }))
+    expect(toggle).toHaveTextContent('연두색')
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(toggle).toHaveFocus()
+    fireEvent.change(screen.getByPlaceholderText('제목'), { target: { value: '새 라벨 테스트' } })
+    await act(async () => { fireEvent.click(screen.getByText('저장')) })
+    expect(defaultProps.onSave).toHaveBeenCalledWith(
+      expect.objectContaining({ labelColor: '#22c55e' })
+    )
+  })
+
+  it('선명한 6색을 따로 표시하고 캘린더 기본값 및 새 라벨을 보존한다', async () => {
+    render(
+      <EventFormModal
+        {...defaultProps}
+        defaultLabelColor="#f97316"
+        defaultLabelColorsByCalendar={{ 'cal-1': '#a4c7ff' }}
+      />
+    )
+    const toggle = screen.getByRole('button', { name: /^라벨/ })
+    expect(toggle).toHaveTextContent('코발트')
+    fireEvent.click(toggle)
+    const vivid = screen.getByRole('group', { name: '비비드' })
+    expect(within(vivid).getAllByRole('button')).toHaveLength(6)
+    expect(within(vivid).getByRole('button', { name: '코발트' })).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(within(vivid).getByRole('button', { name: '핫핑크' }))
+    expect(toggle).toHaveTextContent('핫핑크')
+    expect(toggle).toHaveFocus()
+    fireEvent.change(screen.getByPlaceholderText('제목'), { target: { value: '새 라벨' } })
+    await act(async () => { fireEvent.click(screen.getByText('저장')) })
+    expect(defaultProps.onSave).toHaveBeenCalledWith(expect.objectContaining({ labelColor: '#ffaccf' }))
+  })
+
+  it('같은 원형 선택과 요약 표시가 일정 종류에 맞는 색을 사용한다', () => {
+    render(<EventFormModal {...defaultProps} defaultLabelColorsByCalendar={{ 'cal-1': '#ffaccf' }} />)
+    const toggle = screen.getByRole('button', { name: /^라벨/ })
+    const circleStyles = () => (within(screen.getByRole('group', { name: '비비드' }))
+      .getByRole('button', { name: '핫핑크' }).querySelector('span[aria-hidden="true"]') as HTMLElement).style
+    const summaryStyles = () => (toggle.querySelector('.event-label-tone') as HTMLElement).style
+
+    fireEvent.click(toggle)
+    expect(circleStyles().getPropertyValue('--event-label-light-fill')).toBe('#f64a96')
+    expect(circleStyles().getPropertyValue('--event-label-light-ink')).toBe('#4d0027')
+    expect(summaryStyles().getPropertyValue('--event-label-light-fill')).toBe('#f64a96')
+    fireEvent.click(screen.getByRole('button', { name: '종일' }))
+    expect(circleStyles().getPropertyValue('--event-label-light-fill')).toBe('#f7559c')
+    expect(circleStyles().getPropertyValue('--event-label-dark-ink')).toBe('#ffd4e6')
+    expect(summaryStyles().getPropertyValue('--event-label-light-fill')).toBe('#f7559c')
   })
 
   it('저장 시 onSave에 labelColor가 포함된다', async () => {
@@ -1263,5 +1434,56 @@ describe('라벨 색상', () => {
     expect(defaultProps.onSave).toHaveBeenCalledWith(
       expect.objectContaining({ labelColor: null })
     )
+  })
+})
+
+
+describe('inline alarm permission offer', () => {
+  const enable = jest.fn().mockResolvedValue(undefined)
+  const props = { ...defaultProps, userId: 'actor-a', familyId: 'family-a',
+    initialDate: new Date('2026-04-22T10:00:00+09:00'), onEnableEventAlarmPush: enable }
+  beforeEach(() => {
+    jest.clearAllMocks()
+    jest.useFakeTimers().setSystemTime(new Date('2026-04-20T00:00:00+09:00'))
+    offerAvailable.mockReturnValue(true)
+  })
+  afterEach(() => jest.useRealTimers())
+
+  it('shows only after an explicit eligible add and enables only on the approved button', () => {
+    render(<EventFormModal {...props} />)
+    expect(screen.queryByRole('group', { name: '알림을 받아볼까요?' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '1일 전 추가' }))
+    expect(screen.getByRole('group', { name: '알림을 받아볼까요?' })).toBeInTheDocument()
+    expect(enable).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '알림 허용' }))
+    expect(enable).toHaveBeenCalledWith('actor-a', 'family-a')
+    expect(defaultProps.onSave).not.toHaveBeenCalled()
+  })
+
+  it('Later does not remove the alarm or couple permission to Save', async () => {
+    render(<EventFormModal {...props} />)
+    fireEvent.change(screen.getByPlaceholderText('제목'), { target: { value: '주말 산책' } })
+    fireEvent.click(screen.getByRole('button', { name: '1일 전 추가' }))
+    fireEvent.click(screen.getByRole('button', { name: '나중에' }))
+    expect(dismissOffer).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('group', { name: '알림을 받아볼까요?' })).not.toBeInTheDocument()
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: '저장' })))
+    expect(defaultProps.onSave).toHaveBeenCalledWith(expect.objectContaining({ reminderMinutes: [1440] }))
+    expect(enable).not.toHaveBeenCalled()
+  })
+
+  it('removing a new alarm removes its offer', () => {
+    render(<EventFormModal {...props} />)
+    fireEvent.click(screen.getByRole('button', { name: '1일 전 추가' }))
+    expect(screen.getByRole('button', { name: '알림 허용' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '1일 전 삭제' }))
+    expect(screen.queryByRole('button', { name: '알림 허용' })).not.toBeInTheDocument()
+  })
+
+  it('keeps loaded and already elapsed alarms quiet', () => {
+    render(<EventFormModal {...props} initialDate={new Date('2026-04-21T10:00:00+09:00')} initialReminderMinutes={[1440]} />)
+    expect(screen.queryByRole('button', { name: '알림 허용' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '2일 전 추가' }))
+    expect(screen.queryByRole('button', { name: '알림 허용' })).not.toBeInTheDocument()
   })
 })

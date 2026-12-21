@@ -120,7 +120,7 @@ export function EventDatePicker({ field, className, value, min, max, disabled = 
             const key = event.target.value
             if (!recurrence || inRange(key)) onChange(key)
           }}
-          className={`absolute inset-0 h-full w-full opacity-0 ${disabled ? 'cursor-default' : 'cursor-pointer'}`}
+          className={`absolute inset-0 h-full w-full pwa-focus-min opacity-0 ${disabled ? 'cursor-default' : 'cursor-pointer'}`}
         />
       </label>
     )

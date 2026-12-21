@@ -203,7 +203,7 @@ export function RecurrenceCustomModal({ initial, startDate, onSave, onBack }: Pr
                   aria-label="반복 간격"
                   value={interval}
                   onChange={(e) => handleIntervalChange(e.target.value)}
-                  className="w-14 rounded-lg border border-stone-200 bg-white px-2 py-1 text-right text-sm text-stone-700 focus:outline-none focus:ring-2 focus:ring-accent-400 dark:border-stone-600 dark:bg-stone-900 dark:text-stone-100"
+                  className="w-14 rounded-lg border border-stone-200 bg-white px-2 py-1 text-right text-sm pwa-focus-min text-stone-700 focus:outline-none focus:ring-2 focus:ring-accent-400 dark:border-stone-600 dark:bg-stone-900 dark:text-stone-100"
                 />
                 <span>{intervalUnit}</span>
               </label>

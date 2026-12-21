@@ -88,6 +88,25 @@ describe('GET /api/holidays', () => {
     expect(body.holidays).not.toContainEqual(expect.objectContaining({ date: '2026-05-02' }))
   })
 
+  it.each(['network', 'provider'])('%s 오류에 인증키가 있어도 로그와 응답에는 포함하지 않는다', async (source) => {
+    delete process.env.KASI_HOLIDAY_API_KEY_EXPIRES_AT
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {})
+    const detail = 'ServiceKey=test-key'
+    global.fetch = source === 'network'
+      ? jest.fn().mockRejectedValue(new Error(detail))
+      : jest.fn().mockResolvedValue({
+          ok: true,
+          json: async () => ({ response: { header: { resultCode: '99', resultMsg: detail } } }),
+        })
+
+    const res = await GET(makeRequest('http://localhost/api/holidays?year=2026&month=2&countries=KR'))
+    const body = await res.json()
+    expect(res.status).toBe(200)
+    expect(body.holidays).toContainEqual(expect.objectContaining({ date: '2026-03-01', countryCode: 'KR' }))
+    expect(JSON.stringify(body)).not.toContain('test-key')
+    expect(warn.mock.calls).toEqual([['Falling back to local KR holiday rules.']])
+  })
+
   it('KASI 호출 실패 시 로컬 KR fallback을 반환한다', async () => {
     jest.spyOn(console, 'warn').mockImplementation(() => {})
     global.fetch = jest.fn().mockResolvedValue({

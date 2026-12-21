@@ -1,5 +1,7 @@
 'use client'
 
+import { Photo } from '@/components/photos/Photo'
+
 import { useEffect, useRef, useState } from 'react'
 import { Plus, X } from 'lucide-react'
 import {
@@ -95,7 +97,7 @@ export function CalendarListSheet({
       {view === 'list' && (
         <div className="flex flex-col h-full">
           {/* 헤더 */}
-          <div className="flex items-center justify-between px-4 pt-12 pb-4 shrink-0">
+          <div className="flex items-center justify-between px-4 shrink-0 koko-fullscreen-list-header">
             <h1 className="text-xl font-bold text-stone-800 dark:text-stone-100">캘린더 리스트</h1>
             <button
               onClick={onClose}
@@ -125,9 +127,11 @@ export function CalendarListSheet({
                 >
                   {/* 캘린더 색상 썸네일 */}
                   <div
-                    className="w-16 h-16 rounded-2xl shrink-0"
+                    className="w-16 h-16 rounded-2xl shrink-0 overflow-hidden"
                     style={{ backgroundColor: cal.color }}
-                  />
+                  >
+                    <Photo tab="calendar" kind="cover" id={cal.id} />
+                  </div>
 
                   {/* 이름 + 멤버 아바타 */}
                   <div className="flex-1 min-w-0">
@@ -140,11 +144,11 @@ export function CalendarListSheet({
                           {visibleMembers.map((m) => (
                             <div
                               key={m.user_id}
-                              className="w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold text-white ring-2 ring-white dark:ring-stone-950"
+                              className="w-6 h-6 rounded-full overflow-hidden flex items-center justify-center text-[10px] font-bold text-white ring-2 ring-white dark:ring-stone-950"
                               style={{ backgroundColor: cal.color }}
                               title={getMemberName(m.user_id)}
                             >
-                              {getInitial(m.user_id)}
+                              <Photo tab="calendar" kind="profile" id={m.user_id}>{getInitial(m.user_id)}</Photo>
                             </div>
                           ))}
                           {overflow > 0 && (
