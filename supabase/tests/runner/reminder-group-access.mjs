@@ -8,7 +8,9 @@ const fixture = new URL('../reminder_group_access.sql', import.meta.url)
 const db = new PGlite({ extensions: { pgcrypto } })
 
 const eventScopeGuard = '20261217113521_guard_event_write_scopes.sql'
+const restrictCalendarDeletion = '20261219110532_restrict_nonempty_calendar_deletion.sql'
 const dormantFamilyInvite = '20261219223234_install_dormant_family_invite_pilot.sql'
+const reminderStorageCutover = '20261221044500_cutover_reminder_storage_naming.sql'
 
 async function applyEventScopeGuard(sql) {
   const { rows: [{ statement_timeout: previous }] } = await db.query('show statement_timeout')
@@ -114,8 +116,25 @@ try {
         } finally {
           await db.query("select set_config('statement_timeout', $1, false)", [prior.statement_timeout])
         }
+      } else if (file === restrictCalendarDeletion) {
+        await db.exec(`begin;\n${sql}\ncommit;`)
       } else if (file === dormantFamilyInvite) {
         await db.exec(`begin; set local role postgres;\n${sql}\ncommit;`)
+      } else if (file === reminderStorageCutover) {
+        const { rows: [{ statement_timeout: previous }] } = await db.query('show statement_timeout')
+        try {
+          for (const invalid of ['0', '120001ms']) {
+            await db.query("select set_config('statement_timeout', $1, false)", [invalid])
+            await assert.rejects(
+              () => db.exec(sql),
+              /Reminder storage rename requires an existing statement_timeout of 1 to 120000 ms/,
+            )
+          }
+          await db.exec("set statement_timeout = '120s'")
+          await db.exec(sql)
+        } finally {
+          await db.query("select set_config('statement_timeout', $1, false)", [previous])
+        }
       } else await db.exec(sql)
       await db.query('insert into supabase_migrations.schema_migrations(version,name) values ($1,$2)', [
         file.split('_')[0], file.replace(/^\d+_/, '').replace(/\.sql$/, ''),
@@ -127,7 +146,39 @@ try {
 
   await db.exec("set koko.test_fixture = 'ephemeral-pglite'")
   await db.exec(await readFile(fixture, 'utf8'))
+  await db.exec(await readFile(new URL('../security_access.sql', import.meta.url), 'utf8'))
+  await db.exec(await readFile(new URL('../app_access_revocation.sql', import.meta.url), 'utf8'))
+  await db.exec(await readFile(new URL('../reminder_storage_cutover.sql', import.meta.url), 'utf8'))
   await db.exec(await readFile(new URL('../following_event_edits.sql', import.meta.url), 'utf8'))
+
+  // Rehearse reverse rollback SQL in an isolated rolled-back transaction while preserving both contracts.
+  const rollbackSql = await readFile(new URL('../../activation/rollback_reminder_storage_cutover.sql', import.meta.url), 'utf8')
+  const { rows: [{ statement_timeout: priorTimeout }] } = await db.query('show statement_timeout')
+  try {
+    await db.exec("set statement_timeout = '120s'")
+    await db.exec(`
+      begin;
+      ${rollbackSql}
+      do $$
+      begin
+        if (select relkind from pg_class where oid = 'public.shopping_lists'::regclass) <> 'r'
+           or (select relkind from pg_class where oid = 'public.shopping_items'::regclass) <> 'r'
+           or (select relkind from pg_class where oid = 'public.reminder_lists'::regclass) <> 'v'
+           or (select relkind from pg_class where oid = 'public.reminder_items'::regclass) <> 'v' then
+          raise exception 'Rollback did not restore physical shopping_* tables with reminder_* views';
+        end if;
+        if has_table_privilege('authenticated', 'public.reminder_lists', 'INSERT')
+           or has_table_privilege('authenticated', 'public.reminder_items', 'INSERT')
+           or not has_function_privilege('authenticated', 'public.create_reminder_list_authorized(uuid,uuid,text,text,uuid)', 'EXECUTE')
+           or not has_function_privilege('authenticated', 'public.create_shopping_list_authorized(uuid,uuid,text,text,uuid)', 'EXECUTE') then
+          raise exception 'Rollback privilege contract mismatch';
+        end if;
+      end $$;
+      rollback;
+    `)
+  } finally {
+    await db.query("select set_config('statement_timeout', $1, false)", [priorTimeout])
+  }
   const { rows: [beforePhotoPolicy] } = await db.query(`
     select exists (select 1 from pg_policies where policyname='koko_photos_server_only') as installed
   `)
