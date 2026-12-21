@@ -1,5 +1,6 @@
 import { supabase } from '@/lib/supabase'
 import { pauseDevicePush } from '@/lib/device-push-privacy'
+import { clearPhotoCache } from '@/lib/photo-cache'
 
 let inFlight: Promise<void> | undefined
 
@@ -57,6 +58,8 @@ async function performCurrentDeviceLogout() {
     }
   }
 
+  // Saved photos must be gone before this device is reported as signed out.
+  await clearPhotoCache()
   const { error } = await supabase.auth.signOut({ scope: 'local' })
   if (error) throw new Error('Device sign-out failed')
   const { data: verified, error: verifyError } = await supabase.auth.getSession()

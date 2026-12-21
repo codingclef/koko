@@ -68,7 +68,12 @@ export async function serveR3PhotoRead(req, binding, authorize) {
         ['kind','id','family'].some((k) => q.getAll(k).length !== 1)) return photoReadNotFound()
 
     const scope = [a.id,a.family,kind,subject]
-    const first = snapshot(await binding.readState(scope),kind,a.id,subject)
+    // Independent reads run together. Enrollment failure only matters when an active object exists.
+    const [state, enrollment] = await Promise.all([
+      binding.readState(scope),
+      binding.getPrivateBucketEnrollment().catch(() => null),
+    ])
+    const first = snapshot(state,kind,a.id,subject)
     if (!first || req.signal.aborted) return photoReadNotFound()
     if (first.file === null) {
       // No visible image, no validator and no editor ticket. R3 comparison deliberately applies only to active objects.
@@ -81,11 +86,13 @@ export async function serveR3PhotoRead(req, binding, authorize) {
 
     // A real enclosing binding must prove explicit approved private STANDARD/JPEG/80 KiB/DISABLED enrollment
     // and resolve this DB-minted UUID to the single canonical key. Exact provider transport is not added here.
-    const enrollment = await binding.getPrivateBucketEnrollment()
     if (!id(enrollment)) return photoReadNotFound()
     const isHead = req.method === 'HEAD'
+    const validator = createHash('sha256').update(first.revision).digest('hex')
+    // The browser already holds bytes for this exact revision; skip the download but not any check below.
+    const reuse = !isHead && req.headers.get('x-photo-known-validator') === validator
     let content = null
-    if (isHead) {
+    if (isHead || reuse) {
       const meta = await binding.inspectPhoto(first.file,enrollment)
       if (!meta || meta.mime !== JPEG || !plausibleSize(meta.byteCount)) return photoReadNotFound()
     } else {
@@ -94,8 +101,8 @@ export async function serveR3PhotoRead(req, binding, authorize) {
       content = blob
     }
 
-    if (await binding.getPrivateBucketEnrollment() !== enrollment ||
-        !sameActor(a,getActor(await authorize(req))) || req.signal.aborted) return photoReadNotFound()
+    const [latestEnrollment, latestActor] = await Promise.all([binding.getPrivateBucketEnrollment(), authorize(req)])
+    if (latestEnrollment !== enrollment || !sameActor(a,getActor(latestActor)) || req.signal.aborted) return photoReadNotFound()
     // Last awaited action before emitting bytes or a lease. Enforce a fresh independent DB statement,
     // never an old snapshot/replica, a public RPC, or a client-supplied SQL key.
     const final = row(await binding.confirmState(scope,first),['accepted'])
@@ -107,8 +114,8 @@ export async function serveR3PhotoRead(req, binding, authorize) {
       headers.set('x-photo-revision',first.revision)
       headers.set('x-photo-shared',first.share ? '1' : '0')
     }
-    headers.set('x-photo-validator',createHash('sha256').update(first.revision).digest('hex'))
-    if (isHead) return new Response(null,{status:204,headers})
+    headers.set('x-photo-validator',validator)
+    if (isHead || reuse) return new Response(null,{status:204,headers})
     headers.set('Content-Type',JPEG)
     return new Response(content,{status:200,headers})
   } catch {

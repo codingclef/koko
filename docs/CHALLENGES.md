@@ -62,7 +62,7 @@ setItems((prev) =>
 ### 과제
 
 `family_members`를 직접 서브쿼리하는 RLS 정책과, 자식 테이블 `WITH CHECK`에서 JOIN 기반 검사를 넣은 정책은 예상보다 쉽게 무한 재귀나 `permission denied`를 만들었다.
-특히 리마인더 DB 물리 테이블인 `shopping_items`, `calendar_members` 주변에서 이런 문제가 반복됐다.
+특히 리마인더 DB 물리 테이블인 `reminder_items`(구 `shopping_items`), `calendar_members` 주변에서 이런 문제가 반복됐다.
 
 ### 해결
 
