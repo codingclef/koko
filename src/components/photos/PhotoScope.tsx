@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { PHOTO_RELEASE_READY } from '@/lib/photo-cleanup-safety.mjs'
 import { useRealtimeSync } from '@/hooks/useRealtimeSync'
-import { Photos, closePhotoScope, type PhotoReadScope } from '@/hooks/usePhoto'
+import { Photos, clearShownPhotos, closePhotoScope, type PhotoReadScope } from '@/hooks/usePhoto'
+import { photoCachePrefix, prunePhotoCache } from '@/lib/photo-cache'
 
 type Props = { user: string; family: string | null; tab: string; children: ReactNode }
 
@@ -14,11 +15,19 @@ export function PhotoScope({ user, family, tab, children }: Props) {
   const activeScope = useRef<PhotoReadScope | null>(null)
   const removeVisibleBlobs = useCallback(() => {
     if (activeScope.current) closePhotoScope(activeScope.current)
+    clearShownPhotos()
   }, [])
+  // Revalidation keeps the current image until the server answers; hiding removes it at once.
   const reload = useCallback(() => {
-    removeVisibleBlobs()
+    if (activeScope.current) closePhotoScope(activeScope.current, true)
     invalidate(v => v+1)
-  }, [removeVisibleBlobs])
+  }, [])
+  useEffect(() => {
+    if (!enabled || !family) return
+    // Another account or family must never see this device copy.
+    void prunePhotoCache(photoCachePrefix(user, family))
+    return clearShownPhotos
+  }, [enabled, family, user])
   const announce = useRealtimeSync(enabled ? `family_photos_${family}` : null, reload)
   const refresh = useCallback((notify: boolean) => {
     reload()
@@ -30,7 +39,11 @@ export function PhotoScope({ user, family, tab, children }: Props) {
       removeVisibleBlobs()
       setVisible(false)
     }
-    const resume = () => { setVisible(!document.hidden && navigator.onLine !== false); reload() }
+    const resume = () => {
+      if (document.hidden || navigator.onLine === false) { hide(); return }
+      setVisible(true)
+      reload()
+    }
     const change = () => document.hidden ? hide() : resume()
     window.addEventListener('pagehide', hide)
     window.addEventListener('pageshow', resume)
@@ -53,7 +66,7 @@ export function PhotoScope({ user, family, tab, children }: Props) {
   useLayoutEffect(() => {
     activeScope.current = scope
     return () => {
-      if (scope) closePhotoScope(scope)
+      if (scope) closePhotoScope(scope, true)
       if (activeScope.current === scope) activeScope.current = null
     }
   }, [scope])

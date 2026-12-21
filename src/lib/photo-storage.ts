@@ -47,6 +47,11 @@ export function photoStorage(client: ReturnType<typeof createPhotoClient>) {
     if (size < 4 || bytes[0] !== 255 || bytes[1] !== 216 || bytes[size - 2] !== 255 || bytes[size - 1] !== 217) return null
     return new Blob([bytes.subarray(0, size)], { type: JPEG })
   }
+  // DB proof that the object is the active, committed upload for this enrollment.
+  async function proveActive(id: string, enrollment: string) {
+    const { data, error } = await client.rpc('photo_v3_object_proof', { p_object: id, p_enrollment: enrollment })
+    return !error && data?.length === 1 ? data[0] : null
+  }
   return {
     async enrollment() {
       const { data, error } = await client.storage.getBucket(PHOTO_BUCKET_ID)
@@ -59,9 +64,9 @@ export function photoStorage(client: ReturnType<typeof createPhotoClient>) {
       return !error
     },
     download,
+    proveActive,
     async downloadActive(id: string, enrollment: string) {
-      const { data, error } = await client.rpc('photo_v3_object_proof', { p_object: id, p_enrollment: enrollment })
-      const proof = !error && data?.length === 1 ? data[0] : null
+      const proof = await proveActive(id, enrollment)
       if (!proof) return null
       const stored = await download(id)
       if (!stored || stored.size !== proof.byte_count ||
