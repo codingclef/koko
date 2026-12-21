@@ -28,6 +28,13 @@ async function handlePhoto(req: NextRequest) {
     }
 
     if (req.method === 'GET' || req.method === 'HEAD') {
+      // Reuse the identity verified above for the reader's first check; its final check stays fresh.
+      let verified: typeof actor | null = actor
+      const authorizeRead = async () => {
+        const first = verified
+        verified = null
+        return first ?? verifyAgain()
+      }
       const response = await serveR3PhotoRead(req, {
         readState: async () => {
           const { data, error } = await client.rpc('photo_v3_read', scope)
@@ -41,11 +48,12 @@ async function handlePhoto(req: NextRequest) {
         },
         getPrivateBucketEnrollment: storage.enrollment,
         readPhotoBytes: storage.downloadActive,
+        // Revalidation does not resend bytes. The committed proof covers the active JPEG upload.
         inspectPhoto: async (object, enrollment) => {
-          const blob = await storage.downloadActive(object, enrollment)
-          return blob ? { mime: blob.type, byteCount: blob.size } : null
+          const proof = await storage.proveActive(object, enrollment)
+          return proof ? { mime: 'image/jpeg', byteCount: proof.byte_count } : null
         },
-      }, verifyAgain)
+      }, authorizeRead)
       if (req.method === 'GET' && query.get('editor') === '1' && !response.headers.has('x-photo-validator') &&
           await storage.enrollment() && await verifyAgain()) {
         const { data, error } = await client.rpc('photo_v3_first_edit', scope)
