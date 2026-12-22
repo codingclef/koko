@@ -36,6 +36,16 @@ import { ReminderDetailDialogs } from './ReminderDetailDialogs'
 
 export type { ReminderPreviewRead }
 
+const UNDO_SNACKBAR_DURATION_MS = 4000
+
+interface UndoCheckTarget {
+  token: symbol
+  itemId: string
+  name: string
+  afterItemId?: string
+  undoState: { undone: boolean }
+}
+
 interface Props {
   listId: string
   isActive?: boolean
@@ -76,6 +86,7 @@ export function ReminderDetailView({
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false)
   const [clearingItems, setClearingItems] = useState(false)
   const [itemWritePending, setItemWritePending] = useState(false)
+  const [undoCheckTarget, setUndoCheckTarget] = useState<UndoCheckTarget | null>(null)
   const addInputRef = useRef<HTMLInputElement>(null)
   const addWriteRef = useRef(false)
   const shellRef = useRef<HTMLDivElement>(null)
@@ -296,6 +307,14 @@ export function ReminderDetailView({
     }
   }, [addSession, closeAddSessionIfDraftEmpty])
 
+  useEffect(() => {
+    if (!undoCheckTarget) return
+    const timer = window.setTimeout(() => {
+      setUndoCheckTarget((current) => (current?.token === undoCheckTarget.token ? null : current))
+    }, UNDO_SNACKBAR_DURATION_MS)
+    return () => window.clearTimeout(timer)
+  }, [undoCheckTarget])
+
   const handleRetry = () => {
     setStatus('loading')
     setMutationError(null)
@@ -401,9 +420,23 @@ export function ReminderDetailView({
     const deleteOnCheck = list?.type === 'delete' && checked
     const checkedBy = checked ? user.id : null
     const checkedAt = checked ? new Date().toISOString() : null
+    let undoToken: symbol | null = null
+    let undoState: { undone: boolean } | null = null
     beginItemWrite()
     if (deleteOnCheck) {
+      const orderedItems = [...items].sort(compareItems)
+      const previousIndex = orderedItems.findIndex((item) => item.id === itemId)
+      const afterItemId = previousIndex > 0 ? orderedItems[previousIndex - 1]?.id : undefined
+      undoToken = Symbol()
+      undoState = { undone: false }
       setItems((prev) => prev.filter((item) => item.id !== itemId))
+      setUndoCheckTarget({
+        token: undoToken,
+        itemId,
+        name: previousItem.name,
+        afterItemId,
+        undoState,
+      })
     } else {
       setItems((prev) =>
         prev.map((item) =>
@@ -424,7 +457,12 @@ export function ReminderDetailView({
     } catch (e) {
       console.error('[ReminderDetailView] checkReminderItem failed:', e)
       if (deleteOnCheck) {
-        setItems((prev) => restoreRemovedItems(prev, [previousItem]))
+        if (undoToken) {
+          setUndoCheckTarget((current) => (current?.token === undoToken ? null : current))
+        }
+        if (!undoState?.undone) {
+          setItems((prev) => restoreRemovedItems(prev, [previousItem]))
+        }
       } else {
         setItems((prev) => prev.map((item) =>
           item.id === itemId && item.is_checked === checked && item.checked_at === checkedAt
@@ -437,6 +475,24 @@ export function ReminderDetailView({
       finishItemWrite()
     }
   }
+
+  const handleUndoCheck = useCallback(async () => {
+    if (!undoCheckTarget) return
+    const target = undoCheckTarget
+    target.undoState.undone = true
+    setUndoCheckTarget(null)
+    setMutationError(null)
+
+    const validAfterItemId =
+      target.afterItemId && items.some((item) => item.id === target.afterItemId)
+        ? target.afterItemId
+        : undefined
+
+    const restored = await handleAddItem(target.name, validAfterItemId)
+    if (!restored) {
+      setMutationError('아이템을 되돌리지 못했어요')
+    }
+  }, [handleAddItem, items, undoCheckTarget])
 
   const handleDelete = async (itemId: string) => {
     const currentStatus = deletionStatusRef.current
@@ -478,6 +534,7 @@ export function ReminderDetailView({
     setMutationError(null)
     setClearConfirmOpen(false)
     setDeleteConfirmItem(null)
+    setUndoCheckTarget(null)
     setEditingItemId(null)
     setAddSession(null)
     setClearingItems(true)
@@ -727,6 +784,26 @@ export function ReminderDetailView({
             >
               <Plus size={18} />
             </button>
+          )}
+
+          {isActive && undoCheckTarget && (
+            <div
+              role="status"
+              aria-live="polite"
+              data-testid="reminder-undo-snackbar"
+              className="absolute inset-x-4 bottom-4 z-40 flex items-center justify-between gap-3 rounded-2xl bg-stone-900 px-4 py-1.5 text-sm text-stone-50 shadow-lg dark:bg-stone-100 dark:text-stone-950"
+            >
+              <span className="min-w-0 flex-1 truncate font-medium">
+                {`"${undoCheckTarget.name}" 완료됨`}
+              </span>
+              <button
+                type="button"
+                onClick={() => void handleUndoCheck()}
+                className="min-h-11 shrink-0 rounded-xl px-3 font-semibold text-accent-300 transition-colors hover:bg-white/10 focus:outline-none focus:ring-2 focus:ring-accent-300 dark:text-accent-700 dark:hover:bg-stone-900/10"
+              >
+                되돌리기
+              </button>
+            </div>
           )}
 
           {isActive && <DeletionStatus ref={deletionStatusRef} position="detail" />}

@@ -97,8 +97,10 @@ export async function POST(req: NextRequest) {
     calendarId,
     actorUserId,
     action: 'created',
+    eventId: events[0].id,
     eventTitle: title,
     eventStartAt: startAt,
+    eventIsAllDay: isAllDay,
   })
 
   return NextResponse.json(events[0], { status: 201 })
@@ -232,6 +234,7 @@ async function handleCreateRecurringEvent(params: {
     actorUserId,
     eventTitle: title,
     eventStartAt: startAt,
+    eventIsAllDay: isAllDay,
   })
 
   return NextResponse.json(

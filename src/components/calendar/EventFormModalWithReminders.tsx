@@ -14,6 +14,7 @@ import type { CalendarEventSaveParams } from './calendar-tab-utils'
 
 interface Props {
   event?: CalendarEvent
+  duplicateSource?: CalendarEvent
   date?: Date
   recurrenceScope?: RecurrenceScope
   defaultLabelColor?: string | null
@@ -28,6 +29,7 @@ interface Props {
 
 export function EventFormModalWithReminders({
   event,
+  duplicateSource,
   date,
   recurrenceScope,
   defaultLabelColor,
@@ -39,7 +41,8 @@ export function EventFormModalWithReminders({
   onClose,
   onSave,
 }: Props) {
-  const [reminderMinutes, setReminderMinutes] = useState<number[] | null>(event ? null : [])
+  const reminderSourceEvent = event ?? duplicateSource
+  const [reminderMinutes, setReminderMinutes] = useState<number[] | null>(reminderSourceEvent ? null : [])
   const [reminderLoadFailed, setReminderLoadFailed] = useState(false)
   const [reminderLoadAttempt, setReminderLoadAttempt] = useState(0)
   const reminderErrorDialogRef = useModalFocus(onClose, reminderLoadFailed)
@@ -49,13 +52,13 @@ export function EventFormModalWithReminders({
   )
 
   useEffect(() => {
-    if (!event) return
+    if (!reminderSourceEvent) return
     let active = true
-    getReminders(event.id)
+    getReminders(reminderSourceEvent.id)
       .then((r) => { if (active) setReminderMinutes(r.map((x) => x.remind_minutes_before)) })
       .catch(() => { if (active) setReminderLoadFailed(true) })
     return () => { active = false }
-  }, [event, reminderLoadAttempt])
+  }, [reminderSourceEvent, reminderLoadAttempt])
 
   useEffect(() => {
     if (!event?.series_id || recurrenceScope !== 'following') return
@@ -88,6 +91,7 @@ export function EventFormModalWithReminders({
   return (
     <EventFormModal
       initial={event}
+      duplicateSource={duplicateSource}
       initialDate={date}
       initialReminderMinutes={reminderMinutes}
       initialRecurrence={recurrenceSource?.rule ?? null}

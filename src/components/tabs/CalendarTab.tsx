@@ -54,6 +54,21 @@ import {
 } from '@/lib/calendar-label-preferences'
 import { queueLabelPreferenceWrite } from '@/lib/label-preference-writes'
 
+function parseDeepLinkDate(raw: string | null): { year: number; month: number } | null {
+  if (!raw) return null
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw)
+  if (!match) return null
+  const y = Number(match[1])
+  const m = Number(match[2])
+  const d = Number(match[3])
+  if (m < 1 || m > 12 || d < 1 || d > 31) return null
+  const candidate = new Date(y, m - 1, d)
+  if (candidate.getFullYear() !== y || candidate.getMonth() !== m - 1 || candidate.getDate() !== d) {
+    return null
+  }
+  return { year: y, month: m - 1 }
+}
+
 interface Props extends AuthState {
   preferences: UserPreferences | null
   updatePreferences: (updates: Partial<Omit<UserPreferences, 'user_id' | 'created_at' | 'updated_at'>>) => Promise<void>
@@ -76,6 +91,8 @@ export function CalendarTab({
   const today = new Date()
   const [year, setYear] = useState(today.getFullYear())
   const [month, setMonth] = useState(today.getMonth())
+  const isCurrentMonth = year === today.getFullYear() && month === today.getMonth()
+  const [pendingDeepLinkEventId, setPendingDeepLinkEventId] = useState<string | null>(null)
 
   const holidays = useHolidays(year, month, preferences?.holiday_countries ?? [])
   const calendarContextReady = !calendarsLoading && !calendarsError
@@ -83,7 +100,7 @@ export function CalendarTab({
 
   const [selectedDate, setSelectedDate] = useState<Date | null>(null)
   const [selectedEvent, setSelectedEvent] = useState<CalendarEvent | null>(null)
-  const [editingEvent, setEditingEvent] = useState<{ event?: CalendarEvent; date?: Date; scope?: RecurrenceScope } | null>(null)
+  const [editingEvent, setEditingEvent] = useState<{ event?: CalendarEvent; duplicateSource?: CalendarEvent; date?: Date; scope?: RecurrenceScope } | null>(null)
   const [calendarForm, setCalendarForm] = useState<{ calendar?: Calendar } | null>(null)
 
   const [calendarMemberIds, setCalendarMemberIds] = useState<string[]>([])
@@ -207,7 +224,45 @@ export function CalendarTab({
     setCalendarMemberIds([])
     setPreparingCalendarForm(false)
     setEventSyncWarning(null)
+    if (previousFamilyIdRef.current && previousFamilyIdRef.current !== nextFamilyId) {
+      setPendingDeepLinkEventId(null)
+    }
   }, [familyId])
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const params = new URLSearchParams(window.location.search)
+    const rawDate = params.get('date')
+    const rawEventId = params.get('event')?.trim() || null
+    if (!rawDate && !rawEventId) return
+
+    const parsedDate = parseDeepLinkDate(rawDate)
+    if (parsedDate) {
+      setYear(parsedDate.year)
+      setMonth(parsedDate.month)
+      setSelectedDate(null)
+    }
+    if (rawEventId) {
+      setPendingDeepLinkEventId(rawEventId)
+    }
+
+    if (parsedDate || rawEventId) {
+      params.delete('date')
+      params.delete('event')
+      const nextSearch = params.toString()
+      const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`
+      window.history.replaceState(window.history.state, '', nextUrl)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!pendingDeepLinkEventId || eventsLoading) return
+    const matchedEvent = events.find((e) => e.id === pendingDeepLinkEventId)
+    if (matchedEvent) {
+      setSelectedEvent(matchedEvent)
+      setPendingDeepLinkEventId(null)
+    }
+  }, [events, eventsLoading, pendingDeepLinkEventId])
 
   useEffect(() => () => {
     if (eventDragResetTimerRef.current) clearTimeout(eventDragResetTimerRef.current)
@@ -578,6 +633,21 @@ export function CalendarTab({
     setSlideKey((k) => k + 1)
     if (month === 11) { setYear((y) => y + 1); setMonth(0) }
     else setMonth((m) => m + 1)
+    setSelectedDate(null)
+  }
+
+  const goToToday = () => {
+    const now = new Date()
+    const targetYear = now.getFullYear()
+    const targetMonth = now.getMonth()
+    if (year === targetYear && month === targetMonth) {
+      setSelectedDate(null)
+      return
+    }
+    setSlideKey((k) => k + 1)
+    setSlideDir(null)
+    setYear(targetYear)
+    setMonth(targetMonth)
     setSelectedDate(null)
   }
 
@@ -987,6 +1057,17 @@ export function CalendarTab({
     setEditingEvent({ event: selectedEvent })
   }
 
+  const openDuplicateEvent = () => {
+    if (!selectedEvent) return
+    const source = selectedEvent
+    setSelectedEvent(null)
+    setEditingEvent({ duplicateSource: source })
+  }
+
+  const selectedEventCreatorName = selectedEvent
+    ? familyMembers.find((m) => m.user_id === selectedEvent.created_by)?.display_name?.trim() || null
+    : null
+
   const openNewEvent = (date: Date) => {
     void loadCalendarLabelPreferences().catch((error) => {
       console.error('[CalendarTab] load calendar label preferences failed:', error)
@@ -1070,6 +1151,8 @@ export function CalendarTab({
         eventsError={eventsError}
         onPrevMonth={prevMonth}
         onNextMonth={nextMonth}
+        showTodayButton={!isCurrentMonth}
+        onGoToToday={goToToday}
         onToggleYearMonthPicker={() => setShowYearMonthPicker((v) => !v)}
         onAddEvent={() => openNewEvent(selectedDate ?? today)}
         onToggleCalendar={toggleCalendar}
@@ -1124,8 +1207,10 @@ export function CalendarTab({
         <EventDetailSheet
           event={selectedEvent}
           calendars={calendars}
+          creatorName={selectedEventCreatorName}
           onClose={() => setSelectedEvent(null)}
           onEdit={openEditEvent}
+          onDuplicate={openDuplicateEvent}
           onDelete={handleEventDelete}
         />
       )}
@@ -1134,8 +1219,11 @@ export function CalendarTab({
         <EventFormModalWithReminders
           key={editingEvent.event
             ? `${editingEvent.event.id}:${editingEvent.scope ?? 'single'}`
-            : 'new'}
+            : editingEvent.duplicateSource
+              ? `dup:${editingEvent.duplicateSource.id}`
+              : 'new'}
           event={editingEvent.event}
+          duplicateSource={editingEvent.duplicateSource}
           date={editingEvent.date}
           recurrenceScope={editingEvent.scope}
           defaultLabelColor={savedLabelColor !== undefined

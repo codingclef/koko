@@ -31,16 +31,22 @@ self.addEventListener('push', (event) => {
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close()
-  event.waitUntil(
-    clients
-      .matchAll({ type: 'window', includeUncontrolled: true })
-      .then((clientList) => {
-        for (const client of clientList) {
-          if (client.url.startsWith(self.location.origin) && 'focus' in client) {
-            return client.focus()
+  const targetUrl = new URL(event.notification.data?.url ?? '/', self.location.origin).href
+
+  event.waitUntil((async () => {
+    const clientList = await clients.matchAll({ type: 'window', includeUncontrolled: true })
+    for (const client of clientList) {
+      if (client.url.startsWith(self.location.origin) && 'focus' in client) {
+        if ('navigate' in client && client.url !== targetUrl) {
+          try {
+            await client.navigate(targetUrl)
+          } catch {
+            // navigate 실패 시에도 기존 창 포커스는 유지한다.
           }
         }
-        return clients.openWindow(event.notification.data?.url ?? '/')
-      })
-  )
+        return client.focus()
+      }
+    }
+    return clients.openWindow(targetUrl)
+  })())
 })
