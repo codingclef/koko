@@ -41,11 +41,11 @@ import {
   saveStoredFilter,
   type CalendarEventSaveParams,
   type EventRangeRequest,
-  type FamilyMembersState,
   type RecurringEventCreateResult,
 } from '@/components/calendar/calendar-tab-utils'
 import type { RecurrenceScope } from '@/types/recurrence'
 import { useRealtimeSync } from '@/hooks/useRealtimeSync'
+import { useFamilyMembers } from '@/hooks/useFamilyMembers'
 import { postJsonWithAuth, patchJsonWithAuth, deleteWithAuth } from '@/lib/api-client'
 import { scheduleIdleWork } from '@/lib/idle-work'
 import {
@@ -114,14 +114,18 @@ export function CalendarTab({
     showCalendarList ||
     seriesScopeTarget !== null
 
-  const familyMembersCacheRef = useRef(new Map<string, FamilyMember[]>())
-  const familyMembersRequestsRef = useRef(new Map<string, Promise<FamilyMember[]>>())
-  const familyMembersReadGenerationRef = useRef(0)
-  const [familyMembersState, setFamilyMembersState] = useState<FamilyMembersState>(() => ({
-    familyId: familyId ?? null,
-    members: [],
-    status: familyId ? 'idle' : 'ready',
-  }))
+  const logFamilyMembersError = useCallback((error: unknown) => {
+    console.error('[CalendarTab] getFamilyMembers failed:', error)
+  }, [])
+  const {
+    members: familyMembers,
+    ready: familyMembersReady,
+    loadFamilyMembers,
+    invalidateFamilyMembers,
+  } = useFamilyMembers(familyId, {
+    fetcher: getFamilyMembers,
+    onError: logFamilyMembersError,
+  })
 
   const [events, setEvents] = useState<CalendarEvent[]>([])
   const [eventsLoading, setEventsLoading] = useState(true)
@@ -203,22 +207,6 @@ export function CalendarTab({
     setCalendarMemberIds([])
     setPreparingCalendarForm(false)
     setEventSyncWarning(null)
-
-    if (!nextFamilyId) {
-      setFamilyMembersState({
-        familyId: null,
-        members: [],
-        status: 'ready',
-      })
-      return
-    }
-
-    const cachedMembers = familyMembersCacheRef.current.get(nextFamilyId)
-    setFamilyMembersState({
-      familyId: nextFamilyId,
-      members: cachedMembers ?? [],
-      status: cachedMembers ? 'ready' : 'idle',
-    })
   }, [familyId])
 
   useEffect(() => () => {
@@ -285,101 +273,6 @@ export function CalendarTab({
       void updatePreferences({ last_label_color: color }).catch(reportWriteFailure)
     }
   }
-
-  const loadFamilyMembers = useCallback(async ({
-    force = false,
-    silent = false,
-    requireFresh = false,
-  }: {
-    force?: boolean
-    // silent is only for background preload/refresh paths; user-initiated opens must surface failures.
-    silent?: boolean
-    requireFresh?: boolean
-  } = {}) => {
-    if (!familyId) return []
-
-    const targetFamilyId = familyId
-    // Access retries cannot reuse a read that started before access became uncertain.
-    const generation = requireFresh ? ++familyMembersReadGenerationRef.current : familyMembersReadGenerationRef.current
-    const isCurrent = () => generation === familyMembersReadGenerationRef.current
-    const inFlight = requireFresh ? undefined : familyMembersRequestsRef.current.get(targetFamilyId)
-    if (inFlight) {
-      if (!silent) {
-        setFamilyMembersState((prev) => (
-          prev.familyId === targetFamilyId
-            ? { ...prev, status: 'loading' }
-            : prev
-        ))
-      }
-      try {
-        return await inFlight
-      } catch (error) {
-        if (!silent && isCurrent()) {
-          setFamilyMembersState((prev) => (
-            prev.familyId === targetFamilyId
-              ? { ...prev, status: 'error' }
-              : prev
-          ))
-        }
-        throw error
-      }
-    }
-
-    if (!force && !requireFresh) {
-      const cachedMembers = familyMembersCacheRef.current.get(targetFamilyId)
-      if (cachedMembers) {
-        setFamilyMembersState({
-          familyId: targetFamilyId,
-          members: cachedMembers,
-          status: 'ready',
-        })
-        return cachedMembers
-      }
-    }
-
-    if (!silent) {
-      setFamilyMembersState((prev) => (
-        prev.familyId === targetFamilyId
-          ? { ...prev, status: 'loading' }
-          : { familyId: targetFamilyId, members: [], status: 'loading' }
-      ))
-    }
-
-    const request = getFamilyMembers(targetFamilyId)
-      .then((members) => {
-        if (!isCurrent()) return members
-        familyMembersRequestsRef.current.delete(targetFamilyId)
-        familyMembersCacheRef.current.set(targetFamilyId, members)
-        setFamilyMembersState((prev) => (
-          prev.familyId === targetFamilyId
-            ? { familyId: targetFamilyId, members, status: 'ready' }
-            : prev
-        ))
-        return members
-      })
-      .catch((error) => {
-        if (!isCurrent()) throw error
-        familyMembersRequestsRef.current.delete(targetFamilyId)
-        console.error('[CalendarTab] getFamilyMembers failed:', error)
-        if (!silent) {
-          setFamilyMembersState((prev) => (
-            prev.familyId === targetFamilyId
-              ? { ...prev, status: 'error' }
-              : prev
-          ))
-        }
-        throw error
-      })
-
-    familyMembersRequestsRef.current.set(targetFamilyId, request)
-    return request
-  }, [familyId])
-
-  const familyMembers = familyMembersState.familyId === familyId
-    ? familyMembersState.members
-    : []
-  const familyMembersReady = !familyId ||
-    (familyMembersState.familyId === familyId && familyMembersState.status === 'ready')
 
   const storeEventRange = useCallback((key: string, nextEvents: CalendarEvent[]) => {
     const cache = eventRangeCacheRef.current
@@ -653,11 +546,10 @@ export function CalendarTab({
       if (recovering) setFamilyMembersRefreshUnavailable(false)
       return
     }
-    familyMembersCacheRef.current.delete(familyId)
-    setFamilyMembersState({ familyId, members: [], status: 'error' })
+    invalidateFamilyMembers('error')
     closeCalendarEditors()
     setFamilyMembersRefreshUnavailable(true)
-  }, [closeCalendarEditors, familyId, user?.id])
+  }, [closeCalendarEditors, familyId, invalidateFamilyMembers, user?.id])
 
   const reloadCalendarContext = useCallback(async (verifyMembership = false) => {
     const verification = verifyMembership ? ++familyMemberVerificationSeqRef.current : null

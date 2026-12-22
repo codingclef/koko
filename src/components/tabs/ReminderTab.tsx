@@ -26,7 +26,8 @@ import {
   renameReminderList,
   reorderReminderLists,
 } from '@/lib/reminder-lists'
-import { getFamilyMembers, type FamilyMember } from '@/lib/calendar'
+import { getFamilyMembers } from '@/lib/calendar'
+import { useFamilyMembers } from '@/hooks/useFamilyMembers'
 import { ReminderListCard, createReminderRenameDraftStore, type ReminderRenameDraftStore } from '@/components/reminders/ReminderListCard'
 import { ReminderDetailView, type ReminderPreviewRead } from '@/components/reminders/ReminderDetailView'
 import { CreateReminderListModal } from '@/components/reminders/CreateReminderListModal'
@@ -69,7 +70,16 @@ function ScopedReminderTab({ user, familyId, isActive = true }: Props) {
   const [fetchError, setFetchError] = useState(false)
   const [listsLoaded, setListsLoaded] = useState(false)
   const [groups, setGroups] = useState<ReminderGroup[]>([])
-  const [familyMembers, setFamilyMembers] = useState<FamilyMember[]>([])
+  const logFamilyMembersError = useCallback((error: unknown) => {
+    console.error('[ReminderTab] getFamilyMembers failed:', error)
+  }, [])
+  const {
+    members: familyMembers,
+    loadFamilyMembers,
+  } = useFamilyMembers(familyId, {
+    fetcher: getFamilyMembers,
+    onError: logFamilyMembersError,
+  })
   const [mutationError, setMutationError] = useState<string | null>(null)
   const [showModal, setShowModal] = useState(false)
   const [showGroupList, setShowGroupList] = useState(false)
@@ -182,11 +192,14 @@ function ScopedReminderTab({ user, familyId, isActive = true }: Props) {
     }
   }, [renameDrafts])
   const groupRequestRef = useRef(0)
-  const refreshGroups = useCallback(() => {
+  const refreshGroups = useCallback((forceMembers = false) => {
     if (!familyId) return Promise.resolve()
     const request = ++groupRequestRef.current
-    return Promise.allSettled([getReminderGroups(familyId), getFamilyMembers(familyId)])
-      .then(([groupsResult, membersResult]) => {
+    return Promise.allSettled([
+      getReminderGroups(familyId),
+      loadFamilyMembers({ force: forceMembers, silent: true }),
+    ])
+      .then(([groupsResult]) => {
         if (request !== groupRequestRef.current) return
         if (groupsResult.status === 'fulfilled') {
           setGroups(groupsResult.value)
@@ -194,20 +207,13 @@ function ScopedReminderTab({ user, familyId, isActive = true }: Props) {
           setGroups([])
           console.error('[ReminderTab] getReminderGroups failed:', groupsResult.reason)
         }
-
-        if (membersResult.status === 'fulfilled') {
-          setFamilyMembers(membersResult.value)
-        } else {
-          setFamilyMembers([])
-          console.error('[ReminderTab] getFamilyMembers failed:', membersResult.reason)
-        }
       })
-  }, [familyId])
+  }, [familyId, loadFamilyMembers])
 
   const refreshReminderData = useCallback(() => {
     setListRefreshVersion((version) => version + 1)
     refresh(showGroupList || activeGroupId !== 'all')
-    void refreshGroups()
+    void refreshGroups(true)
   }, [activeGroupId, refresh, refreshGroups, showGroupList])
 
   const broadcast = useRealtimeSync(

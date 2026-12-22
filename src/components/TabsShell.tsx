@@ -9,6 +9,7 @@ import { BottomNav } from '@/components/BottomNav'
 import { PhotoScope } from '@/components/photos/PhotoScope'
 import { useAuth } from '@/hooks/useAuth'
 import { useFamily } from '@/hooks/useFamily'
+import { FamilyMembersProvider } from '@/hooks/useFamilyMembers'
 import { useCalendars } from '@/hooks/useCalendars'
 import { useUserPreferences } from '@/hooks/useUserPreferences'
 import { type Tab, TABS } from '@/types/tabs'
@@ -212,7 +213,8 @@ function ScopedTabsShell({ user, authGeneration: sessionGeneration, isAuthGenera
     >
       <div className="flex-1 min-h-0 relative">
         <PhotoScope user={user.id} family={familyId} tab={activeTab}>
-          <div className={`absolute inset-0 flex flex-col min-h-0 overflow-hidden${activeTab !== 'calendar' ? ' hidden' : ''}`}>
+          <FamilyMembersProvider>
+            <div className={`absolute inset-0 flex flex-col min-h-0 overflow-hidden${activeTab !== 'calendar' ? ' hidden' : ''}`}>
             <CalendarTab
               key={JSON.stringify([user.id, familyId])}
               preferences={preferences}
@@ -258,6 +260,7 @@ function ScopedTabsShell({ user, authGeneration: sessionGeneration, isAuthGenera
               />
             </div>
           )}
+          </FamilyMembersProvider>
         </PhotoScope>
       </div>
       <BottomNav activeTab={activeTab} onTabChange={handleTabChange} />

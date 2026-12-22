@@ -10,6 +10,7 @@ import {
   getFamilyMembers,
   getMyFamilyMember,
 } from '@/lib/family'
+import { useFamilyMembers } from '@/hooks/useFamilyMembers'
 import { APP_THEMES, DEFAULT_THEME } from '@/lib/preferences'
 import type { UserPreferences } from '@/lib/preferences'
 import type { AuthState } from '@/types/tabs'
@@ -18,7 +19,6 @@ import styles from './SettingsTab.module.css'
 import {
   DISPLAY_THEMES,
   SUPPORTED_HOLIDAY_COUNTRIES,
-  type FamilyMembersState,
   type SettingsView,
 } from '@/components/settings/SettingsPrimitives'
 import { SettingsMainView } from '@/components/settings/SettingsMainView'
@@ -81,13 +81,19 @@ export function SettingsTab({ onFamilyJoined, preferences, updatePreferences, us
 
   const [inviteCode, setInviteCode] = useState<string | null>(null)
   const [familyName, setFamilyName] = useState<string | null>(null)
-  const [familyMembersReloadKey, setFamilyMembersReloadKey] = useState(0)
-  const [familyMembersState, setFamilyMembersState] = useState<FamilyMembersState>({
-    familyId: null,
-    members: [],
-    status: 'idle',
-  })
   const [myDisplayName, setMyDisplayName] = useState<string | null>(null)
+  const logFamilyMembersError = useRef((error: unknown) => {
+    console.error('[SettingsTab] getFamilyMembers failed:', error)
+  }).current
+  const {
+    state: familyMembersState,
+    loadFamilyMembers,
+    updateMemberDisplayName,
+  } = useFamilyMembers(familyId, {
+    fetcher: getFamilyMembers,
+    autoLoad: true,
+    onError: logFamilyMembersError,
+  })
 
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false)
   const closeLogout = () => setShowLogoutConfirm(false)
@@ -114,29 +120,6 @@ export function SettingsTab({ onFamilyJoined, preferences, updatePreferences, us
   }, [familyId])
 
   useEffect(() => {
-    if (!familyId) return
-
-    const requestFamilyId = familyId
-    let cancelled = false
-    setFamilyMembersState({ familyId: requestFamilyId, members: [], status: 'loading' })
-
-    getFamilyMembers(requestFamilyId)
-      .then((members) => {
-        if (cancelled) return
-        setFamilyMembersState({ familyId: requestFamilyId, members, status: 'ready' })
-      })
-      .catch((error) => {
-        if (cancelled) return
-        console.error('[SettingsTab] getFamilyMembers failed:', error)
-        setFamilyMembersState({ familyId: requestFamilyId, members: [], status: 'error' })
-      })
-
-    return () => {
-      cancelled = true
-    }
-  }, [familyId, familyMembersReloadKey])
-
-  useEffect(() => {
     if (!user) return
     getMyFamilyMember(user.id)
       .then((m) => setMyDisplayName(m?.display_name ?? null))
@@ -146,12 +129,7 @@ export function SettingsTab({ onFamilyJoined, preferences, updatePreferences, us
   const handleDisplayNameSaved = (trimmedName: string) => {
     setMyDisplayName(trimmedName)
     if (!user) return
-    setFamilyMembersState((state) => ({
-      ...state,
-      members: state.members.map((member) => member.user_id === user.id
-        ? { ...member, display_name: trimmedName }
-        : member),
-    }))
+    updateMemberDisplayName(user.id, trimmedName)
   }
 
   const handleLogout = () => {
@@ -245,7 +223,7 @@ export function SettingsTab({ onFamilyJoined, preferences, updatePreferences, us
               appRole={appRole}
               familyInviteMode={familyInviteMode}
               onFamilyNameSaved={setFamilyName}
-              onReloadMembers={() => setFamilyMembersReloadKey((key) => key + 1)}
+              onReloadMembers={() => void loadFamilyMembers({ force: true }).catch(() => {})}
               onNavigateJoin={() => navigate('join')}
             />
           )}
