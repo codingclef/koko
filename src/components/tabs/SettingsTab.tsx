@@ -28,6 +28,7 @@ import { SettingsJoinView } from '@/components/settings/SettingsJoinView'
 import { SettingsHolidaysView } from '@/components/settings/SettingsHolidaysView'
 import { SettingsNotificationView } from '@/components/settings/SettingsNotificationView'
 import { SettingsAppearanceView } from '@/components/settings/SettingsAppearanceView'
+import { ReleaseNotesSheet } from '@/components/settings/ReleaseNotesSheet'
 
 interface Props extends AuthState {
   onFamilyJoined: (familyId: string) => void
@@ -96,6 +97,7 @@ export function SettingsTab({ onFamilyJoined, preferences, updatePreferences, us
   })
 
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false)
+  const [showReleaseNotes, setShowReleaseNotes] = useState(false)
   const closeLogout = () => setShowLogoutConfirm(false)
   const logoutButtonRef = useRef<HTMLButtonElement>(null)
 
@@ -200,6 +202,7 @@ export function SettingsTab({ onFamilyJoined, preferences, updatePreferences, us
               accentTheme={accentTheme}
               onNavigate={navigate}
               onToggleLunar={() => void savePreferences({ show_lunar: !showLunar })}
+              onOpenReleaseNotes={() => setShowReleaseNotes(true)}
             />
           )}
 
@@ -272,6 +275,9 @@ export function SettingsTab({ onFamilyJoined, preferences, updatePreferences, us
           )}
         </div>
       </div>
+      {view === 'main' && showReleaseNotes && (
+        <ReleaseNotesSheet onClose={() => setShowReleaseNotes(false)} />
+      )}
       {view === 'account' && showLogoutConfirm && (
         <ConfirmationDialog
           title="로그아웃"
