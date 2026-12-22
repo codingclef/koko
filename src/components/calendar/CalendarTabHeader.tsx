@@ -1,7 +1,7 @@
 'use client'
 
 import type { RefObject } from 'react'
-import { ChevronDown, ChevronLeft, ChevronRight, List, Plus } from 'lucide-react'
+import { ChevronDown, ChevronLeft, ChevronRight, List, Plus, Search } from 'lucide-react'
 import { CalendarFilter } from '@/components/calendar/CalendarFilter'
 import type { Calendar } from '@/lib/calendar'
 
@@ -22,6 +22,7 @@ interface Props {
   onNextMonth: () => void
   showTodayButton?: boolean
   onGoToToday?: () => void
+  onOpenSearch?: () => void
   onToggleYearMonthPicker: () => void
   onAddEvent: () => void
   onToggleCalendar: (id: string) => void
@@ -48,6 +49,7 @@ export function CalendarTabHeader({
   onNextMonth,
   showTodayButton = false,
   onGoToToday,
+  onOpenSearch,
   onToggleYearMonthPicker,
   onAddEvent,
   onToggleCalendar,
@@ -86,6 +88,17 @@ export function CalendarTabHeader({
           </button>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
+          {onOpenSearch && (
+            <button
+              type="button"
+              aria-label="검색"
+              onClick={onOpenSearch}
+              disabled={!calendarContextReady}
+              className="grid size-11 shrink-0 place-items-center rounded-full text-stone-600 hover:bg-stone-100 disabled:opacity-40 dark:text-stone-400 dark:hover:bg-stone-800"
+            >
+              <Search size={19} aria-hidden="true" />
+            </button>
+          )}
           {showTodayButton && onGoToToday && (
             <button
               type="button"

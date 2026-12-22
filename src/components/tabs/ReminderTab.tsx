@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { Plus, ListChecks, AlertTriangle, ListFilter } from 'lucide-react'
+import { Plus, ListChecks, AlertTriangle, ListFilter, Search } from 'lucide-react'
 import {
   DndContext,
   PointerSensor,
@@ -37,7 +37,7 @@ import { useRealtimeSync } from '@/hooks/useRealtimeSync'
 import type { DeleteReminderGroupResult, ReminderListWithPreview, ListType, ReminderItem, ReminderGroup } from '@/lib/reminder-lists'
 import { toDisplayColor } from '@/lib/label-colors'
 
-type Props = AuthState & { isActive?: boolean }
+type Props = AuthState & { isActive?: boolean; onOpenSearch?: () => void }
 type ReminderGroupFilter = 'all' | 'family' | string
 
 function isReminderReadAccessError(error: unknown) {
@@ -62,7 +62,7 @@ export function ReminderTab(props: Props) {
   return <ScopedReminderTab key={scope ?? 'unscoped'} {...props} />
 }
 
-function ScopedReminderTab({ user, familyId, isActive = true }: Props) {
+function ScopedReminderTab({ user, familyId, isActive = true, onOpenSearch }: Props) {
   const router = useRouter()
   const searchParams = useSearchParams()
   // Keep-alive tabs retain list state. A new account/family episode must read it again.
@@ -478,6 +478,7 @@ function ScopedReminderTab({ user, familyId, isActive = true }: Props) {
           groupCount={groups.length}
           activeGroupId={activeGroupId}
           sensors={sensors}
+          onOpenSearch={onOpenSearch}
           onGroupManageClick={() => setShowGroupList(true)}
           onGroupFilterChange={(groupId) => {
             setActiveGroupId(groupId)
@@ -554,6 +555,7 @@ interface ReminderListViewProps {
   groupCount: number
   activeGroupId: ReminderGroupFilter
   sensors: ReturnType<typeof useSensors>
+  onOpenSearch?: () => void
   onGroupManageClick: () => void
   onRetry: () => void
   onGroupFilterChange: (groupId: ReminderGroupFilter) => void
@@ -576,6 +578,7 @@ function ReminderListView({
   groupCount,
   activeGroupId,
   sensors,
+  onOpenSearch,
   onGroupManageClick,
   onRetry,
   onGroupFilterChange,
@@ -598,6 +601,16 @@ function ReminderListView({
           )}
         </div>
         <div className="flex items-center gap-2">
+          {onOpenSearch && (
+            <button
+              type="button"
+              onClick={onOpenSearch}
+              className="w-11 h-11 flex items-center justify-center rounded-full text-stone-600 transition-colors hover:bg-stone-100 hover:text-stone-800 dark:text-stone-400 dark:hover:bg-stone-900 dark:hover:text-stone-200 koko-home-header-clearance"
+              aria-label="검색"
+            >
+              <Search size={19} aria-hidden="true" />
+            </button>
+          )}
           <button
             onClick={onGroupManageClick}
             className="w-11 h-11 flex items-center justify-center rounded-full text-stone-600 transition-colors hover:bg-stone-100 hover:text-stone-800 dark:text-stone-400 dark:hover:bg-stone-900 dark:hover:text-stone-200 koko-home-header-clearance"

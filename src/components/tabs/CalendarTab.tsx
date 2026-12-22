@@ -69,6 +69,13 @@ function parseDeepLinkDate(raw: string | null): { year: number; month: number } 
   return { year: y, month: m - 1 }
 }
 
+export interface CalendarSearchJumpRequest {
+  key: number
+  year: number
+  month: number
+  eventId: string
+}
+
 interface Props extends AuthState {
   preferences: UserPreferences | null
   updatePreferences: (updates: Partial<Omit<UserPreferences, 'user_id' | 'created_at' | 'updated_at'>>) => Promise<void>
@@ -76,6 +83,8 @@ interface Props extends AuthState {
   calendarsLoading: boolean
   calendarsError: unknown
   reloadCalendars: () => Promise<unknown>
+  onOpenSearch?: () => void
+  searchJumpRequest?: CalendarSearchJumpRequest | null
 }
 
 export function CalendarTab({
@@ -87,6 +96,8 @@ export function CalendarTab({
   calendarsLoading,
   calendarsError,
   reloadCalendars,
+  onOpenSearch,
+  searchJumpRequest = null,
 }: Props) {
   const today = new Date()
   const [year, setYear] = useState(today.getFullYear())
@@ -254,6 +265,17 @@ export function CalendarTab({
       window.history.replaceState(window.history.state, '', nextUrl)
     }
   }, [])
+
+  const handledSearchJumpKeyRef = useRef(0)
+
+  useEffect(() => {
+    if (!searchJumpRequest || searchJumpRequest.key <= handledSearchJumpKeyRef.current) return
+    handledSearchJumpKeyRef.current = searchJumpRequest.key
+    setYear(searchJumpRequest.year)
+    setMonth(searchJumpRequest.month)
+    setSelectedDate(null)
+    setPendingDeepLinkEventId(searchJumpRequest.eventId)
+  }, [searchJumpRequest])
 
   useEffect(() => {
     if (!pendingDeepLinkEventId || eventsLoading) return
@@ -1153,6 +1175,7 @@ export function CalendarTab({
         onNextMonth={nextMonth}
         showTodayButton={!isCurrentMonth}
         onGoToToday={goToToday}
+        onOpenSearch={onOpenSearch}
         onToggleYearMonthPicker={() => setShowYearMonthPicker((v) => !v)}
         onAddEvent={() => openNewEvent(selectedDate ?? today)}
         onToggleCalendar={toggleCalendar}
