@@ -71,6 +71,7 @@ function parseDeepLinkDate(raw: string | null): { year: number; month: number } 
 
 export interface CalendarSearchJumpRequest {
   key: number
+  familyId: string
   year: number
   month: number
   eventId: string
@@ -269,13 +270,17 @@ export function CalendarTab({
   const handledSearchJumpKeyRef = useRef(0)
 
   useEffect(() => {
-    if (!searchJumpRequest || searchJumpRequest.key <= handledSearchJumpKeyRef.current) return
+    if (
+      !searchJumpRequest ||
+      searchJumpRequest.familyId !== familyId ||
+      searchJumpRequest.key <= handledSearchJumpKeyRef.current
+    ) return
     handledSearchJumpKeyRef.current = searchJumpRequest.key
     setYear(searchJumpRequest.year)
     setMonth(searchJumpRequest.month)
     setSelectedDate(null)
     setPendingDeepLinkEventId(searchJumpRequest.eventId)
-  }, [searchJumpRequest])
+  }, [familyId, searchJumpRequest])
 
   useEffect(() => {
     if (!pendingDeepLinkEventId || eventsLoading) return

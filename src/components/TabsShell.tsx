@@ -216,9 +216,10 @@ function ScopedTabsShell({ user, authGeneration: sessionGeneration, isAuthGenera
       }).formatToParts(parsed)
       const y = Number(parts.find((p) => p.type === 'year')?.value)
       const m = Number(parts.find((p) => p.type === 'month')?.value)
-      if (Number.isInteger(y) && Number.isInteger(m) && m >= 1 && m <= 12) {
+      if (familyId && Number.isInteger(y) && Number.isInteger(m) && m >= 1 && m <= 12) {
         setSearchJumpRequest((prev) => ({
           key: (prev?.key ?? 0) + 1,
+          familyId,
           year: y,
           month: m - 1,
           eventId: event.id,

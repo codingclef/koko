@@ -143,6 +143,21 @@ describe('GlobalSearchSheet', () => {
     })
 
     expect(screen.getByText(/없는일정/)).toBeInTheDocument()
+
+    // 에러 후 검색어를 비웠다 같은 검색어를 다시 입력하면 이전 에러가 깜빡이지 않고 로딩으로 전환된다
+    mockSearchFamilyContent.mockRejectedValueOnce(new Error('network2'))
+    const input = screen.getByRole('searchbox', { name: '일정 및 리마인더 검색' })
+    fireEvent.change(input, { target: { value: '재입력' } })
+    await act(async () => {
+      jest.advanceTimersByTime(250)
+      await Promise.resolve()
+    })
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '검색어 지우기' }))
+    fireEvent.change(input, { target: { value: '재입력' } })
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.getByText('검색 중…')).toBeInTheDocument()
     errorSpy.mockRestore()
   })
 

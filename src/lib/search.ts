@@ -1,4 +1,5 @@
 import { supabase } from '@/lib/supabase'
+import { getTodayInReminderTimeZone } from '@/lib/reminders'
 import type { Database } from '@/types/database'
 
 type RawEventSearchRow = Pick<
@@ -50,6 +51,15 @@ export function escapeLikePattern(raw: string): string {
   return raw.replace(/[\\%_]/g, '\\$&')
 }
 
+function isUpcomingEvent(
+  row: Pick<RawEventSearchRow, 'start_at' | 'is_all_day'>,
+  nowMs: number,
+  todayStartMs: number
+): boolean {
+  const startMs = Date.parse(row.start_at)
+  return row.is_all_day ? startMs >= todayStartMs : startMs >= nowMs
+}
+
 /**
  * 제목/메모 검색 결과를 병합하고, 같은 반복 시리즈는 대표 1건
  * (가장 가까운 예정 일정, 모두 지났다면 가장 최근 일정)으로 묶어 정렬한다.
@@ -58,6 +68,7 @@ export function dedupeAndSortEventResults(
   rows: readonly RawEventSearchRow[],
   nowMs: number = Date.now()
 ): EventSearchResult[] {
+  const todayStartMs = Date.parse(`${getTodayInReminderTimeZone(new Date(nowMs))}T00:00:00+09:00`)
   const byId = new Map<string, RawEventSearchRow>()
   for (const row of rows) {
     if (!byId.has(row.id)) byId.set(row.id, row)
@@ -79,7 +90,7 @@ export function dedupeAndSortEventResults(
   const seriesReps: EventSearchResult[] = []
   for (const group of bySeries.values()) {
     const sorted = [...group].sort((a, b) => Date.parse(a.start_at) - Date.parse(b.start_at))
-    const nextUpcoming = sorted.find((row) => Date.parse(row.start_at) >= nowMs)
+    const nextUpcoming = sorted.find((row) => isUpcomingEvent(row, nowMs, todayStartMs))
     const representative = nextUpcoming ?? sorted[sorted.length - 1]
     seriesReps.push({ ...representative, isRecurring: true })
   }
@@ -88,8 +99,8 @@ export function dedupeAndSortEventResults(
     .sort((a, b) => {
       const aMs = Date.parse(a.start_at)
       const bMs = Date.parse(b.start_at)
-      const aUpcoming = aMs >= nowMs
-      const bUpcoming = bMs >= nowMs
+      const aUpcoming = isUpcomingEvent(a, nowMs, todayStartMs)
+      const bUpcoming = isUpcomingEvent(b, nowMs, todayStartMs)
       if (aUpcoming !== bUpcoming) return aUpcoming ? -1 : 1
       if (aUpcoming) {
         if (aMs !== bMs) return aMs - bMs
@@ -155,16 +166,44 @@ export async function searchFamilyContent(
     return { events: [], reminders: [] }
   }
 
+  const nowMs = Date.now()
+  const todayStartIso = `${getTodayInReminderTimeZone(new Date(nowMs))}T00:00:00+09:00`
   const pattern = `%${escapeLikePattern(trimmed)}%`
   const eventSelect = 'id,title,description,calendar_id,start_at,end_at,is_all_day,label_color,series_id'
 
-  const [titleEventsRes, descEventsRes, listsRes, itemsRes] = await Promise.all([
+  const [
+    upcomingTitleEventsRes,
+    pastTitleEventsRes,
+    upcomingDescEventsRes,
+    pastDescEventsRes,
+    listsRes,
+    itemsRes,
+  ] = await Promise.all([
     supabase
       .from('events')
       .select(eventSelect)
       .eq('family_id', familyId)
       .eq('is_cancelled', false)
       .ilike('title', pattern)
+      .gte('start_at', todayStartIso)
+      .order('start_at', { ascending: true })
+      .limit(150),
+    supabase
+      .from('events')
+      .select(eventSelect)
+      .eq('family_id', familyId)
+      .eq('is_cancelled', false)
+      .ilike('title', pattern)
+      .lt('start_at', todayStartIso)
+      .order('start_at', { ascending: false })
+      .limit(150),
+    supabase
+      .from('events')
+      .select(eventSelect)
+      .eq('family_id', familyId)
+      .eq('is_cancelled', false)
+      .ilike('description', pattern)
+      .gte('start_at', todayStartIso)
       .order('start_at', { ascending: true })
       .limit(150),
     supabase
@@ -173,7 +212,8 @@ export async function searchFamilyContent(
       .eq('family_id', familyId)
       .eq('is_cancelled', false)
       .ilike('description', pattern)
-      .order('start_at', { ascending: true })
+      .lt('start_at', todayStartIso)
+      .order('start_at', { ascending: false })
       .limit(150),
     supabase
       .from('reminder_lists')
@@ -191,15 +231,22 @@ export async function searchFamilyContent(
       .limit(60),
   ])
 
-  if (titleEventsRes.error) throw titleEventsRes.error
-  if (descEventsRes.error) throw descEventsRes.error
+  if (upcomingTitleEventsRes.error) throw upcomingTitleEventsRes.error
+  if (pastTitleEventsRes.error) throw pastTitleEventsRes.error
+  if (upcomingDescEventsRes.error) throw upcomingDescEventsRes.error
+  if (pastDescEventsRes.error) throw pastDescEventsRes.error
   if (listsRes.error) throw listsRes.error
   if (itemsRes.error) throw itemsRes.error
 
-  const events = dedupeAndSortEventResults([
-    ...(titleEventsRes.data ?? []),
-    ...(descEventsRes.data ?? []),
-  ])
+  const events = dedupeAndSortEventResults(
+    [
+      ...(upcomingTitleEventsRes.data ?? []),
+      ...(pastTitleEventsRes.data ?? []),
+      ...(upcomingDescEventsRes.data ?? []),
+      ...(pastDescEventsRes.data ?? []),
+    ],
+    nowMs
+  )
 
   const reminders = mergeReminderSearchResults(
     listsRes.data ?? [],

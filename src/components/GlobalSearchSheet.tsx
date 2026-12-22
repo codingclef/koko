@@ -56,6 +56,7 @@ export function GlobalSearchSheet({
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<SearchFilter>('all')
   const [searchState, setSearchState] = useState<{
+    familyId: string
     query: string
     events: EventSearchResult[]
     reminders: ReminderSearchResult[]
@@ -67,10 +68,6 @@ export function GlobalSearchSheet({
     () => new Map(calendars.map((calendar) => [calendar.id, calendar])),
     [calendars]
   )
-
-  useEffect(() => {
-    inputRef.current?.focus({ preventScroll: true })
-  }, [])
 
   const trimmedQuery = query.trim()
 
@@ -86,6 +83,7 @@ export function GlobalSearchSheet({
         .then((result) => {
           if (requestSeqRef.current !== requestId) return
           setSearchState({
+            familyId,
             query: trimmedQuery,
             events: result.events,
             reminders: result.reminders,
@@ -96,6 +94,7 @@ export function GlobalSearchSheet({
           if (requestSeqRef.current !== requestId) return
           console.error('[GlobalSearchSheet] search failed:', err)
           setSearchState({
+            familyId,
             query: trimmedQuery,
             events: [],
             reminders: [],
@@ -107,7 +106,10 @@ export function GlobalSearchSheet({
     return () => window.clearTimeout(timer)
   }, [familyId, trimmedQuery, retryCount])
 
-  const settled = Boolean(trimmedQuery) && searchState?.query === trimmedQuery
+  const settled =
+    Boolean(trimmedQuery) &&
+    searchState?.familyId === familyId &&
+    searchState?.query === trimmedQuery
   const loading = Boolean(trimmedQuery) && !settled
   const events = settled ? searchState.events : []
   const reminders = settled ? searchState.reminders : []
@@ -146,12 +148,17 @@ export function GlobalSearchSheet({
             <Search size={17} className="shrink-0 text-stone-500 dark:text-stone-400" aria-hidden="true" />
             <input
               ref={inputRef}
+              data-autofocus
               type="search"
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={(e) => {
+                const next = e.target.value
+                setQuery(next)
+                if (!next.trim()) setSearchState(null)
+              }}
               placeholder="일정 제목·메모, 리마인더 검색"
               aria-label="일정 및 리마인더 검색"
-              className="min-w-0 flex-1 bg-transparent text-base text-stone-900 placeholder:text-stone-400 focus:outline-none dark:text-stone-100 dark:placeholder:text-stone-500"
+              className="min-w-0 flex-1 bg-transparent text-base text-stone-900 placeholder:text-stone-400 focus:outline-none dark:text-stone-100 dark:placeholder:text-stone-500 [&::-webkit-search-cancel-button]:hidden"
             />
             {query && (
               <button
@@ -159,6 +166,7 @@ export function GlobalSearchSheet({
                 aria-label="검색어 지우기"
                 onClick={() => {
                   setQuery('')
+                  setSearchState(null)
                   inputRef.current?.focus()
                 }}
                 className="grid size-7 shrink-0 place-items-center rounded-full bg-stone-200 text-stone-600 hover:bg-stone-300 dark:bg-stone-700 dark:text-stone-300 dark:hover:bg-stone-600"

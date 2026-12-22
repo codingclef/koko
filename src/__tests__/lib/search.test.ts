@@ -63,6 +63,28 @@ describe('dedupeAndSortEventResults', () => {
     ])
   })
 
+  it('오늘 날짜의 종일 일정은 낮 시간대에도 예정 일정으로 분류된다', () => {
+    // 2026-06-15 14:00 KST === 2026-06-15T05:00:00Z
+    const daytimeNowMs = Date.parse('2026-06-15T05:00:00.000Z')
+    const results = dedupeAndSortEventResults(
+      [
+        // 오늘 종일 일정 (2026-06-15 00:00 KST === 2026-06-14T15:00:00Z)
+        makeEvent({ id: 'today-all-day', is_all_day: true, start_at: '2026-06-14T15:00:00.000Z' }),
+        // 내일 시간 일정
+        makeEvent({ id: 'tomorrow-timed', is_all_day: false, start_at: '2026-06-16T01:00:00.000Z' }),
+        // 어제 종일 일정
+        makeEvent({ id: 'yesterday-all-day', is_all_day: true, start_at: '2026-06-13T15:00:00.000Z' }),
+      ],
+      daytimeNowMs
+    )
+
+    expect(results.map((r) => r.id)).toEqual([
+      'today-all-day',
+      'tomorrow-timed',
+      'yesterday-all-day',
+    ])
+  })
+
   it('모든 회차가 지난 반복 시리즈는 가장 최근 지난 일정을 대표로 선택하고, 과거 일정은 최신순으로 정렬한다', () => {
     const results = dedupeAndSortEventResults(
       [
@@ -131,11 +153,13 @@ describe('searchFamilyContent', () => {
     expect(mockFrom).not.toHaveBeenCalled()
   })
 
-  it('4개 테이블 조회 결과를 통합해 반환하고 오류 시 예외를 던진다', async () => {
+  it('예정·과거 분리 조회와 리마인더 조회 결과를 통합해 반환하고 오류 시 예외를 던진다', async () => {
     const makeChain = (data: unknown, error: unknown = null) => ({
       select: jest.fn().mockReturnThis(),
       eq: jest.fn().mockReturnThis(),
       ilike: jest.fn().mockReturnThis(),
+      gte: jest.fn().mockReturnThis(),
+      lt: jest.fn().mockReturnThis(),
       order: jest.fn().mockReturnThis(),
       limit: jest.fn().mockResolvedValue({ data, error }),
     })
@@ -157,6 +181,8 @@ describe('searchFamilyContent', () => {
         ])
       )
       .mockReturnValueOnce(makeChain([]))
+      .mockReturnValueOnce(makeChain([]))
+      .mockReturnValueOnce(makeChain([]))
       .mockReturnValueOnce(makeChain([{ id: 'list-1', name: '예방접종 체크', type: 'delete' }]))
       .mockReturnValueOnce(makeChain([]))
 
@@ -169,6 +195,8 @@ describe('searchFamilyContent', () => {
     // 에러 전파 확인
     mockFrom
       .mockReturnValueOnce(makeChain(null, new Error('db down')))
+      .mockReturnValueOnce(makeChain([]))
+      .mockReturnValueOnce(makeChain([]))
       .mockReturnValueOnce(makeChain([]))
       .mockReturnValueOnce(makeChain([]))
       .mockReturnValueOnce(makeChain([]))
