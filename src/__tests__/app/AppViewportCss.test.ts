@@ -27,7 +27,8 @@ describe('app viewport height CSS', () => {
     for (const [file, count] of [
       ['calendar/CalendarListSheet.tsx', 1],
       ['calendar/CalendarDetailScreen.tsx', 1],
-      ['reminders/ReminderGroupListSheet.tsx', 2],
+      ['reminders/ReminderGroupListSheet.tsx', 1],
+      ['reminders/ReminderGroupDetailScreen.tsx', 1],
     ] as const) {
       const component = fs.readFileSync(path.join(process.cwd(), 'src/components', file), 'utf8')
       expect(component.match(/koko-fullscreen-list-header/g)).toHaveLength(count)
