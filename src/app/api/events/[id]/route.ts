@@ -203,14 +203,8 @@ async function handleRegularEventConversion(
     p_today:            getTodayInReminderTimeZone(),
   }
 
-  let rpcName: 'convert_event_to_recurring_series_authorized' | 'convert_lunar_event_to_recurring_series_authorized' = 'convert_event_to_recurring_series_authorized'
-  let rpcArgs: Record<string, unknown> = {
-    ...baseRpcArgs,
-    p_freq:         body.recurrence!.freq,
-    p_interval:     body.recurrence!.interval,
-    p_days_of_week: body.recurrence!.daysOfWeek ?? [],
-    p_day_of_month: body.recurrence!.dayOfMonth ?? null,
-  }
+  let result: unknown
+  let error: { message: string } | null
 
   if (body.recurrence!.freq === 'lunar_yearly') {
     let anchor: LunarAnchor
@@ -231,17 +225,26 @@ async function handleRegularEventConversion(
       }
       throw e
     }
-    rpcName = 'convert_lunar_event_to_recurring_series_authorized'
-    rpcArgs = {
+    const response = await supabaseAdmin.rpc('convert_lunar_event_to_recurring_series_authorized', {
       ...baseRpcArgs,
       p_lunar_month:      anchor.month,
       p_lunar_day:        anchor.day,
       p_lunar_leap:       anchor.leap,
       p_occurrence_dates: occurrenceDates,
-    }
+    })
+    result = response.data
+    error = response.error
+  } else {
+    const response = await supabaseAdmin.rpc('convert_event_to_recurring_series_authorized', {
+      ...baseRpcArgs,
+      p_freq:         body.recurrence!.freq,
+      p_interval:     body.recurrence!.interval,
+      p_days_of_week: body.recurrence!.daysOfWeek ?? [],
+      p_day_of_month: body.recurrence!.dayOfMonth ?? null,
+    })
+    result = response.data
+    error = response.error
   }
-
-  const { data: result, error } = await supabaseAdmin.rpc(rpcName, rpcArgs as never)
 
   if (error) {
     return mapEventRpcError(

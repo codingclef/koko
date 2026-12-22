@@ -39,8 +39,6 @@ export const CALENDAR_COLOR_NAMES: Record<string, string> = {
   '#eab308': '노란색',
 }
 
-export { LABEL_COLORS, LABEL_COLOR_NAMES } from './label-colors'
-
 export function moveEventToDate(event: CalendarEvent, targetDate: Date): CalendarEvent {
   const start = new Date(event.start_at)
   if (

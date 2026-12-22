@@ -1,8 +1,10 @@
 import { after, NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { sendEventNotification, type EventNotificationParams } from '@/lib/push-utils'
-import { REMINDER_TIME_ZONE } from '@/lib/reminders'
+import { getTodayInReminderTimeZone, REMINDER_TIME_ZONE } from '@/lib/reminders'
 import type { RecurrenceFreq } from '@/types/recurrence'
+
+export { getTodayInReminderTimeZone }
 
 export const VALID_RECURRENCE_FREQS: readonly RecurrenceFreq[] = [
   'daily',
@@ -38,10 +40,6 @@ export function getDateInReminderTimeZone(date: Date): string {
   const month = parts.find((part) => part.type === 'month')?.value
   const day = parts.find((part) => part.type === 'day')?.value
   return `${year}-${month}-${day}`
-}
-
-export function getTodayInReminderTimeZone(): string {
-  return getDateInReminderTimeZone(new Date())
 }
 
 export function isDateString(value: unknown): value is string {
