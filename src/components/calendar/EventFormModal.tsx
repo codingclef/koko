@@ -38,6 +38,7 @@ import { canOfferEventAlarmPush, dismissEventAlarmPushOffer } from '@/lib/push'
 
 interface Props {
   initial?: CalendarEvent
+  duplicateSource?: CalendarEvent
   initialDate?: Date
   initialReminderMinutes?: number[]
   initialRecurrence?: RecurrenceRule | null
@@ -68,6 +69,7 @@ interface Props {
 
 export function EventFormModal({
   initial,
+  duplicateSource,
   initialDate,
   initialReminderMinutes = [],
   initialRecurrence = null,
@@ -81,37 +83,39 @@ export function EventFormModal({
   onClose,
   onSave,
 }: Props) {
+  const seedEvent = initial ?? duplicateSource
   const following = Boolean(initial?.series_id && recurrenceScope === 'following')
   const defaultDate = initialDate ?? new Date()
   const defaultDateStr = formatLocalDate(defaultDate)
-  const initialCalendarId = following ? initial?.calendar_id ?? null : initial?.calendar_id ?? (calendars[0]?.id ?? null)
+  const initialCalendarId = following ? initial?.calendar_id ?? null : seedEvent?.calendar_id ?? (calendars[0]?.id ?? null)
 
   const [calendarId, setCalendarId] = useState<string | null>(initialCalendarId)
-  const [title, setTitle] = useState(initial?.title ?? '')
-  const [description, setDescription] = useState(initial?.description ?? '')
-  const [isAllDay, setIsAllDay] = useState(initial?.is_all_day ?? true)
+  const [title, setTitle] = useState(seedEvent?.title ?? '')
+  const [description, setDescription] = useState(seedEvent?.description ?? '')
+  const [isAllDay, setIsAllDay] = useState(seedEvent?.is_all_day ?? true)
   const labelKind = isAllDay ? 'solid' : 'timed'
 
   const [startDate, setStartDate] = useState<string>(() => {
-    if (initial) return following ? followingCalendarPart(initial.start_at, 'date') : parseDate(initial.start_at)
+    if (seedEvent) return following ? followingCalendarPart(seedEvent.start_at, 'date') : parseDate(seedEvent.start_at)
     return defaultDateStr
   })
   const [startTime, setStartTime] = useState<string>(() => {
-    if (initial && !initial.is_all_day) return following ? followingCalendarPart(initial.start_at, 'time') : parseTime(initial.start_at)
+    if (seedEvent && !seedEvent.is_all_day) return following ? followingCalendarPart(seedEvent.start_at, 'time') : parseTime(seedEvent.start_at)
     return '09:00'
   })
   const [endDate, setEndDate] = useState<string>(() => {
-    if (initial?.end_at) return following ? followingCalendarPart(initial.end_at, 'date') : parseDate(initial.end_at)
-    if (initial && !initial.is_all_day) {
-      const fallback = new Date(new Date(initial.start_at).getTime() + 60 * 60 * 1000)
+    if (seedEvent?.end_at) return following ? followingCalendarPart(seedEvent.end_at, 'date') : parseDate(seedEvent.end_at)
+    if (seedEvent && !seedEvent.is_all_day) {
+      const fallback = new Date(new Date(seedEvent.start_at).getTime() + 60 * 60 * 1000)
       return following ? followingCalendarPart(fallback.toISOString(), 'date') : formatLocalDate(fallback)
     }
+    if (seedEvent?.is_all_day) return parseDate(seedEvent.start_at)
     return defaultDateStr
   })
   const [endTime, setEndTime] = useState<string>(() => {
-    if (initial?.end_at && !initial.is_all_day) return following ? followingCalendarPart(initial.end_at, 'time') : parseTime(initial.end_at)
-    if (initial && !initial.is_all_day) {
-      const fallback = new Date(new Date(initial.start_at).getTime() + 60 * 60 * 1000)
+    if (seedEvent?.end_at && !seedEvent.is_all_day) return following ? followingCalendarPart(seedEvent.end_at, 'time') : parseTime(seedEvent.end_at)
+    if (seedEvent && !seedEvent.is_all_day) {
+      const fallback = new Date(new Date(seedEvent.start_at).getTime() + 60 * 60 * 1000)
       return following ? followingCalendarPart(fallback.toISOString(), 'time') : formatLocalTime(fallback)
     }
     return '10:00'
@@ -132,8 +136,8 @@ export function EventFormModal({
   const alarmOfferTitleId = useId()
   const reminderSectionRef = useRef<HTMLDivElement>(null)
   const [labelColor, setLabelColor] = useState<string | null>(
-    initial
-      ? initial.label_color
+    seedEvent
+      ? seedEvent.label_color
       : resolveDefaultLabelColor(
           initialCalendarId,
           defaultLabelColorsByCalendar,
@@ -189,16 +193,16 @@ export function EventFormModal({
   const descriptionTextareaRef = useRef<HTMLTextAreaElement>(null)
   const labelColorTouchedRef = useRef(false)
   const suggestionRequestSeqRef = useRef(0)
-  const selectedSuggestionTitleRef = useRef<string | null>(null)
+  const selectedSuggestionTitleRef = useRef<string | null>(duplicateSource?.title ?? null)
 
   useEffect(() => {
-    if (initial || labelColorTouchedRef.current) return
+    if (seedEvent || labelColorTouchedRef.current) return
     setLabelColor(resolveDefaultLabelColor(
       calendarId,
       defaultLabelColorsByCalendar,
       defaultLabelColor
     ))
-  }, [calendarId, defaultLabelColor, defaultLabelColorsByCalendar, initial])
+  }, [calendarId, defaultLabelColor, defaultLabelColorsByCalendar, seedEvent])
 
   useEffect(() => {
     const query = title.trim()
@@ -261,7 +265,7 @@ export function EventFormModal({
   const handleClose = () => {
     if (saving || isClosing) return
     // Preferences can arrive after the form opens. A newly loaded default is not an edit.
-    const originalColor = initial ? initial.label_color : resolveDefaultLabelColor(
+    const originalColor = seedEvent ? seedEvent.label_color : resolveDefaultLabelColor(
       original.calendarId, defaultLabelColorsByCalendar, defaultLabelColor
     )
     const changed =
@@ -380,7 +384,7 @@ export function EventFormModal({
   const incompatibleReminders = [...reminderMinutes].filter((offset) => {
     if (isAllowedReminderOffset(offset, isAllDay)) return false
     if (!initialReminderMinutes.includes(offset)) return true
-    return isAllDay && !initial?.is_all_day && !usesFixedMorningAllDayReminder(true, offset)
+    return isAllDay && !seedEvent?.is_all_day && !usesFixedMorningAllDayReminder(true, offset)
   })
 
   const reminderStartAt = startDate

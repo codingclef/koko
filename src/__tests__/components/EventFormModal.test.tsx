@@ -1435,6 +1435,58 @@ describe('라벨 색상', () => {
       expect.objectContaining({ labelColor: null })
     )
   })
+
+  it('duplicateSource가 있으면 필드를 미리 채우고 새 일정 추가 모드로 저장한다', async () => {
+    const source: import('@/lib/calendar').CalendarEvent = {
+      id: 'evt-source-1',
+      family_id: 'fam-1',
+      calendar_id: 'cal-2',
+      created_by: 'user-1',
+      title: '원본 일정',
+      description: '복제될 메모',
+      start_at: new Date('2026-05-10T14:00').toISOString(),
+      end_at: new Date('2026-05-10T15:30').toISOString(),
+      is_all_day: false,
+      is_cancelled: false,
+      label_color: '#10b981',
+      series_id: null,
+      series_occurrence_date: null,
+      created_at: '',
+      updated_at: '',
+    }
+
+    render(
+      <EventFormModal
+        {...defaultProps}
+        calendars={multipleCalendars}
+        duplicateSource={source}
+        initialReminderMinutes={[30]}
+      />
+    )
+
+    expect(screen.getByRole('dialog', { name: '일정 추가' })).toBeInTheDocument()
+    expect(screen.getByPlaceholderText('제목')).toHaveValue('원본 일정')
+    expect(screen.getByPlaceholderText('메모 (선택)')).toHaveValue('복제될 메모')
+    expect(screen.getByText('14:00')).toBeInTheDocument()
+    expect(screen.getByText('15:30')).toBeInTheDocument()
+    expect(screen.getByText('안 함')).toBeInTheDocument()
+
+    await act(async () => {
+      fireEvent.click(screen.getByText('저장'))
+    })
+
+    expect(defaultProps.onSave).toHaveBeenCalledWith(
+      expect.objectContaining({
+        calendarId: 'cal-2',
+        title: '원본 일정',
+        description: '복제될 메모',
+        isAllDay: false,
+        labelColor: '#10b981',
+        reminderMinutes: [30],
+      })
+    )
+    expect(defaultProps.onSave.mock.calls[0][0]).not.toHaveProperty('remindersChanged')
+  })
 })
 
 

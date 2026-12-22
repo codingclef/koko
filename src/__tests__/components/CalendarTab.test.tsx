@@ -171,11 +171,23 @@ jest.mock('@/components/calendar/DayEventsSheet', () => ({
   ),
 }))
 jest.mock('@/components/calendar/EventDetailSheet', () => ({
-  EventDetailSheet: ({ onEdit, onDelete, onClose }: { onEdit: () => void; onDelete: () => Promise<void>; onClose: () => void }) => (
-    <div data-testid="event-detail-sheet">
+  EventDetailSheet: ({ event, creatorName, onEdit, onDuplicate, onDelete, onClose }: {
+    event: CalendarEvent
+    creatorName?: string | null
+    onEdit: () => void
+    onDuplicate?: () => void
+    onDelete: () => Promise<void>
+    onClose: () => void
+  }) => (
+    <div data-testid="event-detail-sheet" data-event-id={event.id} data-creator-name={creatorName ?? ''}>
       <button data-testid="detail-edit" onClick={onEdit}>
         edit
       </button>
+      {onDuplicate && (
+        <button data-testid="detail-duplicate" onClick={onDuplicate}>
+          duplicate
+        </button>
+      )}
       <button
         data-testid="detail-delete"
         onClick={async () => {
@@ -189,7 +201,8 @@ jest.mock('@/components/calendar/EventDetailSheet', () => ({
   ),
 }))
 jest.mock('@/components/calendar/EventFormModal', () => ({
-  EventFormModal: ({ initialRecurrence, defaultLabelColor, defaultLabelColorsByCalendar, onClose, onSave }: {
+  EventFormModal: ({ duplicateSource, initialRecurrence, defaultLabelColor, defaultLabelColorsByCalendar, onClose, onSave }: {
+    duplicateSource?: CalendarEvent
     initialRecurrence?: import('@/types/recurrence').RecurrenceRule | null
     defaultLabelColor?: string | null
     defaultLabelColorsByCalendar?: Record<string, string | null>
@@ -220,6 +233,7 @@ jest.mock('@/components/calendar/EventFormModal', () => ({
     return <>
     <div
       data-testid="event-form-modal"
+      data-duplicate-source-id={duplicateSource?.id ?? ''}
       data-default-label-color={defaultLabelColor ?? ''}
       data-calendar-label-color={defaultLabelColorsByCalendar?.['cal-1'] ?? ''}
     />
@@ -1251,6 +1265,66 @@ describe('CalendarTab — touch-action 스크롤 차단', () => {
     const payload = mockPatchJsonWithAuth.mock.calls.at(-1)?.[1] as Record<string, unknown>
     expect(payload).not.toHaveProperty('scope')
     expect(payload).not.toHaveProperty('anchorOccurrenceDate')
+  })
+
+  it('현재 달에서는 오늘 버튼을 숨기고 다른 달로 이동하면 표시하며 클릭 시 현재 달로 돌아간다', async () => {
+    const today = new Date()
+    const currentLabel = `${today.getFullYear()}년 ${today.getMonth() + 1}월`
+
+    render(<CalendarTab {...defaultProps} />)
+    await act(async () => {})
+
+    expect(screen.queryByRole('button', { name: '오늘로 이동' })).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '다음 달' }))
+    const todayButton = screen.getByRole('button', { name: '오늘로 이동' })
+    expect(todayButton).toBeInTheDocument()
+
+    fireEvent.click(todayButton)
+    expect(screen.getByText(currentLabel)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '오늘로 이동' })).not.toBeInTheDocument()
+  })
+
+  it('일정 상세에서 복제를 누르면 duplicateSource로 새 일정 폼을 열고 POST로 저장한다', async () => {
+    mockPostJsonWithAuth.mockResolvedValueOnce(buildEvent({ id: 'evt-dup-1', title: '새 일반 일정' }))
+
+    render(<CalendarTab {...defaultProps} />)
+    await act(async () => {})
+
+    fireEvent.click(screen.getByTestId('select-date'))
+    fireEvent.click(await screen.findByTestId('select-regular-event'))
+    fireEvent.click(await screen.findByTestId('detail-duplicate'))
+
+    expect(screen.queryByTestId('event-detail-sheet')).not.toBeInTheDocument()
+    const form = await screen.findByTestId('event-form-modal')
+    expect(form).toHaveAttribute('data-duplicate-source-id', 'evt-regular-1')
+
+    fireEvent.click(screen.getByTestId('event-form-save-new-single'))
+
+    await waitFor(() => expect(mockPostJsonWithAuth).toHaveBeenCalledWith('/api/events', expect.any(Object)))
+    expect(mockPatchJsonWithAuth).not.toHaveBeenCalled()
+  })
+
+  it('URL 쿼리 ?date=&event= 딥링크로 해당 월로 이동하고 일정을 연 뒤 쿼리를 정리한다', async () => {
+    const targetEvent = buildEvent({
+      id: 'evt-deep-1',
+      title: '딥링크 일정',
+      start_at: '2026-07-15T09:00:00.000Z',
+      end_at: '2026-07-15T10:00:00.000Z',
+    })
+    mockGetEventsByRange.mockResolvedValue([targetEvent])
+    window.history.replaceState({}, '', '/calendar?date=2026-07-15&event=evt-deep-1')
+
+    try {
+      render(<CalendarTab {...defaultProps} />)
+
+      expect(await screen.findByText('2026년 7월')).toBeInTheDocument()
+      const detailSheet = await screen.findByTestId('event-detail-sheet')
+      expect(detailSheet).toHaveAttribute('data-event-id', 'evt-deep-1')
+      expect(window.location.search).toBe('')
+    } finally {
+      window.history.replaceState({}, '', '/')
+    }
   })
 })
 

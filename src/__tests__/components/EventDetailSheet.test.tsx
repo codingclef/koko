@@ -186,4 +186,28 @@ describe('EventDetailSheet', () => {
     expect(note).toHaveClass('whitespace-pre-wrap')
     expect(note).toHaveClass('break-words')
   })
+
+  it('작성자 이름이 있으면 이니셜과 작성자 정보를 표시하고 없으면 생략한다', () => {
+    const { rerender } = render(<EventDetailSheet {...defaultProps} creatorName="민지" />)
+    expect(screen.getByText('작성자 · 민지')).toBeInTheDocument()
+    expect(screen.getByText('민')).toBeInTheDocument()
+
+    rerender(<EventDetailSheet {...defaultProps} creatorName={null} />)
+    expect(screen.queryByText(/작성자 ·/)).not.toBeInTheDocument()
+
+    rerender(<EventDetailSheet {...defaultProps} creatorName="   " />)
+    expect(screen.queryByText(/작성자 ·/)).not.toBeInTheDocument()
+  })
+
+  it('복제 버튼 클릭 시 onDuplicate를 호출하고 onDuplicate가 없으면 숨긴다', () => {
+    const onDuplicate = jest.fn()
+    const { rerender } = render(<EventDetailSheet {...defaultProps} onDuplicate={onDuplicate} />)
+
+    const duplicateButton = screen.getByRole('button', { name: '복제' })
+    fireEvent.click(duplicateButton)
+    expect(onDuplicate).toHaveBeenCalledTimes(1)
+
+    rerender(<EventDetailSheet {...defaultProps} />)
+    expect(screen.queryByRole('button', { name: '복제' })).not.toBeInTheDocument()
+  })
 })
