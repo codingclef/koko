@@ -235,6 +235,28 @@ describe('EventDetailSheet', () => {
     expect(container.querySelector('img')).toBeNull()
     expect(screen.getByText('J')).toBeInTheDocument()
 
+    // 타 가족 구성원의 공개 프로필은 서버가 revision/shared 헤더를 생략하므로 revision: null 형태로도 정상 표시된다
+    mockUsePhoto.mockClear()
+    mockUsePhoto.mockReturnValue({
+      src: 'blob:other-member-photo',
+      revision: null,
+      shared: false,
+      enabled: true,
+      write: jest.fn(),
+      reload: jest.fn(),
+    })
+    rerender(
+      <EventDetailSheet
+        {...defaultProps}
+        event={{ ...defaultProps.event, id: 'evt-2', created_by: 'user-2' }}
+        creatorName="민지"
+      />
+    )
+    expect(mockUsePhoto).toHaveBeenCalledWith({ tab: 'calendar', kind: 'profile', id: 'user-2' })
+    const otherImg = container.querySelector('img')
+    expect(otherImg).not.toBeNull()
+    expect(otherImg).toHaveAttribute('src', 'blob:other-member-photo')
+
     // created_by가 비어 있으면 Photo 조회 없이 이니셜만 표시한다
     mockUsePhoto.mockClear()
     rerender(
