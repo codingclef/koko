@@ -667,49 +667,7 @@ export function CalendarTab({
     }
   }
 
-  const handleCalendarSave = async (name: string, color: string, memberUserIds: string[]) => {
-    if (!familyId || !user) return
-    setMutationError(null)
-
-    try {
-      if (calendarForm?.calendar) {
-        await updateCalendar(calendarForm.calendar.id, user.id, { name, color }, memberUserIds)
-      } else {
-        await createCalendar(familyId, user.id, name, color, memberUserIds)
-      }
-
-      await reloadCalendarContext()
-    } catch (e) {
-      console.error('[CalendarTab] handleCalendarSave failed:', e)
-      setMutationError('캘린더를 저장하지 못했어요')
-      await reloadCalendarContext()
-      throw e
-    }
-  }
-
-  const handleCalendarDelete = async () => {
-    if (!calendarForm?.calendar) return
-    if (!familyId) return
-    setMutationError(null)
-
-    try {
-      clearFamilyEventRangeCache(familyId)
-      await deleteCalendar(calendarForm.calendar.id)
-      setActiveIds((prev) => {
-        const next = new Set(prev)
-        next.delete(calendarForm.calendar!.id)
-        return next
-      })
-      await Promise.allSettled([reloadCalendarContext(true), refreshEvents()])
-    } catch (e) {
-      console.error('[CalendarTab] handleCalendarDelete failed:', e)
-      setMutationError('캘린더를 삭제하지 못했어요')
-      await Promise.allSettled([reloadCalendarContext(true), refreshEvents()])
-      throw e
-    }
-  }
-
-  /** CalendarDetailScreen 에서 기존 캘린더 수정 시 사용 */
+  /** CalendarDetailScreen / CalendarFormModal 에서 기존 캘린더 수정 시 사용 */
   const handleCalendarUpdate = async (
     calendarId: string,
     name: string,
@@ -730,7 +688,26 @@ export function CalendarTab({
     }
   }
 
-  /** CalendarDetailScreen 에서 캘린더 삭제 시 사용 */
+  const handleCalendarSave = async (name: string, color: string, memberUserIds: string[]) => {
+    if (!familyId || !user) return
+    if (calendarForm?.calendar) {
+      await handleCalendarUpdate(calendarForm.calendar.id, name, color, memberUserIds)
+      return
+    }
+    setMutationError(null)
+
+    try {
+      await createCalendar(familyId, user.id, name, color, memberUserIds)
+      await reloadCalendarContext()
+    } catch (e) {
+      console.error('[CalendarTab] handleCalendarSave failed:', e)
+      setMutationError('캘린더를 저장하지 못했어요')
+      await reloadCalendarContext()
+      throw e
+    }
+  }
+
+  /** CalendarDetailScreen / CalendarFormModal 에서 캘린더 삭제 시 사용 */
   const handleCalendarDeleteById = async (calendarId: string) => {
     if (!familyId) return
     setMutationError(null)
@@ -750,6 +727,11 @@ export function CalendarTab({
       await Promise.allSettled([reloadCalendarContext(true), refreshEvents()])
       throw e
     }
+  }
+
+  const handleCalendarDelete = async () => {
+    if (!calendarForm?.calendar) return
+    await handleCalendarDeleteById(calendarForm.calendar.id)
   }
 
   const handleEventSave = async (params: CalendarEventSaveParams) => {

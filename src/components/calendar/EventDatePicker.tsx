@@ -3,16 +3,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { formatLocalDate as dateKey } from '@/lib/date-format'
 
 const weekdays = ['일', '월', '화', '수', '목', '금', '토']
 
 function dateLabel(date: Date) {
   return `${date.getFullYear()}년 ${date.getMonth() + 1}월 ${date.getDate()}일 (${weekdays[date.getDay()]})`
-}
-
-function dateKey(date: Date) {
-  return [date.getFullYear(), date.getMonth() + 1, date.getDate()]
-    .map((part, i) => String(part).padStart(i === 0 ? 4 : 2, '0')).join('-')
 }
 
 type Props = {

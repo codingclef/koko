@@ -1,5 +1,8 @@
+import { formatLocalDate, formatLocalTime, pad2 } from '@/lib/date-format'
 import { getTodayInReminderTimeZone } from '@/lib/reminders'
 import type { RecurrenceRule } from '@/types/recurrence'
+
+export { formatLocalDate, formatLocalTime }
 
 // Date-only ISO strings use UTC, so a daylight-saving change cannot shift the day.
 export function shiftDate(date: string, from: string, to: string): string {
@@ -7,17 +10,7 @@ export function shiftDate(date: string, from: string, to: string): string {
 }
 
 export function buildTime(h: number, m: number): string {
-  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`
-}
-
-export function formatLocalDate(date: Date): string {
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
-}
-
-export function formatLocalTime(date: Date): string {
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${pad(date.getHours())}:${pad(date.getMinutes())}`
+  return `${pad2(h)}:${pad2(m)}`
 }
 
 export function buildLocalDateTime(date: string, time: string): Date {
