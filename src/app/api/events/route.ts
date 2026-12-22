@@ -22,7 +22,6 @@ interface CreateEventRequest {
   startAt: string
   endAt: string | null
   isAllDay: boolean
-  reminderMinutes?: number[]
   reminderOffsets?: number[]
   recurrence?: RecurrenceInput | null
   labelColor?: string | null
@@ -41,7 +40,7 @@ export async function POST(req: NextRequest) {
 
   const body = (await req.json()) as CreateEventRequest
   const { calendarId, title, description, startAt, endAt, isAllDay, recurrence, labelColor } = body
-  const offsets = 'reminderOffsets' in body ? body.reminderOffsets : body.reminderMinutes ?? []
+  const offsets = body.reminderOffsets ?? []
 
   if (!title || !startAt) {
     return NextResponse.json({ error: 'Missing required fields' }, { status: 400 })

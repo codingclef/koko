@@ -91,7 +91,6 @@ Flow:
 ### Family And Onboarding
 
 - Family lookup API: `src/app/api/family/me/route.ts`
-- Legacy get-or-create API: `src/app/api/family/route.ts`
 - Explicit family create API: `src/app/api/family/create/route.ts`
 - Family join API: `src/app/api/family/join/route.ts`
 - Family rename API: `src/app/api/family/name/route.ts`

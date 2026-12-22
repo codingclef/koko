@@ -50,7 +50,6 @@ interface UpdateEventRequest {
   startTime?: string | null
   endTime?: string | null
   isAllDay?: boolean
-  reminderMinutes?: number[]
   reminderOffsets?: number[]
   labelColor?: string | null
   recurrence?: RecurrenceInput | null
@@ -463,7 +462,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   const { id: eventId } = await params
   const body = (await req.json()) as UpdateEventRequest
   const usesOffsets = 'reminderOffsets' in body
-  const rawOffsets = usesOffsets ? body.reminderOffsets : body.reminderMinutes
+  const rawOffsets = body.reminderOffsets
   if (rawOffsets !== undefined && !isReminderOffsetList(rawOffsets)) {
     return NextResponse.json({ error: 'Invalid reminder offsets' }, { status: 400 })
   }

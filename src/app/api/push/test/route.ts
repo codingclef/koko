@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getAuthenticatedUser, isAppAdmin } from '@/lib/api-auth'
 import { supabaseAdmin } from '@/lib/supabase-admin'
-import webpush from '@/lib/webpush'
+import { dispatchPushNotifications } from '@/lib/push-utils'
 
 export async function POST(req: NextRequest) {
   const authUser = await getAuthenticatedUser(req)
@@ -9,32 +9,38 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
 
-  const { userId } = await req.json()
-  if (!userId) {
-    return NextResponse.json({ error: 'userId required' }, { status: 400 })
+  let body: { userId?: string } = {}
+  try {
+    body = (await req.json()) as { userId?: string }
+  } catch {
+    body = {}
   }
 
-  if (userId !== authUser.id && !(await isAppAdmin(authUser.email))) {
+  const targetUserId = body.userId ?? authUser.id
+
+  if (targetUserId !== authUser.id && !(await isAppAdmin(authUser.email))) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
   }
 
   const { data: subs, error } = await supabaseAdmin
     .from('push_subscriptions')
-    .select('endpoint, p256dh, auth')
-    .eq('user_id', userId)
+    .select('id, endpoint, p256dh, auth')
+    .eq('user_id', targetUserId)
 
   if (error || !subs?.length) {
     return NextResponse.json({ error: 'No subscriptions found' }, { status: 404 })
   }
 
-  const results = await Promise.allSettled(
-    subs.map((sub) =>
-      webpush.sendNotification(
-        { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
-        JSON.stringify({ title: 'Koko 알림 테스트', body: '알림이 정상적으로 동작합니다!' })
-      )
-    )
-  )
-
-  return NextResponse.json({ results: results.map((r) => r.status) })
+  try {
+    const payload = JSON.stringify({
+      title: 'Koko 알림 테스트',
+      body: '알림이 정상적으로 동작합니다!',
+      url: '/calendar?tab=settings',
+    })
+    const result = await dispatchPushNotifications(subs, payload)
+    return NextResponse.json(result)
+  } catch (err) {
+    console.error('[API /push/test] dispatchPushNotifications failed:', err)
+    return NextResponse.json({ error: 'Failed to send test notification' }, { status: 500 })
+  }
 }
