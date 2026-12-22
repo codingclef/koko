@@ -1,18 +1,10 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ConfirmationDialog } from '@/components/ConfirmationDialog'
 import { DeletionStatus, type DeletionStatusHandle } from '@/components/reminders/DeletionStatus'
-import { ArrowLeft, ListChecks, Plus } from 'lucide-react'
-import {
-  DndContext,
-  PointerSensor,
-  TouchSensor,
-  useSensor,
-  useSensors,
-  type DragEndEvent,
-} from '@dnd-kit/core'
-import { SortableContext, arrayMove, verticalListSortingStrategy } from '@dnd-kit/sortable'
+import { Plus } from 'lucide-react'
+import type { DragEndEvent } from '@dnd-kit/core'
+import { arrayMove } from '@dnd-kit/sortable'
 import {
   getReminderList,
   getReminderItems,
@@ -25,47 +17,24 @@ import {
   reorderReminderItems,
   updateReminderListGroup,
 } from '@/lib/reminder-lists'
-import { ReminderItem } from '@/components/reminders/ReminderItem'
-import { AddItemInput } from '@/components/reminders/AddItemInput'
 import { useRealtimeSync } from '@/hooks/useRealtimeSync'
-import { toDisplayColor } from '@/lib/label-colors'
 import type { ReminderItem as ReminderItemType, ReminderList, ReminderGroup } from '@/lib/reminder-lists'
 import type { User } from '@supabase/supabase-js'
+import {
+  compareItems,
+  restoreRemovedItems,
+  withInsertedReminderItem,
+  type AddSession,
+  type DetailItem,
+  type DetailStatus,
+  type ReminderPreviewRead,
+} from './reminder-detail-utils'
+import { ReminderDetailStateView } from './ReminderDetailStateView'
+import { ReminderDetailHeader } from './ReminderDetailHeader'
+import { ReminderDetailItemList } from './ReminderDetailItemList'
+import { ReminderDetailDialogs } from './ReminderDetailDialogs'
 
-type DetailStatus = 'loading' | 'ready' | 'not-found' | 'fetch-error'
-type DetailItem = ReminderItemType & { pending?: true }
-export type ReminderPreviewRead = { items: Promise<ReminderItemType[]>; order: number }
-type AddSession =
-  | null
-  | { mode: 'bottom' }
-  | { mode: 'inline'; anchorItemId: string; token: symbol; completedAnchorId?: string }
-
-const compareItems = (a: ReminderItemType, b: ReminderItemType) =>
-  a.sort_order - b.sort_order || a.created_at.localeCompare(b.created_at)
-
-const withInsertedReminderItem = (
-  currentItems: DetailItem[],
-  itemToInsert: DetailItem,
-  afterItemId?: string
-): DetailItem[] => {
-  const orderedItems = [...currentItems].sort(compareItems)
-  const anchorIndex = afterItemId
-    ? orderedItems.findIndex((item) => item.id === afterItemId)
-    : -1
-  const insertIndex = anchorIndex >= 0 ? anchorIndex + 1 : orderedItems.length
-  const nextItems = [
-    ...orderedItems.slice(0, insertIndex),
-    itemToInsert,
-    ...orderedItems.slice(insertIndex),
-  ]
-
-  return nextItems.map((item, index) => ({ ...item, sort_order: index }))
-}
-
-function restoreRemovedItems(current: DetailItem[], removed: DetailItem[]): DetailItem[] {
-  const currentIds = new Set(current.map((item) => item.id))
-  return [...current, ...removed.filter((item) => !currentIds.has(item.id))].sort(compareItems)
-}
+export type { ReminderPreviewRead }
 
 interface Props {
   listId: string
@@ -125,11 +94,6 @@ export function ReminderDetailView({
   const listRequestsRef = useRef({ latest: 0, applied: 0, firstValid: 1 })
   const lastListRefreshVersionRef = useRef(listRefreshVersion)
   const lastItemRefreshVersionRef = useRef(itemRefreshVersion)
-
-  const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 8 } }),
-    useSensor(TouchSensor, { activationConstraint: { delay: 200, tolerance: 5 } })
-  )
 
   useEffect(() => {
     if (status !== 'ready' && status !== 'not-found') return
@@ -689,57 +653,10 @@ export function ReminderDetailView({
   const handleConfirmClear = () => {
     void handleClearItems()
   }
-
-  // A single keyed add control retains its draft even across optimistic ID changes.
-  // Opening from a completed row keeps that visual slot; writes still advance the real insertion anchor.
-  const inlineSession = addSession?.mode === 'inline' ? addSession : null
-  const inlineAnchor = inlineSession ? items.find((item) => item.id === inlineSession.anchorItemId) : undefined
-  const renderedCheckedItems = list?.type === 'strikethrough' ? checkedItems : []
-  const displayAnchorId = inlineSession?.completedAnchorId ?? inlineAnchor?.id
-  const hasDisplayAnchor = uncheckedItems.some((item) => item.id === displayAnchorId) ||
-    renderedCheckedItems.some((item) => item.id === displayAnchorId)
-  const addControl = addSession && (
-    <AddItemInput
-      key="add-item-input"
-      ref={addInputRef}
-      onAdd={inlineSession ? handleInlineAdd(inlineSession, inlineAnchor?.id) : handleBottomAdd}
-      onCancelEmpty={closeAddSessionIfDraftEmpty}
-      inline
-      testId={inlineSession ? 'inline-add-item-input' : 'bottom-add-item-input'}
-    />
-  )
-  const renderItem = (item: DetailItem) => (
-    <ReminderItem
-      key={'item:' + item.id}
-      item={item}
-      listType={list?.type === 'delete' ? 'delete' : 'strikethrough'}
-      onCheck={handleCheck}
-      onDelete={() => {
-        setAddSession(null)
-        setDeleteConfirmItem(item)
-      }}
-      onRename={handleRename}
-      isEditing={editingItemId === item.id}
-      onEditStart={handleEditStart}
-      onEditEnd={handleEditEnd}
-      onAdvanceEdit={handleAdvanceEdit}
-      draggable={!item.is_checked}
-      dragDisabled={hasPendingItems}
-      pending={item.pending}
-    />
-  )
-  const reminderRows = [
-    ...uncheckedItems.flatMap((item) => [renderItem(item), ...(displayAnchorId === item.id ? [addControl] : [])]),
-    ...(addSession && !hasDisplayAnchor ? [addControl] : []),
-    ...(renderedCheckedItems.length > 0 ? [
-      <div key="completed-heading" className="px-4 py-2 mt-2">
-        <p className="text-xs font-semibold text-stone-600 dark:text-stone-400 uppercase tracking-wide">
-          완료 ({renderedCheckedItems.length})
-        </p>
-      </div>,
-      ...renderedCheckedItems.flatMap((item) => [renderItem(item), ...(displayAnchorId === item.id ? [addControl] : [])]),
-    ] : []),
-  ]
+  const handleRequestDelete = useCallback((item: DetailItem) => {
+    setAddSession(null)
+    setDeleteConfirmItem(item)
+  }, [])
 
   return (
     <div
@@ -751,25 +668,11 @@ export function ReminderDetailView({
         paddingBottom: 'env(safe-area-inset-bottom, 0px)',
       }}
     >
-      {status === 'loading' ? (
-        <div className="flex h-full items-center justify-center">
-          <div className="w-8 h-8 rounded-full border-2 border-accent-300 border-t-accent-500 animate-spin" />
-        </div>
-      ) : status === 'not-found' ? (
-        <DetailStateShell
-          title="목록을 찾을 수 없어요"
-          description="삭제되었거나 접근할 수 없는 리마인더예요."
-          actionLabel="목록으로 돌아가기"
-          onAction={onClose}
-        />
-      ) : status === 'fetch-error' ? (
-        <DetailStateShell
-          title="리마인더를 불러오지 못했어요"
-          description="잠시 후 다시 시도해주세요."
-          actionLabel="다시 시도"
-          onAction={handleRetry}
-          secondaryLabel="목록으로 돌아가기"
-          onSecondaryAction={onClose}
+      {status !== 'ready' ? (
+        <ReminderDetailStateView
+          status={status}
+          onClose={onClose}
+          onRetry={handleRetry}
         />
       ) : (
         <div
@@ -777,98 +680,41 @@ export function ReminderDetailView({
           data-testid="reminder-detail-shell"
           className="relative max-w-lg mx-auto h-full min-h-0 flex flex-col bg-white dark:bg-stone-950"
         >
-          <div className="flex items-center gap-3 px-4 py-5 border-b border-stone-100 dark:border-stone-800">
-            <button
-              onClick={onClose}
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-stone-600 dark:text-stone-400 transition-colors hover:bg-stone-100 hover:text-stone-700 dark:hover:bg-stone-800 dark:hover:text-stone-200"
-              aria-label="목록으로 돌아가기"
-            >
-              <ArrowLeft size={20} />
-            </button>
-            <div className="min-w-0 flex-1">
-              <h2 ref={titleRef} tabIndex={-1} className="text-xl font-bold text-stone-800 dark:text-stone-100">
-                {list?.name ?? '리마인더'}
-              </h2>
-              <p className="text-xs text-stone-600 dark:text-stone-400 mt-0.5">
-                {uncheckedItems.length > 0
-                  ? `${uncheckedItems.length}개 남음`
-                  : items.length > 0
-                  ? '모두 완료 🎉'
-                  : '아이템을 추가해보세요'}
-              </p>
-            </div>
-            {items.length > 0 && (
-              <button
-                type="button"
-                onClick={handleOpenClearConfirm}
-                disabled={itemWritePending}
-                className="h-10 shrink-0 rounded-xl border border-red-200 px-3 text-sm font-semibold text-red-700 dark:text-red-400 transition-colors hover:bg-red-50 disabled:opacity-50 dark:border-red-900/60 dark:hover:bg-red-950/30"
-                aria-label="아이템 비우기"
-              >
-                비우기
-              </button>
-            )}
-          </div>
+          <ReminderDetailHeader
+            list={list}
+            groups={groups}
+            currentGroup={currentGroup}
+            itemsCount={items.length}
+            uncheckedCount={uncheckedItems.length}
+            itemWritePending={itemWritePending}
+            groupSaving={groupSaving}
+            titleRef={titleRef}
+            onClose={onClose}
+            onOpenClearConfirm={handleOpenClearConfirm}
+            onGroupChange={(nextValue) => void handleGroupChange(nextValue)}
+          />
 
-          {list && groups.length > 0 && (
-            <div className="flex items-center gap-3 border-b border-stone-100 px-4 py-3 dark:border-stone-800">
-              <div
-                className="h-2.5 w-2.5 shrink-0 rounded-full bg-stone-300 dark:bg-stone-600"
-                style={currentGroup ? { backgroundColor: toDisplayColor(currentGroup.color) } : undefined}
-              />
-              <label
-                htmlFor="reminder-list-group"
-                className="shrink-0 text-xs font-semibold text-stone-600 dark:text-stone-400"
-              >
-                그룹
-              </label>
-              <select
-                id="reminder-list-group"
-                value={list.reminder_group_id ?? ''}
-                disabled={groupSaving}
-                onChange={(event) => void handleGroupChange(event.target.value)}
-                className="min-w-0 flex-1 rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-2 text-sm pwa-focus-min font-medium text-stone-700 outline-none transition-colors focus:ring-2 focus:ring-accent-300 disabled:opacity-50 dark:border-stone-700 dark:bg-stone-900 dark:text-stone-200"
-              >
-                <option value="">가족 전체</option>
-                {groups.map((group) => (
-                  <option key={group.id} value={group.id}>
-                    {group.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
-
-          <div
-            data-testid="reminder-detail-scroll"
-            className="flex-1 min-h-0 overflow-y-auto pt-2"
-            style={{ paddingBottom: '6rem' }}
-          >
-            {mutationError && (
-              <div className="px-4 pt-2">
-                <div className="rounded-xl border border-red-100 bg-red-50 px-4 py-3 text-sm text-red-500 dark:border-red-900/40 dark:bg-red-950/30 dark:text-red-400">
-                  {mutationError}
-                </div>
-              </div>
-            )}
-
-            {uncheckedItems.length === 0 && checkedItems.length === 0 && addSession?.mode !== 'bottom' && (
-              <div className="flex flex-col items-center justify-center py-24 text-center">
-                <div className="text-5xl mb-4">📝</div>
-                <p className="text-stone-500 dark:text-stone-400 font-medium">아직 아이템이 없어요</p>
-                <p className="text-sm text-stone-600 dark:text-stone-400 mt-1">오른쪽 아래에서 추가해보세요</p>
-              </div>
-            )}
-
-            <DndContext sensors={sensors} onDragEnd={handleDragEnd}>
-              <SortableContext
-                items={uncheckedItems.map((item) => item.id)}
-                strategy={verticalListSortingStrategy}
-              >
-                {reminderRows}
-              </SortableContext>
-            </DndContext>
-          </div>
+          <ReminderDetailItemList
+            listType={list?.type}
+            items={items}
+            uncheckedItems={uncheckedItems}
+            checkedItems={checkedItems}
+            hasPendingItems={hasPendingItems}
+            mutationError={mutationError}
+            editingItemId={editingItemId}
+            addSession={addSession}
+            addInputRef={addInputRef}
+            onCheck={handleCheck}
+            onRequestDelete={handleRequestDelete}
+            onRename={handleRename}
+            onEditStart={handleEditStart}
+            onEditEnd={handleEditEnd}
+            onAdvanceEdit={handleAdvanceEdit}
+            onDragEnd={handleDragEnd}
+            onBottomAdd={handleBottomAdd}
+            onInlineAdd={handleInlineAdd}
+            onCancelEmptyAdd={closeAddSessionIfDraftEmpty}
+          />
 
           {showFloatingAddButton && (
             <button
@@ -885,114 +731,19 @@ export function ReminderDetailView({
 
           {isActive && <DeletionStatus ref={deletionStatusRef} position="detail" />}
 
-          {deleteConfirmItem && (
-            <ConfirmationDialog
-              title="아이템 삭제"
-              description={<>“{deleteConfirmItem.name}”을(를) 삭제할까요?</>}
-              confirmLabel="삭제"
-              confirmAriaLabel="삭제 확인"
-              layout="detail"
-              onCancel={handleCancelDelete}
-              onConfirm={handleConfirmDelete}
-              fallbackFocus={() => titleRef.current}
-            />
-          )}
-
-          {clearConfirmOpen && (
-            <div
-              role="dialog"
-              aria-modal="true"
-              aria-labelledby="reminder-items-clear-title"
-              className="fixed inset-0 z-[60] flex items-end justify-center p-4 sm:items-center"
-            >
-              <div className="absolute inset-0 bg-black/40" onClick={handleCancelClear} />
-              <div className="relative w-full rounded-2xl bg-stone-50 p-6 shadow-xl dark:bg-stone-900 sm:max-w-xs">
-                <p id="reminder-items-clear-title" className="mb-1 font-semibold text-stone-800 dark:text-stone-100">
-                  아이템 비우기
-                </p>
-                <p className="mb-6 text-sm text-stone-500 dark:text-stone-400">
-                  이 리마인더의 아이템 {items.length}개를 모두 삭제할까요?
-                </p>
-                <div className="flex gap-3">
-                  <button
-                    onClick={handleCancelClear}
-                    className="flex-1 rounded-xl bg-stone-100 py-2.5 text-sm font-semibold text-stone-700 transition-colors hover:bg-stone-200 dark:bg-stone-800 dark:text-stone-300 dark:hover:bg-stone-700"
-                    aria-label="취소"
-                  >
-                    취소
-                  </button>
-                  <button
-                    onClick={handleConfirmClear}
-                    disabled={itemWritePending}
-                    className="flex-1 rounded-xl bg-red-500 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-red-600 disabled:opacity-50"
-                    aria-label="아이템 비우기 확인"
-                  >
-                    비우기
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
+          <ReminderDetailDialogs
+            deleteConfirmItem={deleteConfirmItem}
+            clearConfirmOpen={clearConfirmOpen}
+            itemsCount={items.length}
+            itemWritePending={itemWritePending}
+            titleRef={titleRef}
+            onCancelDelete={handleCancelDelete}
+            onConfirmDelete={handleConfirmDelete}
+            onCancelClear={handleCancelClear}
+            onConfirmClear={handleConfirmClear}
+          />
         </div>
       )}
-    </div>
-  )
-}
-
-interface DetailStateShellProps {
-  title: string
-  description: string
-  actionLabel: string
-  onAction: () => void
-  secondaryLabel?: string
-  onSecondaryAction?: () => void
-}
-
-function DetailStateShell({
-  title,
-  description,
-  actionLabel,
-  onAction,
-  secondaryLabel,
-  onSecondaryAction,
-}: DetailStateShellProps) {
-  return (
-    <div className="max-w-lg mx-auto h-full min-h-0 flex flex-col bg-white dark:bg-stone-950">
-      <div className="flex items-center gap-3 px-4 py-5 border-b border-stone-100 dark:border-stone-800">
-        <button
-          onClick={onSecondaryAction ?? onAction}
-          className="p-2 rounded-xl text-stone-400 hover:text-stone-700 dark:hover:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors"
-          aria-label="목록으로 돌아가기"
-        >
-          <ArrowLeft size={20} />
-        </button>
-        <div>
-          <h2 className="text-xl font-bold text-stone-800 dark:text-stone-100">리마인더</h2>
-          <p className="text-xs text-stone-600 dark:text-stone-400 mt-0.5">{title}</p>
-        </div>
-      </div>
-
-      <div className="flex-1 min-h-0 flex flex-col items-center justify-center px-6 text-center">
-        <ListChecks size={48} className="mb-4 text-stone-300 dark:text-stone-600" />
-        <p className="text-stone-600 dark:text-stone-300 font-medium">{title}</p>
-        <p className="text-sm text-stone-600 dark:text-stone-400 mt-2">{description}</p>
-        <div className="mt-6 flex gap-2">
-          <button
-            onClick={onAction}
-            className="px-4 py-2.5 rounded-xl bg-accent-400 hover:bg-accent-500 text-white font-semibold text-sm transition-colors"
-          >
-            {actionLabel}
-          </button>
-          {secondaryLabel && onSecondaryAction && (
-            <button
-              onClick={onSecondaryAction}
-              className="px-4 py-2.5 rounded-xl border border-stone-200 text-sm font-semibold text-stone-700 transition-colors hover:bg-stone-50 dark:border-stone-700 dark:text-stone-200 dark:hover:bg-stone-800"
-            >
-              {secondaryLabel}
-            </button>
-          )}
-        </div>
-      </div>
     </div>
   )
 }
