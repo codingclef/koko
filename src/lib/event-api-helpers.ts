@@ -59,11 +59,12 @@ export function scheduleRecurringSeriesCreatedNotification(params: {
   actorUserId: string
   eventTitle: string
   eventStartAt: string
+  eventIsAllDay?: boolean
 }): void {
   after(async () => {
     const { data: firstEvent } = await supabaseAdmin
       .from('events')
-      .select('family_id, calendar_id')
+      .select('id, family_id, calendar_id')
       .eq('series_id', params.seriesId)
       .order('series_occurrence_date', { ascending: true })
       .limit(1)
@@ -75,8 +76,10 @@ export function scheduleRecurringSeriesCreatedNotification(params: {
         calendarId: firstEvent.calendar_id,
         actorUserId: params.actorUserId,
         action: 'created',
+        eventId: firstEvent.id,
         eventTitle: params.eventTitle,
         eventStartAt: params.eventStartAt,
+        eventIsAllDay: params.eventIsAllDay,
       })
     }
   })

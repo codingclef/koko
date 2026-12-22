@@ -95,6 +95,9 @@ describe('POST /api/events', () => {
     expect(res.status).toBe(201)
     const json = await res.json() as { id: string }
     expect(json.id).toBe('evt-1')
+    expect(mockSendEventNotification).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'created', eventId: 'evt-1' })
+    )
   })
 
   it('create_event_authorized RPC를 호출한다', async () => {
