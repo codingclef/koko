@@ -104,7 +104,7 @@ describe('PATCH /api/events/[id]', () => {
     const res = await PATCH(makeRequest({ title: '새 제목' }), makeParams())
     expect(res.status).toBe(204)
     expect(mockSendEventNotification).toHaveBeenCalledWith(
-      expect.objectContaining({ action: 'updated' })
+      expect.objectContaining({ action: 'updated', eventId: EVENT_ID })
     )
   })
 
