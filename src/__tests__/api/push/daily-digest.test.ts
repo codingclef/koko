@@ -102,13 +102,14 @@ const SUB = { id: 'sub1', endpoint: 'https://ep', p256dh: 'k', auth: 'a', user_i
  * 정상 흐름 from() 호출 순서 (병렬 쿼리 반영):
  * 1. push_subscriptions  - distinct user_id
  * 2. daily_digest_log    - 이미 발송 여부
- * --- Promise.all([family_members, calendar_members, push_subscriptions]) ---
+ * --- Promise.all([family_members, calendar_members, push_subscriptions, user_preferences]) ---
  * 3. family_members
  * 4. calendar_members    - [] 이면 events(calendar) 쿼리 스킵됨
  * 5. push_subscriptions  - 기기별 전체
+ * 6. user_preferences    - notify_daily_digest 여부
  * --- Promise.all([events_family, events_calendar?]) ---
- * 6. events (family 공용)
- * 7. daily_digest_log    - insert
+ * 7. events (family 공용)
+ * 8. daily_digest_log    - insert
  */
 function setupHappyPath(events: unknown[] = [makeEvent()]) {
   setupFromSequence([
@@ -117,21 +118,22 @@ function setupHappyPath(events: unknown[] = [makeEvent()]) {
     [{ user_id: 'u1', family_id: 'fam-1' }],     // 3
     [],                                           // 4 calendar_members → [] → calendar events 스킵
     [SUB],                                        // 5 push_subscriptions full
-    events,                                       // 6 events (family)
-    [{ user_id: 'u1' }],                          // 7 insert
+    [],                                           // 6 user_preferences
+    events,                                       // 7 events (family)
+    [{ user_id: 'u1' }],                          // 8 insert
   ])
 }
 
 function digestSummary(sentUsers: number, overrides: Record<string, number> = {}) {
   const skippedReasons = {
-    alreadySent: 0, noSubscriptions: 0, noEvents: 0, claimConflict: 0,
+    alreadySent: 0, disabled: 0, noSubscriptions: 0, noEvents: 0, claimConflict: 0,
     claimError: 0, pushNoDelivery: 0, pushError: 0, ...overrides,
   }
   return { sentUsers, skippedUsers: Object.values(skippedReasons).reduce((total, count) => total + count, 0), skippedReasons }
 }
 
 function setupBeforeClaim() {
-  setupFromSequence([[{ user_id: 'u1' }], [], [{ user_id: 'u1', family_id: 'fam-1' }], [], [SUB], [makeEvent()]])
+  setupFromSequence([[{ user_id: 'u1' }], [], [{ user_id: 'u1', family_id: 'fam-1' }], [], [SUB], [], [makeEvent()]])
 }
 
 // ── env setup ─────────────────────────────────────────────────
@@ -215,6 +217,7 @@ describe('POST /api/cron/daily-digest', () => {
       fail({ message: 'connection error', code: '500' }), // family_members
       [],                                                  // calendar_members
       [SUB],
+      [],                                                  // user_preferences
     ])
     const res = await POST(makeRequest())
     expect(res.status).toBe(500)
@@ -230,6 +233,7 @@ describe('POST /api/cron/daily-digest', () => {
       [{ user_id: 'u1', family_id: 'fam-1' }],
       [],
       [SUB],
+      [],                                                  // user_preferences
       fail({ message: 'connection error', code: '500' }), // events(family)
     ])
     const res = await POST(makeRequest())
@@ -265,13 +269,47 @@ describe('POST /api/cron/daily-digest', () => {
         [{ user_id: 'u1', family_id: 'fam-1' }],
         [],   // calendar_members
         [SUB],
+        [],   // user_preferences
         [],   // events family - 없음
       ])
       const res = await POST(makeRequest())
       expect(res.status).toBe(200)
       expect(mockDispatch).not.toHaveBeenCalled()
       expect(await res.json()).toEqual(digestSummary(0, { noEvents: 1 }))
-      expect(mockFrom).toHaveBeenCalledTimes(6)
+      expect(mockFrom).toHaveBeenCalledTimes(7)
+    })
+  })
+
+  describe('알림 수신 설정 (notify_daily_digest)', () => {
+    it('notify_daily_digest가 false인 사용자는 건너뛰고 true 또는 미설정 사용자에게만 발송한다', async () => {
+      const subU2 = { ...SUB, id: 'sub2', user_id: 'u2' }
+      const subU3 = { ...SUB, id: 'sub3', user_id: 'u3' }
+      setupFromSequence([
+        [{ user_id: 'u1' }, { user_id: 'u2' }, { user_id: 'u3' }],
+        [],
+        [
+          { user_id: 'u1', family_id: 'fam-1' },
+          { user_id: 'u2', family_id: 'fam-1' },
+          { user_id: 'u3', family_id: 'fam-1' },
+        ],
+        [],
+        [SUB, subU2, subU3],
+        [
+          { user_id: 'u1', notify_daily_digest: false },
+          { user_id: 'u2', notify_daily_digest: true },
+          // u3 has no user_preferences row → treated as true
+        ],
+        [makeEvent()],
+        [{ user_id: 'u2' }],
+        [{ user_id: 'u3' }],
+      ])
+      const res = await POST(makeRequest())
+      expect(res.status).toBe(200)
+      expect(await res.json()).toEqual(digestSummary(2, { disabled: 1 }))
+      expect(mockDispatch).toHaveBeenCalledTimes(2)
+      const sentUserIds = mockDispatch.mock.calls.map((call) => call[2])
+      expect(sentUserIds).toEqual(expect.arrayContaining(['u2', 'u3']))
+      expect(sentUserIds).not.toContain('u1')
     })
   })
 
@@ -285,6 +323,7 @@ describe('POST /api/cron/daily-digest', () => {
         [{ user_id: 'u1', family_id: 'fam-1' }],
         [{ user_id: 'u1', calendar_id: 'cal-mine' }],
         [SUB],
+        [],          // user_preferences
         [],          // events family - 없음
         [calEvent],  // unexpected row from the restricted read
       ])
@@ -297,7 +336,7 @@ describe('POST /api/cron/daily-digest', () => {
     it('캘린더 멤버십이 남아도 현재 가족이 다르면 발송하지 않는다', async () => {
       setupFromSequence([
         [{ user_id: 'u1' }], [], [{ user_id: 'u1', family_id: 'fam-1' }],
-        [{ user_id: 'u1', calendar_id: 'cal-old' }], [SUB], [],
+        [{ user_id: 'u1', calendar_id: 'cal-old' }], [SUB], [], [],
         [makeEvent({ family_id: 'fam-old', calendar_id: 'cal-old' })],
       ])
       const res = await POST(makeRequest())
@@ -309,7 +348,7 @@ describe('POST /api/cron/daily-digest', () => {
       const familyEvent = makeEvent()
       setupFromSequence([
         [{ user_id: 'u1' }], [], [{ user_id: 'u1', family_id: 'fam-1' }],
-        [{ user_id: 'u1', calendar_id: 'cal-mine' }], [SUB],
+        [{ user_id: 'u1', calendar_id: 'cal-mine' }], [SUB], [],
         [familyEvent], [{ ...familyEvent, calendar_id: 'cal-mine' }],
       ])
       const res = await POST(makeRequest())
@@ -387,6 +426,7 @@ describe('POST /api/cron/daily-digest', () => {
         .mockImplementationOnce(() => makeBuilder({ data: [{ user_id: 'u1', family_id: 'fam-1' }], error: null }))
         .mockImplementationOnce(() => makeBuilder({ data: [], error: null }))
         .mockImplementationOnce(() => makeBuilder({ data: [SUB], error: null }))
+        .mockImplementationOnce(() => makeBuilder({ data: [], error: null }))
         .mockImplementationOnce(() => captureOrBuilder([makeEvent()])) // events(family)
         .mockImplementationOnce(() => makeBuilder({ data: [{ user_id: 'u1' }], error: null }))
       await POST(makeRequest())
@@ -427,7 +467,7 @@ describe('POST /api/cron/daily-digest', () => {
       expect(res.status).toBe(200)
       expect(await res.json()).toEqual(digestSummary(0, { claimConflict: 1 }))
       expect(mockDispatch).not.toHaveBeenCalled()
-      expect(mockFrom).toHaveBeenCalledTimes(7)
+      expect(mockFrom).toHaveBeenCalledTimes(8)
     })
 
     it('실제 DB 오류는 행을 함께 받더라도 push 및 정리를 하지 않고 집계만 남긴다', async () => {
@@ -439,7 +479,7 @@ describe('POST /api/cron/daily-digest', () => {
         expect(res.status).toBe(200)
         expect(await res.json()).toEqual(digestSummary(0, { claimError: 1 }))
         expect(mockDispatch).not.toHaveBeenCalled()
-        expect(mockFrom).toHaveBeenCalledTimes(7)
+        expect(mockFrom).toHaveBeenCalledTimes(8)
         expect(log.mock.calls).toEqual([['[daily-digest] claim_error', { count: 1 }]])
       } finally {
         log.mockRestore()
@@ -461,7 +501,7 @@ describe('POST /api/cron/daily-digest', () => {
         expect(res.status).toBe(200)
         expect(await res.json()).toEqual(digestSummary(0, { claimError: 1 }))
         expect(mockDispatch).not.toHaveBeenCalled()
-        expect(mockFrom).toHaveBeenCalledTimes(7)
+        expect(mockFrom).toHaveBeenCalledTimes(8)
         expect(log.mock.calls).toEqual([['[daily-digest] claim_error', { count: 1 }]])
       } finally {
         log.mockRestore()
@@ -476,6 +516,7 @@ describe('POST /api/cron/daily-digest', () => {
         [{ user_id: 'u1', family_id: 'fam-1' }, { user_id: 'u2', family_id: 'fam-1' }],
         [],
         [SUB, otherSub],
+        [],
         [makeEvent()],
       ])
       mockFrom.mockImplementationOnce(rejectedBuilder)
@@ -486,7 +527,7 @@ describe('POST /api/cron/daily-digest', () => {
         const res = await POST(makeRequest())
         expect(res.status).toBe(200)
         expect(await res.json()).toEqual(digestSummary(1, { claimError: 1 }))
-        expect(mockFrom).toHaveBeenCalledTimes(8)
+        expect(mockFrom).toHaveBeenCalledTimes(9)
         expect(accepted.select).toHaveBeenCalledWith('user_id')
         expect(accepted.upsert).toHaveBeenCalledWith({ user_id: 'u2', sent_date: TODAY_KST }, {
           onConflict: 'user_id,sent_date', ignoreDuplicates: true,
@@ -508,6 +549,7 @@ describe('POST /api/cron/daily-digest', () => {
       [{ user_id: 'u1', family_id: 'fam-1' }, { user_id: 'no-events', family_id: 'private-family-marker' }],
       [],
       [SUB, { ...SUB, id: 'private-sub-marker', user_id: 'no-events' }],
+      [],
       [makeEvent({ title: 'private-title-marker' })],
       [{ user_id: 'u1' }],
     ])
@@ -536,14 +578,15 @@ describe('POST /api/cron/daily-digest', () => {
         [{ user_id: 'u1', family_id: 'fam-1' }],
         [],
         [SUB],
+        [],
         [makeEvent()],
         [{ user_id: 'u1' }], // insert 성공
-        null,                 // 8 delete
+        null,                 // 9 delete
       ])
       const res = await POST(makeRequest())
       expect(res.status).toBe(200)
       expect(await res.json()).toEqual(digestSummary(0, { pushNoDelivery: 1 }))
-      expect(mockFrom).toHaveBeenCalledTimes(8)
+      expect(mockFrom).toHaveBeenCalledTimes(9)
     })
 
     it.each([false, true])('미발송 후 해제 실패는 기록하고 삭제를 재시도하지 않는다 (%s)', async (throws) => {
@@ -555,7 +598,7 @@ describe('POST /api/cron/daily-digest', () => {
       try {
         const res = await POST(makeRequest())
         expect(await res.json()).toEqual(digestSummary(0, { pushError: 1 }))
-        expect(mockFrom).toHaveBeenCalledTimes(8)
+        expect(mockFrom).toHaveBeenCalledTimes(9)
         expect(cleanup.delete).toHaveBeenCalledTimes(1)
         expect(cleanup.eq).toHaveBeenNthCalledWith(1, 'user_id', 'u1')
         expect(cleanup.eq).toHaveBeenNthCalledWith(2, 'sent_date', TODAY_KST)
@@ -573,7 +616,7 @@ describe('POST /api/cron/daily-digest', () => {
       const log = jest.spyOn(console, 'error').mockImplementation(() => {})
       try {
         expect(await (await POST(makeRequest())).json()).toEqual(summary)
-        expect(mockFrom).toHaveBeenCalledTimes(7)
+        expect(mockFrom).toHaveBeenCalledTimes(8)
       } finally { log.mockRestore() }
     })
 
@@ -585,6 +628,7 @@ describe('POST /api/cron/daily-digest', () => {
         [{ user_id: 'u1', family_id: 'fam-1' }],
         [],
         [SUB],
+        [],
         [makeEvent()],
         [{ user_id: 'u1' }], // insert 성공
       ])
@@ -593,7 +637,7 @@ describe('POST /api/cron/daily-digest', () => {
         const res = await POST(makeRequest())
         expect(res.status).toBe(200)
         expect(await res.json()).toEqual(digestSummary(0, { pushError: 1 }))
-        expect(mockFrom).toHaveBeenCalledTimes(7)
+        expect(mockFrom).toHaveBeenCalledTimes(8)
         expect(log.mock.calls).toEqual([['[daily-digest] push_error', { count: 1 }]])
       } finally {
         log.mockRestore()

@@ -66,6 +66,8 @@ const basePreferences: UserPreferences = {
   show_lunar: false,
   app_theme: DEFAULT_THEME,
   last_label_color: null,
+  notify_event_changes: true,
+  notify_daily_digest: true,
   created_at: '',
   updated_at: '',
 }

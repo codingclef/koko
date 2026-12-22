@@ -73,6 +73,10 @@ describe('sendEventNotification', () => {
       eq: jest.fn().mockReturnThis(),
       neq: jest.fn().mockResolvedValue({ data: [{ user_id: 'member-2' }], error: null }),
     }
+    const prefSelect = {
+      in: jest.fn().mockReturnThis(),
+      eq: jest.fn().mockResolvedValue({ data: [], error: null }),
+    }
     const subSelect = {
       in: jest.fn().mockResolvedValue({
         data: [{ id: 'sub-1', endpoint: 'https://push.example/1', p256dh: 'key', auth: 'auth' }],
@@ -83,6 +87,7 @@ describe('sendEventNotification', () => {
 
     mockFrom
       .mockReturnValueOnce({ select: jest.fn().mockReturnValue(memberSelect) })
+      .mockReturnValueOnce({ select: jest.fn().mockReturnValue(prefSelect) })
       .mockReturnValueOnce({ select: jest.fn().mockReturnValue(subSelect) })
       .mockReturnValueOnce({ update: jest.fn().mockReturnValue(subUpdate) })
     mockRpc.mockResolvedValue({ data: ['sub-1'], error: null })
@@ -103,10 +108,55 @@ describe('sendEventNotification', () => {
     expect(payload.body).toBe('아침 진료 · 4월 17일')
   })
 
+  it('notify_event_changes가 false인 사용자는 일정 변경 푸시 대상에서 제외한다', async () => {
+    const memberSelect = {
+      eq: jest.fn().mockReturnThis(),
+      neq: jest.fn().mockResolvedValue({
+        data: [{ user_id: 'member-2' }, { user_id: 'member-3' }],
+        error: null,
+      }),
+    }
+    const prefSelect = {
+      in: jest.fn().mockReturnThis(),
+      eq: jest.fn().mockResolvedValue({
+        data: [{ user_id: 'member-2' }],
+        error: null,
+      }),
+    }
+    const subIn = jest.fn().mockResolvedValue({
+      data: [{ id: 'sub-3', endpoint: 'https://push.example/3', p256dh: 'key', auth: 'auth' }],
+      error: null,
+    })
+    const subUpdate = { in: jest.fn().mockResolvedValue({ error: null }) }
+
+    mockFrom
+      .mockReturnValueOnce({ select: jest.fn().mockReturnValue(memberSelect) })
+      .mockReturnValueOnce({ select: jest.fn().mockReturnValue(prefSelect) })
+      .mockReturnValueOnce({ select: jest.fn().mockReturnValue({ in: subIn }) })
+      .mockReturnValueOnce({ update: jest.fn().mockReturnValue(subUpdate) })
+    mockRpc.mockResolvedValue({ data: ['sub-3'], error: null })
+
+    await sendEventNotification({
+      familyId: 'fam-1',
+      calendarId: null,
+      actorUserId: 'member-1',
+      action: 'updated',
+      eventTitle: '가족 식사',
+      eventStartAt: '2026-04-16T15:00:00.000Z',
+    })
+
+    expect(subIn).toHaveBeenCalledWith('user_id', ['member-3'])
+    expect(mockSend).toHaveBeenCalledTimes(1)
+  })
+
   it('삭제 알림은 날짜 없이 제목만 본문에 포함한다', async () => {
     const memberSelect = {
       eq: jest.fn().mockReturnThis(),
       neq: jest.fn().mockResolvedValue({ data: [{ user_id: 'member-2' }], error: null }),
+    }
+    const prefSelect = {
+      in: jest.fn().mockReturnThis(),
+      eq: jest.fn().mockResolvedValue({ data: [], error: null }),
     }
     const subSelect = {
       in: jest.fn().mockResolvedValue({
@@ -118,6 +168,7 @@ describe('sendEventNotification', () => {
 
     mockFrom
       .mockReturnValueOnce({ select: jest.fn().mockReturnValue(memberSelect) })
+      .mockReturnValueOnce({ select: jest.fn().mockReturnValue(prefSelect) })
       .mockReturnValueOnce({ select: jest.fn().mockReturnValue(subSelect) })
       .mockReturnValueOnce({ update: jest.fn().mockReturnValue(subUpdate) })
     mockRpc.mockResolvedValue({ data: ['sub-1'], error: null })

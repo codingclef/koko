@@ -71,6 +71,8 @@ export type Database = {
           app_theme: string
           show_lunar: boolean
           last_label_color: string | null
+          notify_event_changes: boolean
+          notify_daily_digest: boolean
           created_at: string
           updated_at: string
         }
@@ -80,6 +82,8 @@ export type Database = {
           app_theme?: string
           show_lunar?: boolean
           last_label_color?: string | null
+          notify_event_changes?: boolean
+          notify_daily_digest?: boolean
           created_at?: string
           updated_at?: string
         }
@@ -89,6 +93,8 @@ export type Database = {
           app_theme?: string
           show_lunar?: boolean
           last_label_color?: string | null
+          notify_event_changes?: boolean
+          notify_daily_digest?: boolean
           created_at?: string
           updated_at?: string
         }

@@ -6,6 +6,7 @@ import {
   repairPushSubscription,
   syncPushSubscriptionIfGranted,
 } from '@/lib/push'
+import { postJsonWithAuth } from '@/lib/api-client'
 import { DEFAULT_THEME, type UserPreferences } from '@/lib/preferences'
 import { useTheme } from 'next-themes'
 import type { User } from '@supabase/supabase-js'
@@ -28,6 +29,13 @@ jest.mock('@/lib/push', () => ({
   repairPushSubscription: jest.fn().mockResolvedValue('connected'),
   syncPushSubscriptionIfGranted: jest.fn().mockResolvedValue('connected'),
 }))
+jest.mock('@/lib/api-client', () => {
+  const actual = jest.requireActual('@/lib/api-client')
+  return {
+    ...actual,
+    postJsonWithAuth: jest.fn(),
+  }
+})
 jest.mock('next/navigation', () => ({ useRouter: () => ({ replace: jest.fn() }) }))
 jest.mock('next-themes', () => ({ useTheme: jest.fn() }))
 
@@ -119,6 +127,8 @@ describe('SettingsTab 메인 화면', () => {
             show_lunar: true,
             app_theme: DEFAULT_THEME,
             last_label_color: null,
+            notify_event_changes: true,
+            notify_daily_digest: true,
             created_at: '',
             updated_at: '',
           }}
@@ -272,6 +282,110 @@ describe('SettingsTab 앱 서브뷰 — 알림', () => {
     await navigateToSettingsDetail(/^알림 /)
     expect(screen.getByText('지원 안 됨')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '알림 허용하기' })).not.toBeInTheDocument()
+  })
+
+  it('권한이 granted일 때 알림 수신 토글 2개를 표시하고 변경 값을 저장한다', async () => {
+    Object.defineProperty(window, 'Notification', {
+      value: { permission: 'granted' },
+      configurable: true,
+    })
+    const update = jest.fn().mockResolvedValue(undefined)
+    await act(async () => {
+      render(
+        <SettingsTab
+          {...defaultProps}
+          preferences={{
+            user_id: 'user-1',
+            holiday_countries: ['KR'],
+            show_lunar: false,
+            app_theme: DEFAULT_THEME,
+            last_label_color: null,
+            notify_event_changes: true,
+            notify_daily_digest: true,
+            created_at: '',
+            updated_at: '',
+          }}
+          updatePreferences={update}
+        />
+      )
+    })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^알림 / })) })
+
+    expect(screen.getByRole('heading', { name: '받을 알림' })).toBeInTheDocument()
+    expect(screen.getByText('설정한 일정 개별 알람은 위 설정과 무관하게 울려요.')).toBeInTheDocument()
+
+    const eventChangesToggle = screen.getByRole('switch', { name: '일정 변경 알림' })
+    const dailyDigestToggle = screen.getByRole('switch', { name: '매일 아침 오늘 일정 요약' })
+    expect(eventChangesToggle).toBeChecked()
+    expect(dailyDigestToggle).toBeChecked()
+
+    await act(async () => { fireEvent.click(eventChangesToggle) })
+    expect(update).toHaveBeenCalledWith({ notify_event_changes: false })
+
+    await act(async () => { fireEvent.click(dailyDigestToggle) })
+    expect(update).toHaveBeenCalledWith({ notify_daily_digest: false })
+  })
+
+  it('알림 수신 설정 저장에 실패하면 경고 메시지를 표시한다', async () => {
+    Object.defineProperty(window, 'Notification', {
+      value: { permission: 'granted' },
+      configurable: true,
+    })
+    const update = jest.fn().mockRejectedValueOnce(new Error('offline'))
+    await act(async () => { render(<SettingsTab {...defaultProps} updatePreferences={update} />) })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^알림 / })) })
+
+    await act(async () => { fireEvent.click(screen.getByRole('switch', { name: '일정 변경 알림' })) })
+    expect(screen.getByRole('alert')).toHaveTextContent('설정을 저장하지 못했어요. 다시 시도해 주세요.')
+  })
+
+  it('"테스트 알림 보내기" 클릭 시 /api/push/test를 호출하고 전송 중·전송됨 상태를 표시한다', async () => {
+    Object.defineProperty(window, 'Notification', {
+      value: { permission: 'granted' },
+      configurable: true,
+    })
+    let resolveTest!: (value: { sent: number; removed: number; failed: number }) => void
+    ;(postJsonWithAuth as jest.Mock).mockReturnValueOnce(
+      new Promise((resolve) => { resolveTest = resolve })
+    )
+    await navigateToSettingsDetail(/^알림 /)
+    await screen.findByText('연결됨')
+
+    const testButton = screen.getByRole('button', { name: '테스트 알림 보내기' })
+    fireEvent.click(testButton)
+    expect(screen.getByText('전송 중…')).toBeInTheDocument()
+    expect(testButton).toBeDisabled()
+
+    await act(async () => {
+      resolveTest({ sent: 1, removed: 0, failed: 0 })
+    })
+    expect(postJsonWithAuth).toHaveBeenCalledWith('/api/push/test')
+    expect(screen.getByText('전송됨')).toBeInTheDocument()
+    expect(testButton).toBeEnabled()
+  })
+
+  it('"테스트 알림 보내기" 실패 또는 sent=0 응답 시 오류 안내를 표시한다', async () => {
+    Object.defineProperty(window, 'Notification', {
+      value: { permission: 'granted' },
+      configurable: true,
+    })
+    const error = jest.spyOn(console, 'error').mockImplementation(() => {})
+    ;(postJsonWithAuth as jest.Mock)
+      .mockRejectedValueOnce(new Error('push test failed'))
+      .mockResolvedValueOnce({ sent: 0, removed: 0, failed: 1 })
+    await navigateToSettingsDetail(/^알림 /)
+    await screen.findByText('연결됨')
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '테스트 알림 보내기' }))
+    })
+    expect(screen.getByRole('alert')).toHaveTextContent('테스트 알림을 보내지 못했어요.')
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '테스트 알림 보내기' }))
+    })
+    expect(screen.getByRole('alert')).toHaveTextContent('테스트 알림을 보내지 못했어요.')
+    error.mockRestore()
   })
 })
 
@@ -451,7 +565,8 @@ describe('SettingsTab 계정 서브뷰 — 로그아웃 확인', () => {
 describe('SettingsTab 설정 상태와 뒤로 가기', () => {
   const prefs: UserPreferences = {
     user_id: 'user-1', holiday_countries: ['KR', 'JP'], show_lunar: true,
-    app_theme: 'ocean', last_label_color: null, created_at: '', updated_at: '',
+    app_theme: 'ocean', last_label_color: null, notify_event_changes: true, notify_daily_digest: true,
+    created_at: '', updated_at: '',
   }
 
   it('공휴일 선택 후 돌아가면 같은 행에 초점을 돌려주고 선택값을 표시한다', async () => {
