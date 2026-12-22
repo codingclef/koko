@@ -73,8 +73,33 @@ export interface EventNotificationParams {
   calendarId: string | null
   actorUserId: string
   action: EventAction
+  eventId?: string
   eventTitle: string
   eventStartAt: string
+  eventIsAllDay?: boolean
+}
+
+/**
+ * REMINDER_TIME_ZONE 기준 날짜와 선택적 eventId로 캘린더 딥링크 URL을 생성한다.
+ */
+export function buildCalendarDeepLinkUrl(startAt: string, eventId?: string | null): string {
+  const date = new Date(startAt)
+  if (Number.isNaN(date.getTime())) return '/'
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: REMINDER_TIME_ZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(date)
+  const year = parts.find((part) => part.type === 'year')?.value
+  const month = parts.find((part) => part.type === 'month')?.value
+  const day = parts.find((part) => part.type === 'day')?.value
+  if (!year || !month || !day) return '/'
+  const dateYmd = `${year}-${month}-${day}`
+  if (eventId) {
+    return `/calendar?date=${dateYmd}&event=${encodeURIComponent(eventId)}`
+  }
+  return `/calendar?date=${dateYmd}`
 }
 
 /**
@@ -82,7 +107,7 @@ export interface EventNotificationParams {
  * actor 본인은 제외된다.
  */
 export async function sendEventNotification(params: EventNotificationParams): Promise<void> {
-  const { familyId, calendarId, actorUserId, action, eventTitle, eventStartAt } = params
+  const { familyId, calendarId, actorUserId, action, eventId, eventTitle, eventStartAt, eventIsAllDay } = params
 
   let targetUserIds: string[]
 
@@ -111,22 +136,62 @@ export async function sendEventNotification(params: EventNotificationParams): Pr
 
   if (!subs?.length) return
 
+  let actorName: string | undefined
+  try {
+    const { data: actorMember } = await supabaseAdmin
+      .from('family_members')
+      .select('display_name')
+      .eq('family_id', familyId)
+      .eq('user_id', actorUserId)
+      .maybeSingle()
+    const trimmed = actorMember?.display_name?.trim()
+    if (trimmed) actorName = trimmed
+  } catch {
+    // display_name 조회 실패가 알림 발송을 막지 않도록 무시한다.
+  }
+
+  let resolvedIsAllDay = eventIsAllDay
+  if (action !== 'deleted' && resolvedIsAllDay === undefined && eventId) {
+    try {
+      const { data: eventRow } = await supabaseAdmin
+        .from('events')
+        .select('is_all_day')
+        .eq('id', eventId)
+        .maybeSingle()
+      if (typeof eventRow?.is_all_day === 'boolean') {
+        resolvedIsAllDay = eventRow.is_all_day
+      }
+    } catch {
+      // is_all_day 조회 실패가 알림 발송을 막지 않도록 무시한다.
+    }
+  }
+
   const payload = JSON.stringify({
-    title: buildEventNotificationTitle(action),
-    body: buildEventNotificationBody(action, eventTitle, eventStartAt),
-    url: '/',
+    title: buildEventNotificationTitle(action, actorName),
+    body: buildEventNotificationBody(action, eventTitle, eventStartAt, resolvedIsAllDay),
+    url: buildCalendarDeepLinkUrl(eventStartAt, action === 'deleted' ? undefined : eventId),
   })
 
   await dispatchPushNotifications(subs, payload)
 }
 
-function buildEventNotificationTitle(action: EventAction): string {
+function buildEventNotificationTitle(action: EventAction, actorName?: string): string {
+  if (actorName) {
+    if (action === 'created') return `${actorName}님이 새 일정을 추가했어요`
+    if (action === 'updated') return `${actorName}님이 일정을 변경했어요`
+    return `${actorName}님이 일정을 삭제했어요`
+  }
   if (action === 'created') return '새 일정이 추가됐어요'
   if (action === 'updated') return '일정이 변경됐어요'
   return '일정이 삭제됐어요'
 }
 
-function buildEventNotificationBody(action: EventAction, title: string, startAt: string): string {
+function buildEventNotificationBody(
+  action: EventAction,
+  title: string,
+  startAt: string,
+  isAllDay?: boolean
+): string {
   if (action === 'deleted') return title
   const d = new Date(startAt)
   const dateStr = d.toLocaleDateString('ko-KR', {
@@ -134,5 +199,15 @@ function buildEventNotificationBody(action: EventAction, title: string, startAt:
     day: 'numeric',
     timeZone: REMINDER_TIME_ZONE,
   })
+  if (isAllDay === true) return `${title} · ${dateStr} 종일`
+  if (isAllDay === false) {
+    const timeStr = d.toLocaleTimeString('ko-KR', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+      timeZone: REMINDER_TIME_ZONE,
+    })
+    return `${title} · ${dateStr} ${timeStr}`
+  }
   return `${title} · ${dateStr}`
 }

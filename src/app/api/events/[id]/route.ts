@@ -90,15 +90,23 @@ function getIsoDatePart(value: string): string {
   return new Date(value).toISOString().slice(0, 10)
 }
 
-function scheduleUpdatedNotification(actorUserId: string, result: UpdateResult, always = false): void {
+function scheduleUpdatedNotification(
+  actorUserId: string,
+  eventId: string,
+  result: UpdateResult,
+  eventIsAllDay?: boolean,
+  always = false
+): void {
   if (!always && !result.is_changed) return
   scheduleEventNotification({
     familyId: result.family_id,
     calendarId: result.new_calendar_id,
     actorUserId,
     action: 'updated',
+    eventId,
     eventTitle: result.new_title,
     eventStartAt: result.new_start_at,
+    eventIsAllDay,
   })
 }
 
@@ -262,7 +270,7 @@ async function handleRegularEventConversion(
     )
   }
 
-  scheduleUpdatedNotification(actorUserId, result as UpdateResult, true)
+  scheduleUpdatedNotification(actorUserId, eventId, result as UpdateResult, body.isAllDay, true)
   return new NextResponse(null, { status: 204 })
 }
 
@@ -365,7 +373,7 @@ async function handleFollowingSeriesUpdate(
     )
   }
 
-  scheduleUpdatedNotification(actorUserId, data as UpdateResult)
+  scheduleUpdatedNotification(actorUserId, eventId, data as UpdateResult, body.isAllDay)
   return new NextResponse(null, { status: 204 })
 }
 
@@ -413,7 +421,7 @@ async function handleSeriesUpdate(
     )
   }
 
-  scheduleUpdatedNotification(actorUserId, result as UpdateResult)
+  scheduleUpdatedNotification(actorUserId, eventId, result as UpdateResult, body.isAllDay)
   return new NextResponse(null, { status: 204 })
 }
 
@@ -452,7 +460,7 @@ async function handleSingleEventUpdate(
     )
   }
 
-  scheduleUpdatedNotification(actorUserId, result as UpdateResult)
+  scheduleUpdatedNotification(actorUserId, eventId, result as UpdateResult, body.isAllDay)
   return new NextResponse(null, { status: 204 })
 }
 

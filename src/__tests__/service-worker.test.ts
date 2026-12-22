@@ -6,6 +6,7 @@ import { join } from 'path'
 
 type WorkerEvent = {
   data?: { json: () => Record<string, unknown> }
+  notification?: { close: () => void; data?: { url?: string } }
   waitUntil: (promise: Promise<unknown>) => void
 }
 
@@ -14,6 +15,8 @@ describe('push service worker', () => {
   const showNotification = jest.fn().mockResolvedValue(undefined)
   const skipWaiting = jest.fn().mockResolvedValue(undefined)
   const claim = jest.fn().mockResolvedValue(undefined)
+  const matchAll = jest.fn().mockResolvedValue([])
+  const openWindow = jest.fn().mockResolvedValue(undefined)
   const matchPrivacy = jest.fn()
 
   beforeAll(() => {
@@ -28,8 +31,8 @@ describe('push service worker', () => {
     }
     const workerClients = {
       claim,
-      matchAll: jest.fn().mockResolvedValue([]),
-      openWindow: jest.fn().mockResolvedValue(undefined),
+      matchAll,
+      openWindow,
     }
 
     new Function('self', 'clients', 'caches', source)(workerSelf, workerClients, { match: matchPrivacy })
@@ -37,6 +40,8 @@ describe('push service worker', () => {
 
   beforeEach(() => {
     jest.clearAllMocks()
+    matchAll.mockReset().mockResolvedValue([])
+    openWindow.mockReset().mockResolvedValue(undefined)
     matchPrivacy.mockReset().mockResolvedValue(undefined)
   })
 
@@ -90,5 +95,80 @@ describe('push service worker', () => {
       '오늘의 일정',
       expect.objectContaining({ tag: 'koko-daily-digest' })
     )
+  })
+
+  it('알림 클릭 시 기존 창 URL이 다르면 navigate 후 focus를 호출한다', async () => {
+    const callOrder: string[] = []
+    const client = {
+      url: 'https://koko.example.com/calendar',
+      navigate: jest.fn().mockImplementation(async () => { callOrder.push('navigate') }),
+      focus: jest.fn().mockImplementation(async () => { callOrder.push('focus') }),
+    }
+    const close = jest.fn()
+    matchAll.mockResolvedValueOnce([client])
+
+    let clickWork: Promise<unknown> = Promise.resolve()
+    listeners.notificationclick({
+      notification: { close, data: { url: '/calendar?date=2026-04-17&event=evt-1' } },
+      waitUntil: (promise) => { clickWork = promise },
+    })
+    await clickWork
+
+    expect(close).toHaveBeenCalledTimes(1)
+    expect(client.navigate).toHaveBeenCalledWith('https://koko.example.com/calendar?date=2026-04-17&event=evt-1')
+    expect(client.focus).toHaveBeenCalledTimes(1)
+    expect(callOrder).toEqual(['navigate', 'focus'])
+    expect(openWindow).not.toHaveBeenCalled()
+  })
+
+  it('알림 클릭 시 기존 창 URL이 이미 같으면 navigate 없이 focus만 호출한다', async () => {
+    const client = {
+      url: 'https://koko.example.com/calendar?date=2026-04-17&event=evt-1',
+      navigate: jest.fn().mockResolvedValue(undefined),
+      focus: jest.fn().mockResolvedValue(undefined),
+    }
+    matchAll.mockResolvedValueOnce([client])
+
+    let clickWork: Promise<unknown> = Promise.resolve()
+    listeners.notificationclick({
+      notification: { close: jest.fn(), data: { url: '/calendar?date=2026-04-17&event=evt-1' } },
+      waitUntil: (promise) => { clickWork = promise },
+    })
+    await clickWork
+
+    expect(client.navigate).not.toHaveBeenCalled()
+    expect(client.focus).toHaveBeenCalledTimes(1)
+  })
+
+  it('알림 클릭 시 navigate가 실패해도 기존 창 focus를 호출한다', async () => {
+    const client = {
+      url: 'https://koko.example.com/calendar',
+      navigate: jest.fn().mockRejectedValue(new Error('navigate unsupported')),
+      focus: jest.fn().mockResolvedValue(undefined),
+    }
+    matchAll.mockResolvedValueOnce([client])
+
+    let clickWork: Promise<unknown> = Promise.resolve()
+    listeners.notificationclick({
+      notification: { close: jest.fn(), data: { url: '/calendar?date=2026-04-17' } },
+      waitUntil: (promise) => { clickWork = promise },
+    })
+    await clickWork
+
+    expect(client.navigate).toHaveBeenCalledWith('https://koko.example.com/calendar?date=2026-04-17')
+    expect(client.focus).toHaveBeenCalledTimes(1)
+  })
+
+  it('알림 클릭 시 열린 창이 없으면 targetUrl로 새 창을 연다', async () => {
+    matchAll.mockResolvedValueOnce([])
+
+    let clickWork: Promise<unknown> = Promise.resolve()
+    listeners.notificationclick({
+      notification: { close: jest.fn(), data: { url: '/calendar?date=2026-04-17&event=evt-1' } },
+      waitUntil: (promise) => { clickWork = promise },
+    })
+    await clickWork
+
+    expect(openWindow).toHaveBeenCalledWith('https://koko.example.com/calendar?date=2026-04-17&event=evt-1')
   })
 })
