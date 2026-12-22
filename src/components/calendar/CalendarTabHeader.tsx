@@ -20,6 +20,8 @@ interface Props {
   eventsError: unknown
   onPrevMonth: () => void
   onNextMonth: () => void
+  showTodayButton?: boolean
+  onGoToToday?: () => void
   onToggleYearMonthPicker: () => void
   onAddEvent: () => void
   onToggleCalendar: (id: string) => void
@@ -44,6 +46,8 @@ export function CalendarTabHeader({
   eventsError,
   onPrevMonth,
   onNextMonth,
+  showTodayButton = false,
+  onGoToToday,
   onToggleYearMonthPicker,
   onAddEvent,
   onToggleCalendar,
@@ -81,16 +85,28 @@ export function CalendarTabHeader({
             <ChevronRight size={20} />
           </button>
         </div>
-        <button
-          type="button"
-          aria-label="일정 추가"
-          onClick={onAddEvent}
-          disabled={!calendarContextReady}
-          className="flex min-h-11 shrink-0 items-center justify-center gap-1 rounded-full bg-accent-700 px-3 text-xs font-semibold text-white hover:brightness-90 disabled:opacity-50 dark:bg-accent-300 dark:text-stone-950 dark:hover:brightness-110"
-        >
-          <Plus size={16} />
-          일정
-        </button>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {showTodayButton && onGoToToday && (
+            <button
+              type="button"
+              aria-label="오늘로 이동"
+              onClick={onGoToToday}
+              className="flex min-h-11 shrink-0 items-center justify-center rounded-full border border-accent-300 bg-accent-50 px-3 text-xs font-semibold text-accent-700 hover:bg-accent-100 dark:border-accent-700 dark:bg-accent-950/60 dark:text-accent-300 dark:hover:bg-accent-900/60"
+            >
+              오늘
+            </button>
+          )}
+          <button
+            type="button"
+            aria-label="일정 추가"
+            onClick={onAddEvent}
+            disabled={!calendarContextReady}
+            className="flex min-h-11 shrink-0 items-center justify-center gap-1 rounded-full bg-accent-700 px-3 text-xs font-semibold text-white hover:brightness-90 disabled:opacity-50 dark:bg-accent-300 dark:text-stone-950 dark:hover:brightness-110"
+          >
+            <Plus size={16} />
+            일정
+          </button>
+        </div>
       </div>
 
       <div className="flex items-center gap-2">
