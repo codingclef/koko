@@ -2,7 +2,7 @@
 
 import dynamic from 'next/dynamic'
 import type { User } from '@supabase/supabase-js'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { CalendarTab, type CalendarSearchJumpRequest } from '@/components/tabs/CalendarTab'
 import { BottomNav } from '@/components/BottomNav'
@@ -15,6 +15,7 @@ import { useFamily } from '@/hooks/useFamily'
 import { FamilyMembersProvider } from '@/hooks/useFamilyMembers'
 import { useCalendars } from '@/hooks/useCalendars'
 import { useUserPreferences } from '@/hooks/useUserPreferences'
+import { useVerticalScrollability } from '@/hooks/useVerticalScrollability'
 import { type Tab, TABS } from '@/types/tabs'
 import { AppSplash } from '@/components/AppSplash'
 import { scheduleIdleWork } from '@/lib/idle-work'
@@ -91,6 +92,12 @@ function ScopedTabsShell({ user, authGeneration: sessionGeneration, isAuthGenera
   const [mountedTabs, setMountedTabs] = useState<Set<Tab>>(() => new Set(['calendar', activeTab]))
   const [showSearch, setShowSearch] = useState(false)
   const [searchJumpRequest, setSearchJumpRequest] = useState<CalendarSearchJumpRequest | null>(null)
+  const remindersScrollRef = useRef<HTMLDivElement>(null)
+  const settingsScrollRef = useRef<HTMLDivElement>(null)
+  const shellReady = !isInitializing && !startupError && !needsFamilyOnboarding
+
+  useVerticalScrollability(remindersScrollRef, shellReady && activeTab === 'reminders' && mountedTabs.has('reminders'))
+  useVerticalScrollability(settingsScrollRef, shellReady && activeTab === 'settings' && mountedTabs.has('settings'))
 
   useEffect(() => {
     if (needsFamilyOnboarding) router.replace('/onboarding')
@@ -270,7 +277,7 @@ function ScopedTabsShell({ user, authGeneration: sessionGeneration, isAuthGenera
             />
           </div>
           {mountedTabs.has('reminders') && (
-            <div data-testid="reminders-scroll-region" className={`absolute inset-x-0 top-[var(--ios-header-gap)] bottom-0 overflow-y-auto${activeTab !== 'reminders' ? ' hidden' : ''}`}>
+            <div ref={remindersScrollRef} data-testid="reminders-scroll-region" className={`absolute inset-x-0 top-[var(--ios-header-gap)] bottom-0 overflow-y-auto overscroll-y-none${activeTab !== 'reminders' ? ' hidden' : ''}`}>
               <ReminderTab
                 key={familyId ?? 'no-family'}
                 isActive={activeTab === 'reminders'}
@@ -282,7 +289,7 @@ function ScopedTabsShell({ user, authGeneration: sessionGeneration, isAuthGenera
             </div>
           )}
           {mountedTabs.has('settings') && (
-            <div data-testid="settings-scroll-region" className={`absolute inset-x-0 top-[var(--ios-header-gap)] bottom-0 overflow-y-auto${activeTab !== 'settings' ? ' hidden' : ''}`}>
+            <div ref={settingsScrollRef} data-testid="settings-scroll-region" className={`absolute inset-x-0 top-[var(--ios-header-gap)] bottom-0 overflow-y-auto overscroll-y-none${activeTab !== 'settings' ? ' hidden' : ''}`}>
               <SettingsTab
                 key={familyId}
                 onFamilyJoined={(nextFamilyId) => {

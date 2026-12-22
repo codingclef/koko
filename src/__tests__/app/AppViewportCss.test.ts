@@ -56,4 +56,18 @@ describe('app viewport height CSS', () => {
 
     expect(standaloneRules).not.toBeNull()
   })
+
+  it('루트 오버스크롤을 차단하고 탭 셸에서는 문서 스크롤을 잠근다', () => {
+    expect(css).toMatch(/html,\s*body\s*\{\s*overscroll-behavior:\s*none;\s*\}/)
+    expect(css).toMatch(
+      /html:has\(\[data-testid="tabs-shell"\]\),\s*html:has\(\[data-testid="tabs-shell"\]\)\s+body\s*\{\s*overflow:\s*hidden;\s*overscroll-behavior:\s*none;\s*\}/
+    )
+
+    const tabsShell = fs.readFileSync(path.join(process.cwd(), 'src/components/TabsShell.tsx'), 'utf8')
+    const calendarGrid = fs.readFileSync(path.join(process.cwd(), 'src/components/calendar/CalendarGrid.tsx'), 'utf8')
+    expect(tabsShell).toContain('data-testid="reminders-scroll-region"')
+    expect(tabsShell).toContain('data-testid="settings-scroll-region"')
+    expect(tabsShell.match(/overscroll-y-none/g)).toHaveLength(2)
+    expect(calendarGrid).toContain('overscroll-y-none')
+  })
 })

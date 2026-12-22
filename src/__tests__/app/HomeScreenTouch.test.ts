@@ -65,4 +65,12 @@ describe('installed touch zoom', () => {
     expect(layout).not.toMatch(/userScalable|maximumScale|minimumScale/)
     expect(boot).not.toMatch(/preventDefault|touchstart|touchend|gesturestart/)
   })
+
+  it('blocks vertical bounce on non-overflowing tab regions without blocking fixed overlays', () => {
+    expect(css).toMatch(/html\[data-home-screen-touch\] \[data-testid="tabs-shell"\] > nav \{\s*touch-action: none;\s*\}/)
+    expect(css).toMatch(/html\[data-home-screen-touch\] \.calendar-touch-navigation:has\(\[data-testid="calendar-grid"\]\[data-scrollable-y="false"\]\) \{\s*touch-action: pan-x;\s*\}/)
+    expect(css).toMatch(/html\[data-home-screen-touch\] \.calendar-touch-navigation \[data-testid="calendar-grid"\]\[data-scrollable-y="false"\] \{\s*touch-action: none;\s*\}/)
+    expect(css).toMatch(/html\[data-home-screen-touch\] \[data-testid="reminders-scroll-region"\]\[data-scrollable-y="false"\]:not\(:has\(\.fixed\.inset-0\)\),\s*html\[data-home-screen-touch\] \[data-testid="settings-scroll-region"\]\[data-scrollable-y="false"\]:not\(:has\(\.fixed\.inset-0\)\) \{\s*touch-action: pan-x;\s*\}/)
+    expect(css).toMatch(/html\[data-home-screen-touch\] \.calendar-touch-navigation:has\(\[data-testid="calendar-grid"\]\[data-scrollable-y="false"\]\) \.overflow-x-auto,\s*html\[data-home-screen-touch\] \[data-testid="reminders-scroll-region"\]\[data-scrollable-y="false"\]:not\(:has\(\.fixed\.inset-0\)\) \.overflow-x-auto,\s*html\[data-home-screen-touch\] \[data-testid="settings-scroll-region"\]\[data-scrollable-y="false"\]:not\(:has\(\.fixed\.inset-0\)\) \.overflow-x-auto \{\s*touch-action: pan-x;\s*\}/)
+  })
 })

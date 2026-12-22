@@ -16,6 +16,7 @@ import {
   type DragStartEvent,
 } from '@dnd-kit/core'
 import KoreanLunarCalendar from 'korean-lunar-calendar'
+import { useVerticalScrollability } from '@/hooks/useVerticalScrollability'
 import type { Calendar, CalendarEvent } from '@/lib/calendar'
 import {
   addCalendarDays,
@@ -295,6 +296,8 @@ export function CalendarGrid({
     ? Math.max(0, (gridMetrics.height - gridMetrics.weekdayHeaderHeight) / rows.length)
     : null
 
+  useVerticalScrollability(gridRef, true, [gridMetrics, rows.length, visibleEvents.length, holidays.length, showLunar])
+
   useEffect(() => {
     const measure = () => {
       const height = gridRef.current?.getBoundingClientRect().height ?? 0
@@ -429,7 +432,7 @@ export function CalendarGrid({
       <div
         ref={gridRef}
         data-testid="calendar-grid"
-        className={`w-full grid overflow-y-auto overscroll-y-contain ${className ?? ''}`}
+        className={`w-full grid overflow-y-auto overscroll-y-none ${className ?? ''}`}
         style={{ gridTemplateRows: `auto repeat(${rows.length}, minmax(auto, 1fr))`, height: '100%' }}
       >
       {/* 요일 헤더 — auto 트랙 */}
