@@ -9,6 +9,12 @@ export interface ReleaseNote {
  */
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
   {
+    version: '0.13.1',
+    items: [
+      '일정 상세의 작성자 아이콘에 설정된 프로필 사진이 함께 표시되도록 개선했어요.',
+    ],
+  },
+  {
     version: '0.13.0',
     items: [
       '설정 화면에서 버전별 업데이트 내역을 바로 확인할 수 있어요.',

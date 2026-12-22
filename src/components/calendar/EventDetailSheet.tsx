@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { Bell, Copy, Pencil, Trash2, X, Calendar as CalendarIcon, Clock, RefreshCw } from 'lucide-react'
+import { Photo } from '@/components/photos/Photo'
 import { useAsyncData } from '@/hooks/useAsyncData'
 import { useModalFocus } from '@/hooks/useModalFocus'
 import { getRecurrenceRule, getReminders, type Calendar, type CalendarEvent, type EventReminder } from '@/lib/calendar'
@@ -59,6 +60,7 @@ export function EventDetailSheet({ event, calendars, creatorName, onClose, onEdi
 
   const cal = event.calendar_id ? calendars.find((c) => c.id === event.calendar_id) : null
   const trimmedCreatorName = creatorName?.trim() || null
+  const creatorInitial = trimmedCreatorName ? Array.from(trimmedCreatorName)[0]?.toUpperCase() : null
 
   useEffect(() => {
     if (!event.series_id) {
@@ -152,9 +154,15 @@ export function EventDetailSheet({ event, calendars, creatorName, onClose, onEdi
             <div className="flex items-center gap-3">
               <span
                 aria-hidden="true"
-                className="grid size-5 shrink-0 place-items-center rounded-full bg-stone-200 text-[11px] font-bold text-stone-700 dark:bg-stone-700 dark:text-stone-200"
+                className="grid size-5 shrink-0 place-items-center overflow-hidden rounded-full bg-stone-200 text-[11px] font-bold text-stone-700 dark:bg-stone-700 dark:text-stone-200"
               >
-                {Array.from(trimmedCreatorName)[0]?.toUpperCase()}
+                {event.created_by ? (
+                  <Photo tab="calendar" kind="profile" id={event.created_by}>
+                    {creatorInitial}
+                  </Photo>
+                ) : (
+                  creatorInitial
+                )}
               </span>
               <span className="text-sm text-stone-600 dark:text-stone-300">
                 작성자 · {trimmedCreatorName}
