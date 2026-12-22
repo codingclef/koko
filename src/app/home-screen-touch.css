@@ -23,3 +23,28 @@ html[data-home-screen-touch] .calendar-touch-navigation .overflow-y-auto {
 html[data-home-screen-touch] .pwa-focus-min {
   font-size: max(16px, 1rem);
 }
+
+/* Prevent iOS/Android installed-app root bounce when a tab region has no
+ * vertical overflow, while preserving horizontal chip strips and fixed overlays. */
+html[data-home-screen-touch] [data-testid="tabs-shell"] > nav {
+  touch-action: none;
+}
+
+html[data-home-screen-touch] .calendar-touch-navigation:has([data-testid="calendar-grid"][data-scrollable-y="false"]) {
+  touch-action: pan-x;
+}
+
+html[data-home-screen-touch] .calendar-touch-navigation [data-testid="calendar-grid"][data-scrollable-y="false"] {
+  touch-action: none;
+}
+
+html[data-home-screen-touch] [data-testid="reminders-scroll-region"][data-scrollable-y="false"]:not(:has(.fixed.inset-0)),
+html[data-home-screen-touch] [data-testid="settings-scroll-region"][data-scrollable-y="false"]:not(:has(.fixed.inset-0)) {
+  touch-action: pan-x;
+}
+
+html[data-home-screen-touch] .calendar-touch-navigation:has([data-testid="calendar-grid"][data-scrollable-y="false"]) .overflow-x-auto,
+html[data-home-screen-touch] [data-testid="reminders-scroll-region"][data-scrollable-y="false"]:not(:has(.fixed.inset-0)) .overflow-x-auto,
+html[data-home-screen-touch] [data-testid="settings-scroll-region"][data-scrollable-y="false"]:not(:has(.fixed.inset-0)) .overflow-x-auto {
+  touch-action: pan-x;
+}

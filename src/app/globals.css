@@ -187,6 +187,17 @@
   --color-accent-950: var(--accent-950);
 }
 
+html,
+body {
+  overscroll-behavior: none;
+}
+
+html:has([data-testid="tabs-shell"]),
+html:has([data-testid="tabs-shell"]) body {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
 body {
   background: var(--background);
   color: var(--foreground);

@@ -9,6 +9,12 @@ export interface ReleaseNote {
  */
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
   {
+    version: '0.14.1',
+    items: [
+      '캘린더·리마인더·설정 탭에서 스크롤이 없을 때 위아래로 드래그하면 화면이 흔들리던 오버스크롤 현상을 고쳤어요.',
+    ],
+  },
+  {
     version: '0.14.0',
     items: [
       '캘린더와 리마인더 상단에 통합 검색을 추가했어요. 일정 제목·메모와 리마인더 목록·항목을 한 번에 찾아 해당 화면으로 바로 이동할 수 있어요.',
