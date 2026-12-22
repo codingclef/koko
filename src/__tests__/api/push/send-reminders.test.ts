@@ -152,6 +152,7 @@ describe('POST /api/cron/send-reminders', () => {
 
     const payload = JSON.parse(mockSendNotification.mock.calls[0][1] as string)
     expect(payload.body).toBe('4월 23일 08:00 일정이 있습니다')
+    expect(payload.url).toBe('/calendar?date=2026-04-23')
   })
 
   it('종일 일정 리마인더 본문에는 시간을 표시하지 않는다', async () => {
@@ -186,6 +187,7 @@ describe('POST /api/cron/send-reminders', () => {
 
     const payload = JSON.parse(mockSendNotification.mock.calls[0][1] as string)
     expect(payload.body).toBe('4월 24일 종일 일정이 있습니다')
+    expect(payload.url).toBe('/calendar?date=2026-04-24')
   })
 
   it('만료된 구독(410)은 삭제된다', async () => {
@@ -324,5 +326,39 @@ describe('POST /api/cron/send-reminders', () => {
       p_reminder_ids: ['r1', 'r2'],
       p_claim_tokens: ['shared-claim'],
     })
+  })
+
+  it('claim 결과에 event_id가 있으면 딥링크 URL에 event 파라미터를 포함한다', async () => {
+    mockClaimResult = {
+      data: [{
+        reminder_id: 'r1',
+        event_id: 'evt-42',
+        event_title: '회의',
+        event_start: '2026-04-22T23:00:00Z',
+        is_all_day: false,
+        family_id: 'f1',
+      }],
+      error: null,
+    }
+    mockFrom.mockImplementationOnce(() => ({
+      select: jest.fn().mockReturnThis(),
+      in: jest.fn().mockResolvedValue({ data: [{ user_id: 'u1', family_id: 'f1' }] }),
+    }))
+    mockFrom.mockImplementationOnce(() => ({
+      select: jest.fn().mockReturnThis(),
+      in: jest.fn().mockResolvedValue({
+        data: [{ id: 'sub1', endpoint: 'https://ep', p256dh: 'k', auth: 'a', user_id: 'u1' }],
+      }),
+    }))
+    mockFrom.mockImplementationOnce(() => ({
+      update: jest.fn().mockReturnThis(),
+      in: jest.fn().mockResolvedValue({ error: null }),
+    }))
+    mockSendNotification.mockResolvedValue({ statusCode: 201 })
+
+    await POST(makeRequest())
+
+    const payload = JSON.parse(mockSendNotification.mock.calls[0][1] as string)
+    expect(payload.url).toBe('/calendar?date=2026-04-23&event=evt-42')
   })
 })

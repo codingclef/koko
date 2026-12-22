@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase-admin'
-import { dispatchPushNotifications } from '@/lib/push-utils'
+import { buildCalendarDeepLinkUrl, dispatchPushNotifications } from '@/lib/push-utils'
 import { REMINDER_TIME_ZONE } from '@/lib/reminders'
 import { isAuthorizedCronRequest } from '@/lib/cron-auth'
 
@@ -21,6 +21,13 @@ function formatReminderBody(eventStart: string, isAllDay: boolean): string {
     timeZone: REMINDER_TIME_ZONE,
   })
   return `${dateStr} ${timeStr} 일정이 있습니다`
+}
+
+function getReminderEventId(reminder: object): string | undefined {
+  if ('event_id' in reminder && typeof reminder.event_id === 'string' && reminder.event_id) {
+    return reminder.event_id
+  }
+  return undefined
 }
 
 export async function POST(req: NextRequest) {
@@ -97,7 +104,7 @@ export async function POST(req: NextRequest) {
       const payload = JSON.stringify({
         title: reminder.event_title,
         body: formatReminderBody(reminder.event_start, reminder.is_all_day),
-        url: '/',
+        url: buildCalendarDeepLinkUrl(reminder.event_start, getReminderEventId(reminder)),
       })
 
       const { sent, removed, failed } = await dispatchPushNotifications(recipientSubs, payload)
