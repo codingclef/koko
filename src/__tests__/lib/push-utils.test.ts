@@ -1,7 +1,7 @@
 /**
  * @jest-environment node
  */
-import { dispatchPushNotifications } from '@/lib/push-utils'
+import { dispatchPushNotifications, sendEventNotification } from '@/lib/push-utils'
 
 const mockRpc = jest.fn()
 const mockFrom = jest.fn()
@@ -65,4 +65,74 @@ it('공급자 오류에는 건수만 기록하고 만료 구독 정리 동작은
   } finally {
     log.mockRestore()
   }
+})
+
+describe('sendEventNotification', () => {
+  it('UTC 자정 직전(KST 자정) 일정 날짜를 REMINDER_TIME_ZONE 기준으로 포맷한다', async () => {
+    const memberSelect = {
+      eq: jest.fn().mockReturnThis(),
+      neq: jest.fn().mockResolvedValue({ data: [{ user_id: 'member-2' }], error: null }),
+    }
+    const subSelect = {
+      in: jest.fn().mockResolvedValue({
+        data: [{ id: 'sub-1', endpoint: 'https://push.example/1', p256dh: 'key', auth: 'auth' }],
+        error: null,
+      }),
+    }
+    const subUpdate = { in: jest.fn().mockResolvedValue({ error: null }) }
+
+    mockFrom
+      .mockReturnValueOnce({ select: jest.fn().mockReturnValue(memberSelect) })
+      .mockReturnValueOnce({ select: jest.fn().mockReturnValue(subSelect) })
+      .mockReturnValueOnce({ update: jest.fn().mockReturnValue(subUpdate) })
+    mockRpc.mockResolvedValue({ data: ['sub-1'], error: null })
+
+    await sendEventNotification({
+      familyId: 'fam-1',
+      calendarId: null,
+      actorUserId: 'member-1',
+      action: 'created',
+      eventTitle: '아침 진료',
+      // 2026-04-16T15:00:00Z === 2026-04-17 00:00:00 KST/JST
+      eventStartAt: '2026-04-16T15:00:00.000Z',
+    })
+
+    expect(mockSend).toHaveBeenCalledTimes(1)
+    const payload = JSON.parse(mockSend.mock.calls[0][1] as string) as { title: string; body: string }
+    expect(payload.title).toBe('새 일정이 추가됐어요')
+    expect(payload.body).toBe('아침 진료 · 4월 17일')
+  })
+
+  it('삭제 알림은 날짜 없이 제목만 본문에 포함한다', async () => {
+    const memberSelect = {
+      eq: jest.fn().mockReturnThis(),
+      neq: jest.fn().mockResolvedValue({ data: [{ user_id: 'member-2' }], error: null }),
+    }
+    const subSelect = {
+      in: jest.fn().mockResolvedValue({
+        data: [{ id: 'sub-1', endpoint: 'https://push.example/1', p256dh: 'key', auth: 'auth' }],
+        error: null,
+      }),
+    }
+    const subUpdate = { in: jest.fn().mockResolvedValue({ error: null }) }
+
+    mockFrom
+      .mockReturnValueOnce({ select: jest.fn().mockReturnValue(memberSelect) })
+      .mockReturnValueOnce({ select: jest.fn().mockReturnValue(subSelect) })
+      .mockReturnValueOnce({ update: jest.fn().mockReturnValue(subUpdate) })
+    mockRpc.mockResolvedValue({ data: ['sub-1'], error: null })
+
+    await sendEventNotification({
+      familyId: 'fam-1',
+      calendarId: 'cal-1',
+      actorUserId: 'member-1',
+      action: 'deleted',
+      eventTitle: '취소된 약속',
+      eventStartAt: '2026-04-16T15:00:00.000Z',
+    })
+
+    const payload = JSON.parse(mockSend.mock.calls[0][1] as string) as { title: string; body: string }
+    expect(payload.title).toBe('일정이 삭제됐어요')
+    expect(payload.body).toBe('취소된 약속')
+  })
 })
