@@ -1,7 +1,7 @@
 'use client'
 
 import {
-  UsersRound, Bell, ChevronRight, CalendarDays, Palette, MoonStar,
+  UsersRound, Bell, ChevronRight, CalendarDays, Palette, MoonStar, Sparkles,
 } from 'lucide-react'
 import type { User } from '@supabase/supabase-js'
 import packageInfo from '../../../package.json'
@@ -29,6 +29,7 @@ interface Props {
   accentTheme: { label: string; color: string }
   onNavigate: (next: SettingsView) => void
   onToggleLunar: () => void
+  onOpenReleaseNotes?: () => void
 }
 
 export function SettingsMainView({
@@ -45,6 +46,7 @@ export function SettingsMainView({
   accentTheme,
   onNavigate,
   onToggleLunar,
+  onOpenReleaseNotes,
 }: Props) {
   return (
     <>
@@ -83,6 +85,16 @@ export function SettingsMainView({
         <div className={styles.card}>
           <LinkRow target="notification" label="알림" value={permissionLabel} icon={<Tile icon={Bell} color="#a96828" />} onClick={() => onNavigate('notification')} />
           <LinkRow target="appearance" label="화면 및 테마" value={`${modeLabel} · ${accentTheme.label}`} dot={accentTheme.color} icon={<Tile icon={Palette} color="var(--accent-700)" />} onClick={() => onNavigate('appearance')} />
+          {onOpenReleaseNotes && (
+            <button type="button" className={styles.row} onClick={onOpenReleaseNotes}>
+              <Tile icon={Sparkles} color="#475569" />
+              <span className={styles.label}>업데이트 내역</span>
+              <span className={`${styles.summary} ${styles.value}`}>
+                <span className="truncate">v{packageInfo.version}</span>
+              </span>
+              <ChevronRight size={17} strokeWidth={2.35} className={styles.chevron} aria-hidden="true" />
+            </button>
+          )}
         </div>
       </section>
       <p className={`${styles.value} mt-6 text-center text-xs`}>Koko {packageInfo.version}</p>
