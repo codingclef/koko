@@ -111,7 +111,7 @@ function digestJson(body: Record<string, unknown>, status = 200) {
 }
 
 function createSkippedReasons(alreadySent = 0) {
-  return { alreadySent, noSubscriptions: 0, noEvents: 0, claimConflict: 0, claimError: 0, pushNoDelivery: 0, pushError: 0 }
+  return { alreadySent, disabled: 0, noSubscriptions: 0, noEvents: 0, claimConflict: 0, claimError: 0, pushNoDelivery: 0, pushError: 0 }
 }
 
 function digestResult(sentUsers: number, skippedReasons: ReturnType<typeof createSkippedReasons>) {
@@ -160,7 +160,7 @@ async function runDailyDigest() {
   const skippedReasons = createSkippedReasons(allUserIds.length - pendingUserIds.length)
   if (pendingUserIds.length === 0) return digestResult(0, skippedReasons)
 
-  const [memberRows, calMemberRows, allSubsRows] = await Promise.all([
+  const [memberRows, calMemberRows, allSubsRows, prefRows] = await Promise.all([
     readScopedPages<{ user_id: string; family_id: string }>(budget, pendingUserIds, (ids, after, limit) => {
       const query = supabaseAdmin.from('family_members').select('user_id, family_id').in('user_id', ids)
       if (after) query.gt('user_id', after[0])
@@ -177,7 +177,16 @@ async function runDailyDigest() {
       if (after) query.gt('id', after[0])
       return query.order('id').limit(limit)
     }, (row) => [row.id], (row) => row.user_id),
+    readScopedPages<{ user_id: string; notify_daily_digest: boolean }>(budget, pendingUserIds, (ids, after, limit) => {
+      const query = supabaseAdmin.from('user_preferences').select('user_id, notify_daily_digest').in('user_id', ids)
+      if (after) query.gt('user_id', after[0])
+      return query.order('user_id').limit(limit)
+    }, (row) => [row.user_id], (row) => row.user_id),
   ])
+
+  const disabledDigestUsers = new Set(
+    prefRows.filter((row) => row.notify_daily_digest === false).map((row) => row.user_id)
+  )
 
   const userFamilyMap = new Map<string, string>()
   for (const row of memberRows) {
@@ -235,6 +244,7 @@ async function runDailyDigest() {
 
   const send = createDigestSender()
   const outcomes = await mapDigestRecipients(pendingUserIds, async (userId): Promise<PendingOutcome> => {
+    if (disabledDigestUsers.has(userId)) return 'disabled'
     const familyId = userFamilyMap.get(userId)
     const myCalendarIds = userCalendarMap.get(userId)
     const userSubs = subsByUser.get(userId)

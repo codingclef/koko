@@ -23,6 +23,7 @@ function fixture(userCount: number, deviceCount: number) {
   const date = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10)
   const tables: Record<string, Row[]> = { push_subscriptions: devices, daily_digest_log: [],
     family_members: users.map(user_id => ({ user_id, family_id: 'family' })), calendar_members: [],
+    user_preferences: [],
     events: [{ id: 'event', family_id: 'family', calendar_id: null, is_cancelled: false, is_all_day: false,
       title: 'Fixture', start_at: date + 'T10:00:00+09:00', end_at: null }],
   }

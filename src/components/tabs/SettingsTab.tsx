@@ -149,6 +149,8 @@ export function SettingsTab({ onFamilyJoined, preferences, updatePreferences, us
   const holidays = preferences?.holiday_countries ?? []
   const holidaySummary = SUPPORTED_HOLIDAY_COUNTRIES.filter(({ code }) => holidays.includes(code)).map(({ label }) => label).join(' · ')
   const showLunar = preferences?.show_lunar ?? false
+  const notifyEventChanges = preferences?.notify_event_changes ?? true
+  const notifyDailyDigest = preferences?.notify_daily_digest ?? true
   const accentTheme = APP_THEMES.find(({ key }) => key === (preferences?.app_theme ?? DEFAULT_THEME)) ?? APP_THEMES[0]
   const mode = DISPLAY_THEMES.find(({ key }) => key === theme) ?? DISPLAY_THEMES[0]
   const permissionLabel = {
@@ -250,6 +252,11 @@ export function SettingsTab({ onFamilyJoined, preferences, updatePreferences, us
               notifPermission={notifPermission}
               permissionLabel={permissionLabel}
               onPermissionChange={setNotifPermission}
+              notifyEventChanges={notifyEventChanges}
+              notifyDailyDigest={notifyDailyDigest}
+              savingPreferences={savingPreferences}
+              preferencesError={preferencesError}
+              onSaveNotificationPreferences={(updates) => void savePreferences(updates)}
             />
           )}
 

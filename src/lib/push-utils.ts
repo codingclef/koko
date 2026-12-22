@@ -129,6 +129,21 @@ export async function sendEventNotification(params: EventNotificationParams): Pr
 
   if (targetUserIds.length === 0) return
 
+  try {
+    const { data: disabledPrefs } = await supabaseAdmin
+      .from('user_preferences')
+      .select('user_id')
+      .in('user_id', targetUserIds)
+      .eq('notify_event_changes', false)
+    if (disabledPrefs?.length) {
+      const disabledSet = new Set(disabledPrefs.map((p) => p.user_id))
+      targetUserIds = targetUserIds.filter((id) => !disabledSet.has(id))
+      if (targetUserIds.length === 0) return
+    }
+  } catch {
+    // 알림 설정 조회 실패 시 기본값(수신 허용)으로 계속 진행한다.
+  }
+
   const { data: subs } = await supabaseAdmin
     .from('push_subscriptions')
     .select('id, endpoint, p256dh, auth')
