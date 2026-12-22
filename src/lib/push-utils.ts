@@ -1,6 +1,7 @@
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import webpush from '@/lib/webpush'
 import { digestChunks } from '@/lib/daily-digest-pagination'
+import { REMINDER_TIME_ZONE } from '@/lib/reminders'
 import type { EventAction } from '@/types/push'
 
 type PushSub = { id: string; endpoint: string; p256dh: string; auth: string }
@@ -128,6 +129,10 @@ function buildEventNotificationTitle(action: EventAction): string {
 function buildEventNotificationBody(action: EventAction, title: string, startAt: string): string {
   if (action === 'deleted') return title
   const d = new Date(startAt)
-  const dateStr = d.toLocaleDateString('ko-KR', { month: 'long', day: 'numeric' })
+  const dateStr = d.toLocaleDateString('ko-KR', {
+    month: 'long',
+    day: 'numeric',
+    timeZone: REMINDER_TIME_ZONE,
+  })
   return `${title} · ${dateStr}`
 }
