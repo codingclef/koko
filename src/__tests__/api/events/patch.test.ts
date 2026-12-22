@@ -109,14 +109,14 @@ describe('PATCH /api/events/[id]', () => {
   })
 
   it('update_event_authorized RPC를 호출한다', async () => {
-    await PATCH(makeRequest({ reminderMinutes: [30] }), makeParams())
+    await PATCH(makeRequest({ reminderOffsets: [30] }), makeParams())
     expect(mockRpc).toHaveBeenCalledWith(
       'update_event_authorized',
-      expect.objectContaining({ p_reminder_minutes: [30] })
+      expect.objectContaining({ p_reminder_minutes: [30], p_use_reminder_offsets: true })
     )
   })
 
-  it('reminderMinutes 미제공 시 p_reminder_minutes를 null로 전달한다', async () => {
+  it('reminderOffsets 미제공 시 p_reminder_minutes를 null로 전달한다', async () => {
     await PATCH(makeRequest({ title: '새 제목' }), makeParams())
     expect(mockRpc).toHaveBeenCalledWith(
       'update_event_authorized',
