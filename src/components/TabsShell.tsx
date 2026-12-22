@@ -4,9 +4,12 @@ import dynamic from 'next/dynamic'
 import type { User } from '@supabase/supabase-js'
 import { useEffect, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { CalendarTab } from '@/components/tabs/CalendarTab'
+import { CalendarTab, type CalendarSearchJumpRequest } from '@/components/tabs/CalendarTab'
 import { BottomNav } from '@/components/BottomNav'
+import { GlobalSearchSheet } from '@/components/GlobalSearchSheet'
 import { PhotoScope } from '@/components/photos/PhotoScope'
+import type { EventSearchResult } from '@/lib/search'
+import { REMINDER_TIME_ZONE } from '@/lib/reminders'
 import { useAuth } from '@/hooks/useAuth'
 import { useFamily } from '@/hooks/useFamily'
 import { FamilyMembersProvider } from '@/hooks/useFamilyMembers'
@@ -86,6 +89,8 @@ function ScopedTabsShell({ user, authGeneration: sessionGeneration, isAuthGenera
   const tabParam = searchParams.get('tab')
   const activeTab: Tab = tabParam && TABS.includes(tabParam as Tab) ? (tabParam as Tab) : 'calendar'
   const [mountedTabs, setMountedTabs] = useState<Set<Tab>>(() => new Set(['calendar', activeTab]))
+  const [showSearch, setShowSearch] = useState(false)
+  const [searchJumpRequest, setSearchJumpRequest] = useState<CalendarSearchJumpRequest | null>(null)
 
   useEffect(() => {
     if (needsFamilyOnboarding) router.replace('/onboarding')
@@ -201,6 +206,40 @@ function ScopedTabsShell({ user, authGeneration: sessionGeneration, isAuthGenera
     window.history.replaceState(null, '', href)
   }
 
+  const handleSelectSearchEvent = (event: EventSearchResult) => {
+    const parsed = new Date(event.start_at)
+    if (!Number.isNaN(parsed.getTime())) {
+      const parts = new Intl.DateTimeFormat('en-US', {
+        timeZone: REMINDER_TIME_ZONE,
+        year: 'numeric',
+        month: '2-digit',
+      }).formatToParts(parsed)
+      const y = Number(parts.find((p) => p.type === 'year')?.value)
+      const m = Number(parts.find((p) => p.type === 'month')?.value)
+      if (familyId && Number.isInteger(y) && Number.isInteger(m) && m >= 1 && m <= 12) {
+        setSearchJumpRequest((prev) => ({
+          key: (prev?.key ?? 0) + 1,
+          familyId,
+          year: y,
+          month: m - 1,
+          eventId: event.id,
+        }))
+      }
+    }
+    setShowSearch(false)
+    if (activeTab !== 'calendar') {
+      handleTabChange('calendar')
+    }
+  }
+
+  const handleSelectSearchReminder = (listId: string) => {
+    setShowSearch(false)
+    const params = new URLSearchParams()
+    params.set('tab', 'reminders')
+    params.set('list', listId)
+    router.push(`/calendar?${params.toString()}`, { scroll: false })
+  }
+
   return (
     <div
       data-testid="tabs-shell"
@@ -226,6 +265,8 @@ function ScopedTabsShell({ user, authGeneration: sessionGeneration, isAuthGenera
               calendarsLoading={calendarsLoading}
               calendarsError={calendarsError}
               reloadCalendars={reloadCalendars}
+              onOpenSearch={() => setShowSearch(true)}
+              searchJumpRequest={searchJumpRequest}
             />
           </div>
           {mountedTabs.has('reminders') && (
@@ -236,6 +277,7 @@ function ScopedTabsShell({ user, authGeneration: sessionGeneration, isAuthGenera
                 user={user}
                 familyId={familyId}
                 isInitializing={isInitializing}
+                onOpenSearch={() => setShowSearch(true)}
               />
             </div>
           )}
@@ -263,6 +305,15 @@ function ScopedTabsShell({ user, authGeneration: sessionGeneration, isAuthGenera
           </FamilyMembersProvider>
         </PhotoScope>
       </div>
+      {showSearch && familyId && (
+        <GlobalSearchSheet
+          familyId={familyId}
+          calendars={calendars}
+          onClose={() => setShowSearch(false)}
+          onSelectEvent={handleSelectSearchEvent}
+          onSelectReminder={handleSelectSearchReminder}
+        />
+      )}
       <BottomNav activeTab={activeTab} onTabChange={handleTabChange} />
     </div>
   )

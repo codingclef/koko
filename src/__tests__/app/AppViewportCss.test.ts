@@ -37,7 +37,7 @@ describe('app viewport height CSS', () => {
 
   it('홈 제목과 버튼만 레이아웃 흐름을 건드리지 않고 최대 4px 내려준다', () => {
     expect(css).toMatch(/\.koko-home-header-clearance\s*\{[^}]*position: relative;[^}]*inset-block-start: min\(4px, var\(--ios-header-gap\)\);/)
-    for (const [file, count] of [['ReminderTab.tsx', 3], ['SettingsTab.tsx', 1]] as const) {
+    for (const [file, count] of [['ReminderTab.tsx', 4], ['SettingsTab.tsx', 1]] as const) {
       const component = fs.readFileSync(path.join(process.cwd(), 'src/components/tabs', file), 'utf8')
       expect(component.match(/koko-home-header-clearance/g)).toHaveLength(count)
     }

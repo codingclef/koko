@@ -1464,4 +1464,45 @@ describe('CalendarTab — handleCalendarUpdate', () => {
       expect(screen.getByText('캘린더를 저장하지 못했어요')).toBeInTheDocument()
     })
   })
+
+  it('searchJumpRequest 수신 시 대상 월로 이동해 일정 상세를 열고, 다른 familyId 요청은 무시한다', async () => {
+    const targetEvent = {
+      id: 'evt-jump-1',
+      family_id: 'fam-1',
+      calendar_id: 'cal-1',
+      created_by: 'user-1',
+      title: '검색 점프 일정',
+      description: null,
+      start_at: '2027-03-15T09:00:00.000Z',
+      end_at: '2027-03-15T10:00:00.000Z',
+      is_all_day: false,
+      is_cancelled: false,
+      label_color: null,
+      series_id: null,
+      series_occurrence_date: null,
+      created_at: '',
+      updated_at: '',
+    }
+    mockGetEventsByRange.mockResolvedValue([targetEvent])
+
+    const { rerender } = render(
+      <CalendarTab
+        {...defaultProps}
+        searchJumpRequest={{ key: 1, familyId: 'other-family', year: 2027, month: 2, eventId: 'evt-jump-1' }}
+      />
+    )
+    await act(async () => {})
+    expect(screen.queryByTestId('event-detail-sheet')).not.toBeInTheDocument()
+
+    rerender(
+      <CalendarTab
+        {...defaultProps}
+        searchJumpRequest={{ key: 2, familyId: 'fam-1', year: 2027, month: 2, eventId: 'evt-jump-1' }}
+      />
+    )
+
+    expect(await screen.findByText('2027년 3월')).toBeInTheDocument()
+    const detail = await screen.findByTestId('event-detail-sheet')
+    expect(detail).toHaveAttribute('data-event-id', 'evt-jump-1')
+  })
 })

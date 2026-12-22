@@ -1,7 +1,7 @@
 'use client'
 
 import type { RefObject } from 'react'
-import { ChevronDown, ChevronLeft, ChevronRight, List, Plus } from 'lucide-react'
+import { ChevronDown, ChevronLeft, ChevronRight, List, Plus, Search } from 'lucide-react'
 import { CalendarFilter } from '@/components/calendar/CalendarFilter'
 import type { Calendar } from '@/lib/calendar'
 
@@ -22,6 +22,7 @@ interface Props {
   onNextMonth: () => void
   showTodayButton?: boolean
   onGoToToday?: () => void
+  onOpenSearch?: () => void
   onToggleYearMonthPicker: () => void
   onAddEvent: () => void
   onToggleCalendar: (id: string) => void
@@ -48,6 +49,7 @@ export function CalendarTabHeader({
   onNextMonth,
   showTodayButton = false,
   onGoToToday,
+  onOpenSearch,
   onToggleYearMonthPicker,
   onAddEvent,
   onToggleCalendar,
@@ -64,7 +66,7 @@ export function CalendarTabHeader({
     >
       <div className="mb-1 flex items-center justify-between gap-1">
         <div className="flex min-w-0 items-center">
-          <button type="button" onClick={onPrevMonth} aria-label="이전 달" className="grid size-11 shrink-0 place-items-center rounded-xl text-stone-600 hover:bg-stone-100 dark:text-stone-400 dark:hover:bg-stone-800">
+          <button type="button" onClick={onPrevMonth} aria-label="이전 달" className="grid h-11 w-9 shrink-0 place-items-center rounded-xl text-stone-600 hover:bg-stone-100 sm:w-11 dark:text-stone-400 dark:hover:bg-stone-800">
             <ChevronLeft size={20} />
           </button>
           <button
@@ -73,7 +75,7 @@ export function CalendarTabHeader({
             onClick={onToggleYearMonthPicker}
             aria-haspopup="dialog"
             aria-expanded={showYearMonthPicker}
-            className="flex min-h-11 items-center gap-0.5 whitespace-nowrap rounded-xl text-lg font-bold text-stone-800 dark:text-stone-100"
+            className="flex min-h-11 items-center gap-0.5 whitespace-nowrap rounded-xl text-base font-bold text-stone-800 sm:text-lg dark:text-stone-100"
           >
             {year}년 {month + 1}월
             <ChevronDown
@@ -81,17 +83,28 @@ export function CalendarTabHeader({
               className={`motion-safe:transition-transform ${showYearMonthPicker ? 'rotate-180' : ''}`}
             />
           </button>
-          <button type="button" onClick={onNextMonth} aria-label="다음 달" className="grid size-11 shrink-0 place-items-center rounded-xl text-stone-600 hover:bg-stone-100 dark:text-stone-400 dark:hover:bg-stone-800">
+          <button type="button" onClick={onNextMonth} aria-label="다음 달" className="grid h-11 w-9 shrink-0 place-items-center rounded-xl text-stone-600 hover:bg-stone-100 sm:w-11 dark:text-stone-400 dark:hover:bg-stone-800">
             <ChevronRight size={20} />
           </button>
         </div>
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
+          {onOpenSearch && (
+            <button
+              type="button"
+              aria-label="검색"
+              onClick={onOpenSearch}
+              disabled={!calendarContextReady}
+              className="grid h-11 w-9 shrink-0 place-items-center rounded-full text-stone-600 hover:bg-stone-100 disabled:opacity-40 sm:w-11 dark:text-stone-400 dark:hover:bg-stone-800"
+            >
+              <Search size={19} aria-hidden="true" />
+            </button>
+          )}
           {showTodayButton && onGoToToday && (
             <button
               type="button"
               aria-label="오늘로 이동"
               onClick={onGoToToday}
-              className="flex min-h-11 shrink-0 items-center justify-center rounded-full border border-accent-300 bg-accent-50 px-3 text-xs font-semibold text-accent-700 hover:bg-accent-100 dark:border-accent-700 dark:bg-accent-950/60 dark:text-accent-300 dark:hover:bg-accent-900/60"
+              className="flex min-h-11 shrink-0 items-center justify-center rounded-full border border-accent-300 bg-accent-50 px-2.5 text-xs font-semibold text-accent-700 hover:bg-accent-100 sm:px-3 dark:border-accent-700 dark:bg-accent-950/60 dark:text-accent-300 dark:hover:bg-accent-900/60"
             >
               오늘
             </button>
@@ -101,7 +114,7 @@ export function CalendarTabHeader({
             aria-label="일정 추가"
             onClick={onAddEvent}
             disabled={!calendarContextReady}
-            className="flex min-h-11 shrink-0 items-center justify-center gap-1 rounded-full bg-accent-700 px-3 text-xs font-semibold text-white hover:brightness-90 disabled:opacity-50 dark:bg-accent-300 dark:text-stone-950 dark:hover:brightness-110"
+            className="flex min-h-11 shrink-0 items-center justify-center gap-1 rounded-full bg-accent-700 px-2.5 text-xs font-semibold text-white hover:brightness-90 disabled:opacity-50 sm:px-3 dark:bg-accent-300 dark:text-stone-950 dark:hover:brightness-110"
           >
             <Plus size={16} />
             일정

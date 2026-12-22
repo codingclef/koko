@@ -9,6 +9,12 @@ export interface ReleaseNote {
  */
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
   {
+    version: '0.14.0',
+    items: [
+      '캘린더와 리마인더 상단에 통합 검색을 추가했어요. 일정 제목·메모와 리마인더 목록·항목을 한 번에 찾아 해당 화면으로 바로 이동할 수 있어요.',
+    ],
+  },
+  {
     version: '0.13.1',
     items: [
       '일정 상세의 작성자 아이콘에 설정된 프로필 사진이 함께 표시되도록 개선했어요.',
