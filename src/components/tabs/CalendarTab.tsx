@@ -1292,6 +1292,7 @@ export function CalendarTab({
 
       {showCalendarList && user && familyMembersReady && (
         <CalendarListSheet
+          familyId={familyId}
           calendars={calendars}
           familyMembers={familyMembers}
           currentUserId={user.id}

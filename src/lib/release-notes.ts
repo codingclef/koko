@@ -9,6 +9,12 @@ export interface ReleaseNote {
  */
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
   {
+    version: '0.15.0',
+    items: [
+      '캘린더 리스트에서 가족 전체 일정과 각 캘린더의 일정을 .ics 파일로 한 번에 내보낼 수 있어요. 외부 캘린더로 백업하거나 가져올 때 바로 활용할 수 있어요.',
+    ],
+  },
+  {
     version: '0.14.1',
     items: [
       '캘린더·리마인더·설정 탭에서 스크롤이 없을 때 위아래로 드래그하면 화면이 흔들리던 오버스크롤 현상을 고쳤어요.',
