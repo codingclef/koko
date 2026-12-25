@@ -9,6 +9,12 @@ export interface ReleaseNote {
  */
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
   {
+    version: '0.16.2',
+    items: [
+      '첫 로그인 화면의 로고 주변 테두리를 없애고, 초대 전용 안내 문구를 로그인 버튼 바로 아래로 옮겨 더 잘 보이도록 다듬었어요.',
+    ],
+  },
+  {
     version: '0.16.1',
     items: [
       '첫 로그인 화면을 더 깔끔하고 따뜻하게 다듬고, 다크 모드 가독성과 약관·개인정보처리방침 안내를 개선했어요.',
