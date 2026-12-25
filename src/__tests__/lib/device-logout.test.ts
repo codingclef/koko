@@ -10,6 +10,8 @@ jest.mock('@/lib/supabase', () => ({
 jest.mock('@/lib/device-push-privacy', () => ({ pauseDevicePush: () => mockPause() }))
 const mockClearPhotos = jest.fn()
 jest.mock('@/lib/photo-cache', () => ({ clearPhotoCache: () => mockClearPhotos() }))
+const mockClearOffline = jest.fn()
+jest.mock('@/lib/offline-cache', () => ({ clearOfflineCache: () => mockClearOffline() }))
 
 const account = { data: { session: { user: { id: 'fixture-user' }, access_token: 'fixture-token' } }, error: null }
 const noSession = { data: { session: null }, error: null }
@@ -23,6 +25,7 @@ beforeEach(() => {
   mockSignOut.mockResolvedValue({ error: null })
   mockPause.mockResolvedValue(undefined)
   mockClearPhotos.mockResolvedValue(undefined)
+  mockClearOffline.mockResolvedValue(undefined)
   Object.defineProperty(globalThis, 'fetch', { value: fetchStub, configurable: true })
 })
 
@@ -31,6 +34,13 @@ it('현재 세션만 종료하고 로컬 세션 부재를 확인한다', async (
   expect(mockSignOut).toHaveBeenCalledWith({ scope: 'local' })
   expect(mockSession).toHaveBeenCalledTimes(1)
   expect(mockClearPhotos.mock.invocationCallOrder[0]).toBeLessThan(mockSignOut.mock.invocationCallOrder[0])
+  expect(mockClearOffline.mock.invocationCallOrder[0]).toBeLessThan(mockSignOut.mock.invocationCallOrder[0])
+})
+
+it('오프라인 읽기 캐시를 지우지 못하면 로그아웃을 완료하지 않는다', async () => {
+  mockClearOffline.mockRejectedValueOnce(new Error('Offline cache clear timed out'))
+  await expect(finishDeviceLogout()).rejects.toThrow('Offline cache clear timed out')
+  expect(mockSignOut).not.toHaveBeenCalled()
 })
 
 it('기기에 저장된 사진을 지우지 못하면 로그아웃을 완료하지 않는다', async () => {

@@ -18,6 +18,7 @@ interface Props {
   eventSyncWarning: string | null
   eventsLoading: boolean
   eventsError: unknown
+  isOffline?: boolean
   onPrevMonth: () => void
   onNextMonth: () => void
   showTodayButton?: boolean
@@ -45,6 +46,7 @@ export function CalendarTabHeader({
   eventSyncWarning,
   eventsLoading,
   eventsError,
+  isOffline = false,
   onPrevMonth,
   onNextMonth,
   showTodayButton = false,
@@ -93,7 +95,7 @@ export function CalendarTabHeader({
               type="button"
               aria-label="검색"
               onClick={onOpenSearch}
-              disabled={!calendarContextReady}
+              disabled={!calendarContextReady || isOffline}
               className="grid h-11 w-9 shrink-0 place-items-center rounded-full text-stone-600 hover:bg-stone-100 disabled:opacity-40 sm:w-11 dark:text-stone-400 dark:hover:bg-stone-800"
             >
               <Search size={19} aria-hidden="true" />
@@ -113,8 +115,9 @@ export function CalendarTabHeader({
             type="button"
             aria-label="일정 추가"
             onClick={onAddEvent}
-            disabled={!calendarContextReady}
-            className="flex min-h-11 shrink-0 items-center justify-center gap-1 rounded-full bg-accent-700 px-2.5 text-xs font-semibold text-white hover:brightness-90 disabled:opacity-50 sm:px-3 dark:bg-accent-300 dark:text-stone-950 dark:hover:brightness-110"
+            disabled={!calendarContextReady || isOffline}
+            title={isOffline ? '오프라인에서는 일정을 추가할 수 없어요' : undefined}
+            className="flex min-h-11 shrink-0 items-center justify-center gap-1 rounded-full bg-accent-700 px-2.5 text-xs font-semibold text-white hover:brightness-90 disabled:opacity-40 sm:px-3 dark:bg-accent-300 dark:text-stone-950 dark:hover:brightness-110"
           >
             <Plus size={16} />
             일정
@@ -135,7 +138,7 @@ export function CalendarTabHeader({
         </div>
         <button
           onClick={onOpenCalendarList}
-          disabled={!calendarContextReady}
+          disabled={!calendarContextReady || isOffline}
           className="grid h-8 w-9 shrink-0 place-items-center rounded-lg text-stone-600 hover:bg-stone-100 disabled:cursor-default disabled:opacity-40 dark:text-stone-400 dark:hover:bg-stone-800"
           aria-label="캘린더 리스트"
         >

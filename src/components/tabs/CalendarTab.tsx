@@ -46,6 +46,13 @@ import {
 import type { RecurrenceScope } from '@/types/recurrence'
 import { useRealtimeSync } from '@/hooks/useRealtimeSync'
 import { useFamilyMembers } from '@/hooks/useFamilyMembers'
+import { useOfflineMode } from '@/hooks/useOfflineMode'
+import {
+  clearOfflineCache,
+  isAccessRevokedError,
+  readOfflineEventsRange,
+  writeOfflineEventsRange,
+} from '@/lib/offline-cache'
 import { postJsonWithAuth, patchJsonWithAuth, deleteWithAuth } from '@/lib/api-client'
 import { scheduleIdleWork } from '@/lib/idle-work'
 import {
@@ -156,6 +163,8 @@ export function CalendarTab({
     onError: logFamilyMembersError,
   })
 
+  const { isOffline, markSynced, enterOfflineFallback } = useOfflineMode()
+  const wasOfflineRef = useRef(isOffline)
   const [events, setEvents] = useState<CalendarEvent[]>([])
   const [eventsLoading, setEventsLoading] = useState(true)
   const [eventsError, setEventsError] = useState<unknown>(null)
@@ -415,7 +424,14 @@ export function CalendarTab({
 
     request.promise = getEventsByRange(targetFamilyId, start, endExclusive)
       .then((nextEvents) => {
-        if (request.isCurrent()) storeEventRange(key, nextEvents)
+        if (request.isCurrent()) {
+          storeEventRange(key, nextEvents)
+          if (user?.id) {
+            const now = Date.now()
+            markSynced(now)
+            void writeOfflineEventsRange(user.id, targetFamilyId, key, nextEvents, now)
+          }
+        }
         return nextEvents
       })
       .finally(() => {
@@ -426,7 +442,7 @@ export function CalendarTab({
 
     eventRangeRequestsRef.current.set(key, request)
     return request
-  }, [storeEventRange])
+  }, [markSynced, storeEventRange, user?.id])
 
   const loadVisibleEvents = useCallback(async ({
     targetFamilyId,
@@ -475,6 +491,17 @@ export function CalendarTab({
       if (request.isCurrent()) applyRangeState(nextEvents)
       return nextEvents
     } catch (error) {
+      if (isAccessRevokedError(error)) {
+        void clearOfflineCache().catch(() => {})
+      } else if (!throwOnError && user?.id) {
+        const offlineSnapshot = await readOfflineEventsRange(user.id, targetFamilyId, key)
+        if (offlineSnapshot && request.isCurrent()) {
+          storeEventRange(key, offlineSnapshot.events)
+          applyRangeState(offlineSnapshot.events, null)
+          enterOfflineFallback(offlineSnapshot.savedAt)
+          return offlineSnapshot.events
+        }
+      }
       console.error('[CalendarTab] loadEvents failed:', error)
       if (request.isCurrent() && isVisibleRange()) {
         if (!preserveEventsOnError) setEvents([])
@@ -484,7 +511,22 @@ export function CalendarTab({
       if (throwOnError) throw error
       return []
     }
-  }, [getEventRangeRequest])
+  }, [enterOfflineFallback, getEventRangeRequest, storeEventRange, user?.id])
+
+  useEffect(() => {
+    const wasOffline = wasOfflineRef.current
+    wasOfflineRef.current = isOffline
+    if (!wasOffline || isOffline || !familyId) return
+    void loadVisibleEvents({
+      targetFamilyId: familyId,
+      targetYear: year,
+      targetMonth: month,
+      force: true,
+      silent: true,
+      preserveEventsOnError: true,
+      reportError: false,
+    })
+  }, [familyId, isOffline, loadVisibleEvents, month, year])
 
   useEffect(() => {
     if (!familyId || calendars.length === 0) return
@@ -714,7 +756,7 @@ export function CalendarTab({
   }
 
   const openCalendarList = async () => {
-    if (!familyId) return
+    if (!familyId || isOffline) return
     const requestFamilyId = familyId
     const requestSeq = ++calendarOpenRequestSeqRef.current
     setMutationError(null)
@@ -730,7 +772,7 @@ export function CalendarTab({
   }
 
   const openCalendarForm = async (calendar?: Calendar) => {
-    if (!familyId) return
+    if (!familyId || isOffline) return
     const requestFamilyId = familyId
     const requestSeq = ++calendarOpenRequestSeqRef.current
     setMutationError(null)
@@ -771,7 +813,7 @@ export function CalendarTab({
     color: string,
     memberUserIds: string[] | null,
   ): Promise<void> => {
-    if (!user) return
+    if (!user || isOffline) return
     setMutationError(null)
 
     try {
@@ -786,7 +828,7 @@ export function CalendarTab({
   }
 
   const handleCalendarSave = async (name: string, color: string, memberUserIds: string[]) => {
-    if (!familyId || !user) return
+    if (!familyId || !user || isOffline) return
     if (calendarForm?.calendar) {
       await handleCalendarUpdate(calendarForm.calendar.id, name, color, memberUserIds)
       return
@@ -806,6 +848,7 @@ export function CalendarTab({
 
   /** CalendarDetailScreen / CalendarFormModal 에서 캘린더 삭제 시 사용 */
   const handleCalendarDeleteById = async (calendarId: string) => {
+    if (isOffline) return
     if (!familyId) return
     setMutationError(null)
 
@@ -948,7 +991,7 @@ export function CalendarTab({
   }
 
   const handleEventMove = useCallback(async (event: CalendarEvent, targetDate: Date) => {
-    if (!familyId || event.series_id || movingEventId) return
+    if (!familyId || isOffline || event.series_id || movingEventId) return
 
     const movedEvent = moveEventToDate(event, targetDate)
     if (movedEvent.start_at === event.start_at) return
@@ -1015,7 +1058,7 @@ export function CalendarTab({
         console.error('[CalendarTab] reconcile after event move failure failed:', reconcileError)
       })
     }
-  }, [broadcast, clearFamilyEventRangeCache, familyId, month, movingEventId, reconcileEventsAfterSave, year])
+  }, [broadcast, clearFamilyEventRangeCache, familyId, isOffline, month, movingEventId, reconcileEventsAfterSave, year])
 
   const handleEventDragStateChange = useCallback((dragging: boolean) => {
     if (eventDragResetTimerRef.current) clearTimeout(eventDragResetTimerRef.current)
@@ -1096,6 +1139,7 @@ export function CalendarTab({
     : null
 
   const openNewEvent = (date: Date) => {
+    if (isOffline) return
     void loadCalendarLabelPreferences().catch((error) => {
       console.error('[CalendarTab] load calendar label preferences failed:', error)
     })
@@ -1176,6 +1220,7 @@ export function CalendarTab({
         eventSyncWarning={eventSyncWarning}
         eventsLoading={eventsLoading}
         eventsError={eventsError}
+        isOffline={isOffline}
         onPrevMonth={prevMonth}
         onNextMonth={nextMonth}
         showTodayButton={!isCurrentMonth}
@@ -1211,7 +1256,7 @@ export function CalendarTab({
           onSelectEvent={(event) => {
             if (calendarContextReady && !eventDragGestureRef.current) setSelectedEvent(event)
           }}
-          onMoveEvent={handleEventMove}
+          onMoveEvent={isOffline ? undefined : handleEventMove}
           movingEventId={movingEventId}
           onEventDragStateChange={handleEventDragStateChange}
           showLunar={preferences?.show_lunar ?? false}

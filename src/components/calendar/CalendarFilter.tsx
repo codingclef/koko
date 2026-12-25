@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from 'react'
 import { Plus } from 'lucide-react'
+import { useOfflineMode } from '@/hooks/useOfflineMode'
 import type { Calendar } from '@/lib/calendar'
 import { getSolidLabelInk, toDisplayColor } from '@/lib/label-colors'
 
@@ -17,6 +18,7 @@ interface Props {
 }
 
 export function CalendarFilter({ calendars, loading = false, activeIds, onToggle, onAdd, onEdit }: Props) {
+  const { isOffline } = useOfflineMode()
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const didLongPressRef = useRef(false)
 
@@ -94,7 +96,8 @@ export function CalendarFilter({ calendars, loading = false, activeIds, onToggle
         type="button"
         aria-label="캘린더 추가"
         onClick={onAdd}
-        className="flex items-center justify-center w-8 h-8 rounded-full border border-dashed border-stone-300 dark:border-stone-600 text-stone-600 dark:text-stone-400 shrink-0 -outline-offset-2"
+        disabled={isOffline}
+        className="flex items-center justify-center w-8 h-8 rounded-full border border-dashed border-stone-300 dark:border-stone-600 text-stone-600 dark:text-stone-400 shrink-0 -outline-offset-2 disabled:opacity-40"
       >
         <Plus size={14} />
       </button>
