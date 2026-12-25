@@ -16,6 +16,17 @@ import { FamilyMembersProvider } from '@/hooks/useFamilyMembers'
 import { useCalendars } from '@/hooks/useCalendars'
 import { useUserPreferences } from '@/hooks/useUserPreferences'
 import { useVerticalScrollability } from '@/hooks/useVerticalScrollability'
+import { OfflineModeProvider, useOfflineMode } from '@/hooks/useOfflineMode'
+import { OfflineBanner } from '@/components/OfflineBanner'
+import {
+  clearOfflineCache,
+  isAccessRevokedError,
+  pruneOfflineCache,
+  readOfflineBootstrap,
+  registerOfflineServiceWorker,
+  saveOfflineBootstrapAndPrune,
+  type OfflineBootstrapSnapshot,
+} from '@/lib/offline-cache'
 import { type Tab, TABS } from '@/types/tabs'
 import { AppSplash } from '@/components/AppSplash'
 import { scheduleIdleWork } from '@/lib/idle-work'
@@ -53,7 +64,11 @@ export function TabsShell() {
   if (authLoading) return <AppSplash animateLogo />
   if (!user) return null
   // Do not let a new account render the previous account's async family or calendar state.
-  return <ScopedTabsShell key={user.id} user={user} authGeneration={authGeneration} isAuthGenerationCurrent={isAuthGenerationCurrent} />
+  return (
+    <OfflineModeProvider>
+      <ScopedTabsShell key={user.id} user={user} authGeneration={authGeneration} isAuthGenerationCurrent={isAuthGenerationCurrent} />
+    </OfflineModeProvider>
+  )
 }
 
 function ScopedTabsShell({ user, authGeneration: sessionGeneration, isAuthGenerationCurrent }: {
@@ -63,6 +78,12 @@ function ScopedTabsShell({ user, authGeneration: sessionGeneration, isAuthGenera
 }) {
   const searchParams = useSearchParams()
   const router = useRouter()
+  const { isOffline, isNavigatorOffline, markSynced, enterOfflineFallback } = useOfflineMode()
+  const [offlineBootstrapState, setOfflineBootstrapState] = useState<{
+    forError: unknown
+    snapshot: OfflineBootstrapSnapshot | null
+  } | null>(null)
+  const lastPersistedBootstrapRef = useRef<string | null>(null)
   const { familyId, setFamilyId, authGeneration, appRole, familyInviteMode, loading: familyLoading, error: familyError, reload: reloadFamily } = useFamily(user, {
     generation: sessionGeneration,
     isCurrent: isAuthGenerationCurrent,
@@ -76,16 +97,32 @@ function ScopedTabsShell({ user, authGeneration: sessionGeneration, isAuthGenera
     reload: reloadCalendars,
   } = useCalendars(familyId)
   const { preferences, updatePreferences } = useUserPreferences(user)
+  const offlineBootstrap =
+    familyError && !isAccessRevokedError(familyError) && offlineBootstrapState?.forError === familyError
+      ? offlineBootstrapState.snapshot
+      : null
+  const awaitingOfflineBootstrap =
+    Boolean(familyError) &&
+    !isAccessRevokedError(familyError) &&
+    isNavigatorOffline &&
+    typeof indexedDB !== 'undefined' &&
+    offlineBootstrapState?.forError !== familyError
+  const usingOfflineBootstrap = Boolean(offlineBootstrap)
+  const effectiveFamilyId = usingOfflineBootstrap ? offlineBootstrap!.familyId : familyId
+  const effectiveAppRole = usingOfflineBootstrap ? offlineBootstrap!.appRole : appRole
+  const effectiveCalendars = usingOfflineBootstrap ? offlineBootstrap!.calendars : calendars
   const shouldLoadCalendars = Boolean(familyId) && !familyError
   const joinedFromShell = joinedFamily?.userId === user?.id && joinedFamily?.familyId === familyId
     && joinedFamily?.authGeneration === authGeneration
-  const isInitializing = familyLoading || (shouldLoadCalendars && calendarsInitializing && !joinedFromShell)
-  const startupError = !isInitializing ? familyError : null
+  const isInitializing =
+    !usingOfflineBootstrap &&
+    (familyLoading || awaitingOfflineBootstrap || (shouldLoadCalendars && calendarsInitializing && !joinedFromShell))
+  const startupError = !isInitializing && !usingOfflineBootstrap ? familyError : null
 
   // 인증됨 + 앱 접근권 있음 + 아직 가족 없음 → 온보딩 필요
   // familyError가 있으면 DB 장애로 판단, 온보딩으로 잘못 보내지 않는다
   const needsFamilyOnboarding =
-    !familyLoading && !familyError && familyId === null
+    !usingOfflineBootstrap && !familyLoading && !familyError && familyId === null
 
   const tabParam = searchParams.get('tab')
   const activeTab: Tab = tabParam && TABS.includes(tabParam as Tab) ? (tabParam as Tab) : 'calendar'
@@ -98,6 +135,69 @@ function ScopedTabsShell({ user, authGeneration: sessionGeneration, isAuthGenera
 
   useVerticalScrollability(remindersScrollRef, shellReady && activeTab === 'reminders' && mountedTabs.has('reminders'))
   useVerticalScrollability(settingsScrollRef, shellReady && activeTab === 'settings' && mountedTabs.has('settings'))
+
+  useEffect(() => {
+    void registerOfflineServiceWorker()
+  }, [])
+
+  // Persist bootstrap snapshot when online, and prune previous account/family offline data.
+  useEffect(() => {
+    if (familyLoading || familyError) return
+    if (!familyId) {
+      lastPersistedBootstrapRef.current = null
+      void pruneOfflineCache(user.id, null)
+      return
+    }
+    if (calendarsInitializing || calendarsError) return
+    const now = Date.now()
+    const signature = `${user.id}|${familyId}|${appRole}|${calendars.map((c) => `${c.id}:${c.updated_at}`).join(',')}`
+    if (lastPersistedBootstrapRef.current === signature) {
+      if (isOffline) markSynced(now)
+      return
+    }
+    lastPersistedBootstrapRef.current = signature
+    markSynced(now)
+    void saveOfflineBootstrapAndPrune(user.id, { familyId, appRole, calendars }, now)
+  }, [appRole, calendars, calendarsError, calendarsInitializing, familyError, familyId, familyLoading, isOffline, markSynced, user.id])
+
+  // On bootstrap failure: wipe offline cache immediately on 401/403 or missing session; otherwise try cached snapshot.
+  useEffect(() => {
+    if (!familyError) return
+    if (isAccessRevokedError(familyError)) {
+      void clearOfflineCache().catch(() => {})
+      return
+    }
+    let cancelled = false
+    void readOfflineBootstrap(user.id)
+      .then((snapshot) => {
+        if (cancelled) return
+        setOfflineBootstrapState({ forError: familyError, snapshot })
+        if (snapshot) enterOfflineFallback(snapshot.savedAt)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [enterOfflineFallback, familyError, user.id])
+
+  // Re-verify server authorization and refresh live data as soon as connectivity returns.
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const revalidate = () => {
+      if (navigator.onLine === false) return
+      void Promise.allSettled([reloadFamily(), reloadCalendars()])
+    }
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible' && isOffline) {
+        revalidate()
+      }
+    }
+    window.addEventListener('online', revalidate)
+    document.addEventListener('visibilitychange', handleVisibility)
+    return () => {
+      window.removeEventListener('online', revalidate)
+      document.removeEventListener('visibilitychange', handleVisibility)
+    }
+  }, [isOffline, reloadCalendars, reloadFamily])
 
   useEffect(() => {
     if (needsFamilyOnboarding) router.replace('/onboarding')
@@ -257,20 +357,21 @@ function ScopedTabsShell({ user, authGeneration: sessionGeneration, isAuthGenera
         paddingTop: 'env(safe-area-inset-top, 0px)',
       }}
     >
+      <OfflineBanner />
       <div className="flex-1 min-h-0 relative">
-        <PhotoScope user={user.id} family={familyId} tab={activeTab}>
+        <PhotoScope user={user.id} family={effectiveFamilyId} tab={activeTab}>
           <FamilyMembersProvider>
             <div className={`absolute inset-0 flex flex-col min-h-0 overflow-hidden${activeTab !== 'calendar' ? ' hidden' : ''}`}>
             <CalendarTab
-              key={JSON.stringify([user.id, familyId])}
+              key={JSON.stringify([user.id, effectiveFamilyId])}
               preferences={preferences}
               updatePreferences={updatePreferences}
               user={user}
-              familyId={familyId}
+              familyId={effectiveFamilyId}
               isInitializing={isInitializing}
-              calendars={calendars}
-              calendarsLoading={calendarsLoading}
-              calendarsError={calendarsError}
+              calendars={effectiveCalendars}
+              calendarsLoading={usingOfflineBootstrap ? false : calendarsLoading}
+              calendarsError={usingOfflineBootstrap ? null : calendarsError}
               reloadCalendars={reloadCalendars}
               onOpenSearch={() => setShowSearch(true)}
               searchJumpRequest={searchJumpRequest}
@@ -279,10 +380,10 @@ function ScopedTabsShell({ user, authGeneration: sessionGeneration, isAuthGenera
           {mountedTabs.has('reminders') && (
             <div ref={remindersScrollRef} data-testid="reminders-scroll-region" className={`absolute inset-x-0 top-[var(--ios-header-gap)] bottom-0 overflow-y-auto overscroll-y-none${activeTab !== 'reminders' ? ' hidden' : ''}`}>
               <ReminderTab
-                key={familyId ?? 'no-family'}
+                key={effectiveFamilyId ?? 'no-family'}
                 isActive={activeTab === 'reminders'}
                 user={user}
-                familyId={familyId}
+                familyId={effectiveFamilyId}
                 isInitializing={isInitializing}
                 onOpenSearch={() => setShowSearch(true)}
               />
@@ -291,10 +392,10 @@ function ScopedTabsShell({ user, authGeneration: sessionGeneration, isAuthGenera
           {mountedTabs.has('settings') && (
             <div ref={settingsScrollRef} data-testid="settings-scroll-region" className={`absolute inset-x-0 top-[var(--ios-header-gap)] bottom-0 overflow-y-auto overscroll-y-none${activeTab !== 'settings' ? ' hidden' : ''}`}>
               <SettingsTab
-                key={familyId}
+                key={effectiveFamilyId}
                 onFamilyJoined={(nextFamilyId) => {
                   if (!setFamilyId(nextFamilyId)) return
-                  if (nextFamilyId !== familyId) {
+                  if (nextFamilyId !== effectiveFamilyId) {
                     setJoinedFamily({ userId: user.id, familyId: nextFamilyId, authGeneration })
                   }
                   handleTabChange('reminders')
@@ -302,9 +403,9 @@ function ScopedTabsShell({ user, authGeneration: sessionGeneration, isAuthGenera
                 preferences={preferences}
                 updatePreferences={updatePreferences}
                 user={user}
-                familyId={familyId}
-                appRole={appRole}
-                familyInviteMode={familyInviteMode}
+                familyId={effectiveFamilyId}
+                appRole={effectiveAppRole}
+                familyInviteMode={usingOfflineBootstrap ? 'hidden' : familyInviteMode}
                 isInitializing={isInitializing}
               />
             </div>

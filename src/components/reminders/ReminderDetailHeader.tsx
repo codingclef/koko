@@ -2,6 +2,7 @@
 
 import type { RefObject } from 'react'
 import { ArrowLeft } from 'lucide-react'
+import { useOfflineMode } from '@/hooks/useOfflineMode'
 import { toDisplayColor } from '@/lib/label-colors'
 import type { ReminderGroup, ReminderList } from '@/lib/reminder-lists'
 
@@ -32,6 +33,7 @@ export function ReminderDetailHeader({
   onOpenClearConfirm,
   onGroupChange,
 }: ReminderDetailHeaderProps) {
+  const { isOffline } = useOfflineMode()
   return (
     <>
       <div className="flex items-center gap-3 px-4 py-5 border-b border-stone-100 dark:border-stone-800">
@@ -58,8 +60,8 @@ export function ReminderDetailHeader({
           <button
             type="button"
             onClick={onOpenClearConfirm}
-            disabled={itemWritePending}
-            className="h-10 shrink-0 rounded-xl border border-red-200 px-3 text-sm font-semibold text-red-700 dark:text-red-400 transition-colors hover:bg-red-50 disabled:opacity-50 dark:border-red-900/60 dark:hover:bg-red-950/30"
+            disabled={itemWritePending || isOffline}
+            className="h-10 shrink-0 rounded-xl border border-red-200 px-3 text-sm font-semibold text-red-700 dark:text-red-400 transition-colors hover:bg-red-50 disabled:opacity-40 dark:border-red-900/60 dark:hover:bg-red-950/30"
             aria-label="아이템 비우기"
           >
             비우기
@@ -82,7 +84,7 @@ export function ReminderDetailHeader({
           <select
             id="reminder-list-group"
             value={list.reminder_group_id ?? ''}
-            disabled={groupSaving}
+            disabled={groupSaving || isOffline}
             onChange={(event) => onGroupChange(event.target.value)}
             className="min-w-0 flex-1 rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-2 text-sm pwa-focus-min font-medium text-stone-700 outline-none transition-colors focus:ring-2 focus:ring-accent-300 disabled:opacity-50 dark:border-stone-700 dark:bg-stone-900 dark:text-stone-200"
           >

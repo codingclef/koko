@@ -9,6 +9,12 @@ export interface ReleaseNote {
  */
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
   {
+    version: '0.16.0',
+    items: [
+      '지하철·비행기 등 오프라인 환경에서도 최근 조회한 캘린더 일정과 리마인더 목록·상세를 읽기 전용으로 확인할 수 있어요. 연결이 복구되면 자동으로 최신 내용과 동기화돼요.',
+    ],
+  },
+  {
     version: '0.15.0',
     items: [
       '캘린더 리스트에서 가족 전체 일정과 각 캘린더의 일정을 .ics 파일로 한 번에 내보낼 수 있어요. 외부 캘린더로 백업하거나 가져올 때 바로 활용할 수 있어요.',

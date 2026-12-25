@@ -18,6 +18,13 @@ import {
   updateReminderListGroup,
 } from '@/lib/reminder-lists'
 import { useRealtimeSync } from '@/hooks/useRealtimeSync'
+import { useOfflineMode } from '@/hooks/useOfflineMode'
+import {
+  clearOfflineCache,
+  isAccessRevokedError,
+  readOfflineReminderDetail,
+  writeOfflineReminderDetail,
+} from '@/lib/offline-cache'
 import type { ReminderItem as ReminderItemType, ReminderList, ReminderGroup } from '@/lib/reminder-lists'
 import type { User } from '@supabase/supabase-js'
 import {
@@ -48,6 +55,7 @@ interface UndoCheckTarget {
 
 interface Props {
   listId: string
+  familyId?: string | null
   isActive?: boolean
   user: User
   groups?: ReminderGroup[]
@@ -63,6 +71,7 @@ interface Props {
 
 export function ReminderDetailView({
   listId,
+  familyId = null,
   isActive = true,
   user,
   groups = [],
@@ -75,6 +84,8 @@ export function ReminderDetailView({
   onListGroupChange,
   onPreviewItemsChange,
 }: Props) {
+  const { isOffline, markSynced, enterOfflineFallback } = useOfflineMode()
+  const wasOfflineRef = useRef(isOffline)
   const [list, setList] = useState<ReminderList | null>(null)
   const [{ items, order: itemsReadOrder }, setItemSnapshot] = useState<{ items: DetailItem[]; order?: number }>({ items: [] })
   const [status, setStatus] = useState<DetailStatus>('loading')
@@ -261,8 +272,20 @@ export function ReminderDetailView({
       setList(result.reminderList)
       setItemSnapshot({ items: result.fetchedItems, order: result.order })
       setStatus('ready')
+      const resolvedFamilyId = familyId ?? result.reminderList.family_id
+      if (resolvedFamilyId) {
+        const now = Date.now()
+        markSynced(now)
+        void writeOfflineReminderDetail(
+          user.id,
+          resolvedFamilyId,
+          listId,
+          { list: result.reminderList, items: result.fetchedItems },
+          now
+        )
+      }
     },
-    []
+    [familyId, listId, markSynced, user.id]
   )
 
   useEffect(() => {
@@ -273,8 +296,21 @@ export function ReminderDetailView({
         if (cancelled) return
         applyLoadResult(result)
       })
-      .catch((e) => {
+      .catch(async (e) => {
         if (cancelled) return
+        if (isAccessRevokedError(e)) {
+          void clearOfflineCache().catch(() => {})
+        } else if (familyId) {
+          const snapshot = await readOfflineReminderDetail(user.id, familyId, listId)
+          if (cancelled) return
+          if (snapshot) {
+            setList(snapshot.list)
+            setItemSnapshot({ items: snapshot.items })
+            setStatus('ready')
+            enterOfflineFallback(snapshot.savedAt)
+            return
+          }
+        }
         console.error('[ReminderDetailView] initial load failed:', e)
         setList(null)
         setItems([])
@@ -284,7 +320,15 @@ export function ReminderDetailView({
     return () => {
       cancelled = true
     }
-  }, [applyLoadResult, fetchDetailData, setItems])
+  }, [applyLoadResult, enterOfflineFallback, familyId, fetchDetailData, listId, setItems, user.id])
+
+  useEffect(() => {
+    const wasOffline = wasOfflineRef.current
+    wasOfflineRef.current = isOffline
+    if (!wasOffline || isOffline) return
+    refreshList()
+    refreshItems()
+  }, [isOffline, refreshItems, refreshList])
 
   useEffect(() => {
     if (!addSession) return
@@ -335,7 +379,7 @@ export function ReminderDetailView({
     afterItemId?: string,
     optimisticId = crypto.randomUUID()
   ): Promise<ReminderItemType | null> => {
-    if (addWriteRef.current) return null
+    if (isOffline || addWriteRef.current) return null
     addWriteRef.current = true
     const optimisticItem: DetailItem = {
       id: optimisticId,
@@ -383,7 +427,7 @@ export function ReminderDetailView({
       addWriteRef.current = false
       finishItemWrite()
     }
-  }, [beginItemWrite, broadcast, finishItemWrite, listId, setItems, user.id])
+  }, [beginItemWrite, broadcast, finishItemWrite, isOffline, listId, setItems, user.id])
 
   const handleBottomAdd = useCallback(
     async (name: string) => (await handleAddItem(name)) !== null,
@@ -393,7 +437,7 @@ export function ReminderDetailView({
   const handleInlineAdd = useCallback(
     (origin: Extract<AddSession, { mode: 'inline' }>, afterItemId?: string) =>
       async (name: string): Promise<boolean> => {
-        if (addWriteRef.current) return false
+        if (isOffline || addWriteRef.current) return false
         const optimisticId = crypto.randomUUID()
         setAddSession((session) =>
           session?.mode === 'inline' && session.token === origin.token && session.anchorItemId === origin.anchorItemId
@@ -408,10 +452,11 @@ export function ReminderDetailView({
         )
         return createdItem !== null
       },
-    [handleAddItem]
+    [handleAddItem, isOffline]
   )
 
   const handleCheck = async (itemId: string, checked: boolean) => {
+    if (isOffline) return
     const previousItem = items.find((item) => item.id === itemId)
     if (!previousItem || previousItem.pending) return
     setMutationError(null)
@@ -477,6 +522,7 @@ export function ReminderDetailView({
   }
 
   const handleUndoCheck = useCallback(async () => {
+    if (isOffline) return
     if (!undoCheckTarget) return
     const target = undoCheckTarget
     target.undoState.undone = true
@@ -492,9 +538,10 @@ export function ReminderDetailView({
     if (!restored) {
       setMutationError('아이템을 되돌리지 못했어요')
     }
-  }, [handleAddItem, items, undoCheckTarget])
+  }, [handleAddItem, isOffline, items, undoCheckTarget])
 
   const handleDelete = async (itemId: string) => {
+    if (isOffline) return
     const currentStatus = deletionStatusRef.current
     setDeleteConfirmItem(null)
     const previousItem = items.find((item) => item.id === itemId)
@@ -526,6 +573,7 @@ export function ReminderDetailView({
   }
 
   const handleClearItems = async () => {
+    if (isOffline) return
     if (items.length === 0 || itemSyncRef.current.writes > 0) {
       setClearConfirmOpen(false)
       return
@@ -556,6 +604,7 @@ export function ReminderDetailView({
   }
 
   const handleRename = async (itemId: string, name: string): Promise<boolean> => {
+    if (isOffline) return false
     const previousItem = items.find((item) => item.id === itemId)
     if (!previousItem || previousItem.pending) return false
     setMutationError(null)
@@ -581,6 +630,7 @@ export function ReminderDetailView({
   }
 
   const handleDragEnd = async (event: DragEndEvent) => {
+    if (isOffline) return
     const { active, over } = event
     if (!over || active.id === over.id || hasPendingItems) return
 
@@ -620,6 +670,7 @@ export function ReminderDetailView({
   }
 
   const handleGroupChange = async (nextValue: string) => {
+    if (isOffline) return
     if (!list || groupSavingRef.current) return
 
     const nextGroupId = nextValue === '' ? null : nextValue
@@ -677,21 +728,23 @@ export function ReminderDetailView({
     })
   }, [items])
   const handleEditStart = useCallback((itemId: string) => {
+    if (isOffline) return
     setAddSession(null)
     setDeleteConfirmItem(null)
     setEditingItemId(itemId)
-  }, [])
+  }, [isOffline])
   const handleEditEnd = useCallback((itemId: string) => {
     setEditingItemId((currentItemId) => (currentItemId === itemId ? null : currentItemId))
   }, [])
   const handleOpenBottomAdd = useCallback(() => {
+    if (isOffline) return
     setDeleteConfirmItem(null)
     setEditingItemId(null)
     setAddSession({ mode: 'bottom' })
     requestAnimationFrame(() => {
       addInputRef.current?.focus()
     })
-  }, [])
+  }, [isOffline])
 
   const showFloatingAddButton =
     editingItemId === null && addSession === null
@@ -711,9 +764,10 @@ export function ReminderDetailView({
     void handleClearItems()
   }
   const handleRequestDelete = useCallback((item: DetailItem) => {
+    if (isOffline) return
     setAddSession(null)
     setDeleteConfirmItem(item)
-  }, [])
+  }, [isOffline])
 
   return (
     <div
@@ -777,8 +831,8 @@ export function ReminderDetailView({
             <button
               type="button"
               onClick={handleOpenBottomAdd}
-              disabled={clearingItems}
-              className="absolute right-4 bottom-4 z-30 flex h-11 w-11 items-center justify-center rounded-full bg-accent-700 text-white shadow-lg transition-colors dark:bg-accent-300 dark:text-stone-950 focus:outline-none focus:ring-2 focus:ring-accent-300"
+              disabled={clearingItems || isOffline}
+              className="absolute right-4 bottom-4 z-30 flex h-11 w-11 items-center justify-center rounded-full bg-accent-700 text-white shadow-lg transition-colors disabled:opacity-40 dark:bg-accent-300 dark:text-stone-950 focus:outline-none focus:ring-2 focus:ring-accent-300"
               aria-label="아이템 추가"
               data-testid="floating-add-item-button"
             >

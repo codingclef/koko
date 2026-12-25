@@ -3,6 +3,7 @@
 import { useId } from 'react'
 import { Plus, X } from 'lucide-react'
 import { useModalFocus } from '@/hooks/useModalFocus'
+import { useOfflineMode } from '@/hooks/useOfflineMode'
 import type { Calendar, CalendarEvent } from '@/lib/calendar'
 import { resolveEventDisplayColor } from '@/lib/label-colors'
 import { isEventOnDate } from '@/lib/calendar-grid'
@@ -35,6 +36,7 @@ interface Props {
 }
 
 export function DayEventsSheet({ date, events, holidays = [], calendars, onClose, onSelectEvent, onAddEvent }: Props) {
+  const { isOffline } = useOfflineMode()
   const calendarMap = new Map(calendars.map((c) => [c.id, c]))
   const titleId = useId()
   const dialogRef = useModalFocus(onClose)
@@ -72,7 +74,8 @@ export function DayEventsSheet({ date, events, holidays = [], calendars, onClose
               type="button"
               aria-label="이 날짜에 일정 추가"
               onClick={onAddEvent}
-              className="flex min-h-11 items-center gap-1 px-3 rounded-xl text-accent-700 dark:text-accent-300 text-xs font-semibold hover:bg-accent-50 dark:hover:bg-accent-950/60 transition-colors"
+              disabled={isOffline}
+              className="flex min-h-11 items-center gap-1 px-3 rounded-xl text-accent-700 dark:text-accent-300 text-xs font-semibold hover:bg-accent-50 disabled:opacity-40 dark:hover:bg-accent-950/60 transition-colors"
             >
               <Plus size={13} />
               일정 추가
