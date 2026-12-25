@@ -9,6 +9,12 @@ export interface ReleaseNote {
  */
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
   {
+    version: '0.16.1',
+    items: [
+      '첫 로그인 화면을 더 깔끔하고 따뜻하게 다듬고, 다크 모드 가독성과 약관·개인정보처리방침 안내를 개선했어요.',
+    ],
+  },
+  {
     version: '0.16.0',
     items: [
       '지하철·비행기 등 오프라인 환경에서도 최근 조회한 캘린더 일정과 리마인더 목록·상세를 읽기 전용으로 확인할 수 있어요. 연결이 복구되면 자동으로 최신 내용과 동기화돼요.',
