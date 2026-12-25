@@ -4,6 +4,7 @@ import { Suspense, useEffect } from 'react'
 import Image from 'next/image'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
+import { Lock } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { useAuth } from '@/hooks/useAuth'
 import { AppSplash } from '@/components/AppSplash'
@@ -52,7 +53,7 @@ function LoginInner() {
         className="pointer-events-none absolute -top-24 left-1/2 h-[270px] w-[440px] -translate-x-1/2 dark:hidden"
         style={{
           background:
-            'radial-gradient(ellipse at center, color-mix(in srgb, var(--accent-500) 9%, transparent) 0%, color-mix(in srgb, var(--accent-500) 2%, transparent) 54%, transparent 76%)',
+            'radial-gradient(ellipse at center, rgba(249, 115, 22, 0.09) 0%, rgba(249, 115, 22, 0.02) 54%, transparent 76%)',
         }}
       />
       <div
@@ -60,18 +61,23 @@ function LoginInner() {
         className="pointer-events-none absolute -top-20 left-1/2 hidden h-[300px] w-[460px] -translate-x-1/2 dark:block"
         style={{
           background:
-            'radial-gradient(ellipse at center, color-mix(in srgb, var(--accent-400) 16%, transparent) 0%, color-mix(in srgb, var(--accent-500) 4.5%, transparent) 52%, transparent 76%)',
+            'radial-gradient(ellipse at center, rgba(251, 146, 60, 0.16) 0%, rgba(249, 115, 22, 0.045) 52%, transparent 76%)',
         }}
       />
 
       <div className="flex-1" aria-hidden="true" />
 
       <main className="relative z-10 mx-auto w-full max-w-[340px]">
-        <div className="inline-flex items-center gap-2.5">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[11px] border border-accent-300/55 bg-accent-50 shadow-[0_2px_8px_color-mix(in_srgb,var(--accent-500)_10%,transparent)] dark:border-accent-400/30 dark:bg-accent-400/15 dark:shadow-[0_2px_10px_color-mix(in_srgb,var(--accent-500)_15%,transparent)]">
-            <Image src="/logo.webp" alt="Koko" width={24} height={24} priority className="h-6 w-6 object-contain" />
-          </div>
-          <span className="text-[16px] font-bold leading-none tracking-[-0.02em] text-stone-800 dark:text-stone-50">
+        <div className="inline-flex items-center gap-2">
+          <Image
+            src="/logo.webp"
+            alt="Koko"
+            width={32}
+            height={32}
+            priority
+            className="-ml-[3px] h-8 w-8 shrink-0 object-contain"
+          />
+          <span className="text-[17px] font-bold leading-none tracking-[-0.02em] text-stone-800 dark:text-stone-50">
             Koko
           </span>
         </div>
@@ -118,16 +124,18 @@ function LoginInner() {
             </svg>
             Google로 로그인
           </button>
+
+          <p className="mt-3.5 flex items-center justify-center gap-1.5 text-center text-[12.5px] font-medium leading-relaxed text-stone-600 dark:text-stone-300">
+            <Lock size={13} className="shrink-0 opacity-75" aria-hidden="true" />
+            <span>초대받은 가족만 사용할 수 있는 비공개 공간이에요.</span>
+          </p>
         </div>
       </main>
 
       <div className="flex-[1.3]" aria-hidden="true" />
 
       <footer className="relative z-10 mx-auto w-full max-w-[340px] pt-4 text-center">
-        <p className="text-xs leading-relaxed text-stone-500 dark:text-stone-400">
-          초대받은 가족만 사용할 수 있는 비공개 공간이에요.
-        </p>
-        <nav aria-label="법적 안내" className="mt-2 flex items-center justify-center gap-2 text-[11.5px] text-stone-500 dark:text-stone-300">
+        <nav aria-label="법적 안내" className="flex items-center justify-center gap-2 text-[11.5px] text-stone-500 dark:text-stone-400">
           <Link
             href="/privacy"
             className="underline decoration-stone-400/50 underline-offset-4 transition-colors hover:text-stone-700 dark:hover:text-stone-100"
