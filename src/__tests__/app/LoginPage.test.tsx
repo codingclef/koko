@@ -69,4 +69,13 @@ describe('LoginPage', () => {
 
     expect(mockReplace).toHaveBeenCalledWith('/calendar')
   })
+
+  it('하단에 초대제 안내와 Koko 소개·개인정보처리방침·이용약관 링크를 표시한다', () => {
+    render(<LoginPage />)
+
+    expect(screen.getByText('초대된 가족만 이용할 수 있어요.')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Koko 소개 보기' })).toHaveAttribute('href', '/about')
+    expect(screen.getByRole('link', { name: '개인정보처리방침' })).toHaveAttribute('href', '/privacy')
+    expect(screen.getByRole('link', { name: '이용약관' })).toHaveAttribute('href', '/terms')
+  })
 })

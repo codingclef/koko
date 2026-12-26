@@ -2,6 +2,7 @@
 
 import { Suspense, useEffect } from 'react'
 import Image from 'next/image'
+import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { supabase } from '@/lib/supabase'
 import { useAuth } from '@/hooks/useAuth'
@@ -77,6 +78,35 @@ function LoginInner() {
           </svg>
           Google로 로그인
         </button>
+
+        <div className="text-center text-xs leading-relaxed text-stone-500 dark:text-stone-400">
+          <p>초대된 가족만 이용할 수 있어요.</p>
+          <div className="mt-1.5 flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1">
+            <Link
+              href="/about"
+              prefetch={false}
+              className="font-semibold text-orange-600 underline underline-offset-4 hover:text-orange-700 dark:text-orange-400 dark:hover:text-orange-300"
+            >
+              Koko 소개 보기
+            </Link>
+            <span aria-hidden="true">·</span>
+            <Link
+              href="/privacy"
+              prefetch={false}
+              className="hover:text-stone-700 dark:hover:text-stone-200"
+            >
+              개인정보처리방침
+            </Link>
+            <span aria-hidden="true">·</span>
+            <Link
+              href="/terms"
+              prefetch={false}
+              className="hover:text-stone-700 dark:hover:text-stone-200"
+            >
+              이용약관
+            </Link>
+          </div>
+        </div>
       </div>
     </div>
   )
