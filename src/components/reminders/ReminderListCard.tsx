@@ -7,6 +7,7 @@ import { CSS } from '@dnd-kit/utilities'
 import type { ReminderList, ItemPreview, ReminderGroup } from '@/lib/reminder-lists'
 import { toDisplayColor } from '@/lib/label-colors'
 import { ConfirmationDialog } from '@/components/ConfirmationDialog'
+import { useOfflineMode } from '@/hooks/useOfflineMode'
 
 interface Props {
   list: ReminderList
@@ -58,6 +59,7 @@ export type ReminderRenameDraftStore = ReturnType<typeof createReminderRenameDra
 
 export function ReminderListCard({ list, group, previewItems = [], onDelete, onRename, onOpen, fallbackFocus, renameDrafts }: Props) {
   const [showActions, setShowActions] = useState(false)
+  const { isOffline } = useOfflineMode()
   const [confirming, setConfirming] = useState(false)
   const [localDrafts] = useState(createReminderRenameDraftStore)
   const store = renameDrafts ?? localDrafts
@@ -243,8 +245,9 @@ export function ReminderListCard({ list, group, previewItems = [], onDelete, onR
             aria-label={`${list.name} 더보기`}
             aria-expanded={showActions}
             aria-controls={showActions ? actionsId : undefined}
+            disabled={isOffline}
             onClick={() => setShowActions((open) => !open)}
-            className="flex h-11 w-11 items-center justify-center rounded-xl text-stone-600 hover:bg-stone-200 focus-visible:outline-2 focus-visible:outline-accent-700 dark:text-stone-400 dark:hover:bg-stone-800 dark:focus-visible:outline-accent-300"
+            className="flex h-11 w-11 items-center justify-center rounded-xl text-stone-600 hover:bg-stone-200 disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-accent-700 dark:text-stone-400 dark:hover:bg-stone-800 dark:focus-visible:outline-accent-300"
           >
             <Ellipsis size={19} aria-hidden="true" />
           </button>

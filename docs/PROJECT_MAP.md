@@ -16,10 +16,13 @@ Koko는 가족 단위로 일정을 공유하고 리마인더와 설정을 함께
 - 앱 초대 코드와 가족 초대 코드를 분리한 온보딩/합류 흐름
 - 가족 생성, 가족 이름 수정, 가족 초대 코드 공유, 다른 가족으로 합류
 - 가족 단위/캘린더 단위 가시성을 모두 지원하는 캘린더
-- 일정 생성, 수정, 삭제 API route와 reminder 원자 저장 RPC
-- 일정 변경 시 가족/캘린더 멤버 대상 push notification 전송
-- 리마인더 목록/아이템 관리, 실시간 동기화, 드래그 정렬
-- 사용자 설정: holiday countries, app theme, lunar display
+- 일반 일정 및 반복 일정(일간/주간/월간/연간/음력 매년 반복, `single`/`following`/`all` 범위 편집·삭제)
+- 일정 생성, 수정, 삭제 API route와 reminder 원자 저장 RPC, 일정 라벨 색상 및 캘린더별 기본 라벨 색상 기억
+- 일정 변경 시 가족/캘린더 멤버 대상 push notification 전송 및 매일 아침 일일 요약(`daily-digest`) 크론 푸시
+- 리마인더 그룹, 리마인더 목록/아이템 관리, 실시간 동기화, 드래그 정렬
+- 비공개 프로필/캘린더 대표 사진 API(`/api/photos`, 환경 변수 플래그 게이트) 및 Storage 자동 정리 크론
+- 가족 초대 파일럿(`/api/family/invites`) 및 1회용 앱 초대 관리(`/api/app-invite`)
+- 사용자 설정: holiday countries, app theme, lunar display, 기기별 푸시 알림 연결/재연결
 - PWA 설치, service worker, reminder cron 기반 Web Push
 - OAuth 심사 대응용 privacy / terms 페이지
 
@@ -90,12 +93,12 @@ Flow:
 ### Family And Onboarding
 
 - Family lookup API: `src/app/api/family/me/route.ts`
-- Legacy get-or-create API: `src/app/api/family/route.ts`
 - Explicit family create API: `src/app/api/family/create/route.ts`
 - Family join API: `src/app/api/family/join/route.ts`
 - Family rename API: `src/app/api/family/name/route.ts`
-- Family helpers: `src/lib/family.ts`
-- Family hook: `src/hooks/useFamily.ts`
+- Family invite pilot API: `src/app/api/family/invites/route.ts`
+- Family helpers: `src/lib/family.ts`, `src/lib/family-invite-code.ts`, `src/lib/family-invite-availability.ts`
+- Family hooks: `src/hooks/useFamily.ts`, `src/hooks/useFamilyMembers.tsx` (`FamilyMembersProvider`로 탭 간 가족 멤버 캐시/상태 공유)
 
 Current behavior:
 - `useFamily()`는 `/api/family/me`를 호출해 현재 가족과 `appRole`을 읽는다.
@@ -122,21 +125,21 @@ Current behavior:
 [일반 일정 저장과 알람](feature-map/calendar-event-save.md)에서 생성·수정 경로와 저장 실패·재조회 실패의 구분을 확인한다.
 
 - Tab container: `src/components/tabs/CalendarTab.tsx`
-- Data layer: `src/lib/calendar.ts`
-- Calendar hook: `src/hooks/useCalendars.ts`
-- Holiday hook: `src/hooks/useHolidays.ts`
-- Swipe hook: `src/hooks/useSwipe.ts`
+- Data & API helpers: `src/lib/calendar.ts`, `src/lib/event-api-helpers.ts`, `src/lib/calendar-label-preferences.ts`, `src/lib/lunar-recurrence.ts`, `src/lib/following-edit.ts`
+- Calendar hooks: `src/hooks/useCalendars.ts`, `src/hooks/useHolidays.ts`, `src/hooks/useSwipe.ts`
 - Event APIs:
   - `src/app/api/events/route.ts`
   - `src/app/api/events/[id]/route.ts`
 - Key UI:
+  - `src/components/calendar/CalendarTabHeader.tsx`
   - `src/components/calendar/CalendarGrid.tsx`
   - `src/components/calendar/CalendarFilter.tsx`
   - `src/components/calendar/CalendarListSheet.tsx`
   - `src/components/calendar/CalendarDetailScreen.tsx`
   - `src/components/calendar/DayEventsSheet.tsx`
   - `src/components/calendar/EventDetailSheet.tsx`
-  - `src/components/calendar/EventFormModal.tsx`
+  - `src/components/calendar/EventFormModal.tsx` (`EventFormModalWithReminders`, `EventLabelColorSection`, `EventReminderSection`, `EventFormDialogs`, `event-form-utils`)
+  - `src/components/calendar/RecurrencePickerSheet.tsx`, `RecurrenceCustomModal.tsx`, `RecurrenceScopeSheet.tsx`
   - `src/components/calendar/CalendarFormModal.tsx`
   - `src/components/calendar/TimeWheelPicker.tsx`
   - `src/components/calendar/YearMonthPickerSheet.tsx`
@@ -155,7 +158,8 @@ Current behavior:
 ### Reminders
 
 - Tab container: `src/components/tabs/ReminderTab.tsx`
-- Detail view: `src/components/reminders/ReminderDetailView.tsx`
+- Detail view: `src/components/reminders/ReminderDetailView.tsx` (`ReminderDetailHeader`, `ReminderDetailItemList`, `ReminderDetailStateView`, `ReminderDetailDialogs`, `reminder-detail-utils`)
+- Group management: `src/components/reminders/ReminderGroupListSheet.tsx` (`ReminderGroupDetailScreen`, `ReminderGroupDeleteSection`, `ReminderGroupListRow`, `reminder-group-sheet-utils`)
 - Bridge route: `src/app/reminders/[id]/page.tsx`
 - Data layer: `src/lib/reminder-lists.ts`
 - Key UI:
@@ -176,6 +180,8 @@ Current behavior:
 ### Settings And Preferences
 
 - Tab container: `src/components/tabs/SettingsTab.tsx`
+- Subviews & primitives: `src/components/settings/*` (`SettingsMainView`, `SettingsAccountView`, `SettingsFamilyView`, `SettingsJoinView`, `SettingsHolidaysView`, `SettingsNotificationView`, `SettingsAppearanceView`, `SettingsPrimitives`)
+- Family invite panel: `src/components/tabs/FamilyInvitePanel.tsx`
 - Preferences helpers: `src/lib/preferences.ts`
 - Preferences hook: `src/hooks/useUserPreferences.ts`
 - Push registration: `src/lib/push.ts`
@@ -196,11 +202,12 @@ Current behavior:
 ### Realtime And Push
 
 - Realtime hook: `src/hooks/useRealtimeSync.ts`
-- Push notification helpers: `src/lib/push-utils.ts`
+- Push notification helpers: `src/lib/push-utils.ts`, `src/lib/daily-digest-delivery.ts`, `src/lib/daily-digest-pagination.ts`, `src/lib/daily-digest-transport.ts`
 - Web Push sender: `src/lib/webpush.ts`
-- Push subscription API: `src/app/api/push/subscribe/route.ts`
+- Push subscription APIs: `src/app/api/push/subscribe/route.ts`, `src/app/api/push/disconnect/route.ts`
 - Push test API: `src/app/api/push/test/route.ts`
-- Reminder cron API: `src/app/api/cron/send-reminders/route.ts`
+- Cron APIs: `src/app/api/cron/send-reminders/route.ts`, `src/app/api/cron/cleanup-reminders/route.ts`, `src/app/api/cron/daily-digest/route.ts`, `src/app/api/cron/photo-cleanup/route.ts`
+- Private photos: `src/app/api/photos/route.ts`, `src/components/photos/*`, `src/hooks/usePhoto.ts`, `src/lib/photo-*.ts` (`docs/private-photos-release.md` 참고)
 - Service worker: `public/sw.js`
 - Manifest: `public/manifest.json`
 

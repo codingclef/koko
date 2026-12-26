@@ -3,6 +3,7 @@ import { supabaseAdmin } from '@/lib/supabase-admin'
 import { createDigestSender, mapDigestRecipients } from '@/lib/daily-digest-delivery'
 import { isAuthorizedCronRequest } from '@/lib/cron-auth'
 import { DigestReadBudget, digestChunks, readDigestPages, type DigestKey } from '@/lib/daily-digest-pagination'
+import { APP_TIME_ZONE, getTodayInReminderTimeZone } from '@/lib/reminders'
 
 type EventRow = {
   id: string
@@ -16,9 +17,8 @@ type EventRow = {
 
 type PushSubRow = { id: string; endpoint: string; p256dh: string; auth: string }
 
-function getTodayKST(): { start: string; end: string; date: string } {
-  const nowKST = new Date(Date.now() + 9 * 60 * 60 * 1000)
-  const dateStr = nowKST.toISOString().slice(0, 10)
+function getTodayRange(): { start: string; end: string; date: string } {
+  const dateStr = getTodayInReminderTimeZone()
   return {
     start: `${dateStr}T00:00:00+09:00`,
     end: `${dateStr}T23:59:59+09:00`,
@@ -30,7 +30,7 @@ function formatTime(isoString: string): string {
   return new Date(isoString).toLocaleTimeString('ko-KR', {
     hour: '2-digit',
     minute: '2-digit',
-    timeZone: 'Asia/Seoul',
+    timeZone: APP_TIME_ZONE,
   })
 }
 
@@ -111,7 +111,7 @@ function digestJson(body: Record<string, unknown>, status = 200) {
 }
 
 function createSkippedReasons(alreadySent = 0) {
-  return { alreadySent, noSubscriptions: 0, noEvents: 0, claimConflict: 0, claimError: 0, pushNoDelivery: 0, pushError: 0 }
+  return { alreadySent, disabled: 0, noSubscriptions: 0, noEvents: 0, claimConflict: 0, claimError: 0, pushNoDelivery: 0, pushError: 0 }
 }
 
 function digestResult(sentUsers: number, skippedReasons: ReturnType<typeof createSkippedReasons>) {
@@ -138,7 +138,7 @@ async function handleDailyDigest(req: NextRequest) {
 }
 
 async function runDailyDigest() {
-  const { start: todayStart, end: todayEnd, date: sentDate } = getTodayKST()
+  const { start: todayStart, end: todayEnd, date: sentDate } = getTodayRange()
 
   const budget = new DigestReadBudget()
   const discoveredSubs = await readDigestPages<{ id: string; user_id: string | null }>(budget, (after, limit) => {
@@ -160,7 +160,7 @@ async function runDailyDigest() {
   const skippedReasons = createSkippedReasons(allUserIds.length - pendingUserIds.length)
   if (pendingUserIds.length === 0) return digestResult(0, skippedReasons)
 
-  const [memberRows, calMemberRows, allSubsRows] = await Promise.all([
+  const [memberRows, calMemberRows, allSubsRows, prefRows] = await Promise.all([
     readScopedPages<{ user_id: string; family_id: string }>(budget, pendingUserIds, (ids, after, limit) => {
       const query = supabaseAdmin.from('family_members').select('user_id, family_id').in('user_id', ids)
       if (after) query.gt('user_id', after[0])
@@ -177,7 +177,16 @@ async function runDailyDigest() {
       if (after) query.gt('id', after[0])
       return query.order('id').limit(limit)
     }, (row) => [row.id], (row) => row.user_id),
+    readScopedPages<{ user_id: string; notify_daily_digest: boolean }>(budget, pendingUserIds, (ids, after, limit) => {
+      const query = supabaseAdmin.from('user_preferences').select('user_id, notify_daily_digest').in('user_id', ids)
+      if (after) query.gt('user_id', after[0])
+      return query.order('user_id').limit(limit)
+    }, (row) => [row.user_id], (row) => row.user_id),
   ])
+
+  const disabledDigestUsers = new Set(
+    prefRows.filter((row) => row.notify_daily_digest === false).map((row) => row.user_id)
+  )
 
   const userFamilyMap = new Map<string, string>()
   for (const row of memberRows) {
@@ -235,6 +244,7 @@ async function runDailyDigest() {
 
   const send = createDigestSender()
   const outcomes = await mapDigestRecipients(pendingUserIds, async (userId): Promise<PendingOutcome> => {
+    if (disabledDigestUsers.has(userId)) return 'disabled'
     const familyId = userFamilyMap.get(userId)
     const myCalendarIds = userCalendarMap.get(userId)
     const userSubs = subsByUser.get(userId)

@@ -7,6 +7,7 @@ import {
   getCalendarMembersForCalendars,
   getFamilyMembers,
   getEventsByRange,
+  getCalendarEventsForExport,
   getEventSuggestions,
   getReminders,
   moveEventToDate,
@@ -15,7 +16,7 @@ import {
 function makeChain(result: { data: unknown; error: unknown }) {
   const p = Promise.resolve(result)
   const chain: Record<string, unknown> = {}
-  ;['select', 'insert', 'update', 'delete', 'eq', 'neq', 'in', 'gte', 'lte', 'lt', 'or', 'order', 'is', 'ilike', 'limit'].forEach((m) => {
+  ;['select', 'insert', 'update', 'delete', 'eq', 'neq', 'in', 'gte', 'lte', 'lt', 'or', 'order', 'is', 'ilike', 'limit', 'range'].forEach((m) => {
     chain[m] = jest.fn().mockReturnValue(chain)
   })
   chain.single = jest.fn().mockReturnValue(p)
@@ -323,5 +324,69 @@ describe('getReminders', () => {
   it('data가 null이면 빈 배열을 반환한다', async () => {
     mockFrom.mockReturnValue(makeChain({ data: null, error: null }))
     expect(await getReminders('evt-1')).toEqual([])
+  })
+})
+
+// ── getCalendarEventsForExport ────────────────────────────
+
+describe('getCalendarEventsForExport', () => {
+  it('가족 전체 일정(calendarId=null)을 취소 제외 조건으로 조회한다', async () => {
+    const events = [{ id: 'evt-1', start_at: '2026-12-24T05:00:00Z', title: '가족 모임' }]
+    const chain = makeChain({ data: events, error: null })
+    mockFrom.mockReturnValue(chain)
+
+    const result = await getCalendarEventsForExport('fam-1', null)
+
+    expect(result).toEqual(events)
+    expect(mockFrom).toHaveBeenCalledWith('events')
+    expect(chain.eq).toHaveBeenCalledWith('family_id', 'fam-1')
+    expect(chain.eq).toHaveBeenCalledWith('is_cancelled', false)
+    expect(chain.is).toHaveBeenCalledWith('calendar_id', null)
+    expect(chain.order).toHaveBeenCalledWith('start_at', { ascending: true })
+    expect(chain.order).toHaveBeenCalledWith('id', { ascending: true })
+    expect(chain.limit).toHaveBeenCalledWith(500)
+  })
+
+  it('개별 캘린더 일정이 500건 이상이면 커서 기반 페이지네이션으로 이어서 조회하고 중복 ID를 제거한다', async () => {
+    const firstPage = Array.from({ length: 500 }, (_, i) => ({
+      id: `evt-${i}`,
+      start_at: '2026-12-24T05:00:00Z',
+    }))
+    const secondPage = [
+      { id: 'evt-499', start_at: '2026-12-24T05:00:00Z' }, // duplicate guard
+      { id: 'evt-500', start_at: '2026-12-25T05:00:00Z' },
+    ]
+    const chain1 = makeChain({ data: firstPage, error: null })
+    const chain2 = makeChain({ data: secondPage, error: null })
+    mockFrom.mockReturnValueOnce(chain1).mockReturnValueOnce(chain2)
+
+    const result = await getCalendarEventsForExport('fam-1', 'cal-1')
+
+    expect(result).toHaveLength(501)
+    expect(chain1.eq).toHaveBeenCalledWith('calendar_id', 'cal-1')
+    expect(chain1.or).not.toHaveBeenCalled()
+    expect(chain2.or).toHaveBeenCalledWith(
+      'start_at.gt."2026-12-24T05:00:00Z",and(start_at.eq."2026-12-24T05:00:00Z",id.gt."evt-499")'
+    )
+  })
+
+  it('정확히 500건인 경우 빈 다음 페이지에서 깔끔하게 종료한다', async () => {
+    const firstPage = Array.from({ length: 500 }, (_, i) => ({
+      id: `evt-${i}`,
+      start_at: '2026-12-24T05:00:00Z',
+    }))
+    mockFrom
+      .mockReturnValueOnce(makeChain({ data: firstPage, error: null }))
+      .mockReturnValueOnce(makeChain({ data: [], error: null }))
+
+    const result = await getCalendarEventsForExport('fam-1', 'cal-1')
+
+    expect(result).toHaveLength(500)
+    expect(mockFrom).toHaveBeenCalledTimes(2)
+  })
+
+  it('조회 오류 시 예외를 던진다', async () => {
+    mockFrom.mockReturnValue(makeChain({ data: null, error: { message: 'db fail' } }))
+    await expect(getCalendarEventsForExport('fam-1', 'cal-1')).rejects.toEqual({ message: 'db fail' })
   })
 })

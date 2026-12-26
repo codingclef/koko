@@ -1,9 +1,11 @@
 'use client'
 
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import { Bell, Pencil, Trash2, X, Calendar as CalendarIcon, Clock, RefreshCw } from 'lucide-react'
+import { Bell, Copy, Pencil, Trash2, X, Calendar as CalendarIcon, Clock, RefreshCw } from 'lucide-react'
+import { Photo } from '@/components/photos/Photo'
 import { useAsyncData } from '@/hooks/useAsyncData'
 import { useModalFocus } from '@/hooks/useModalFocus'
+import { useOfflineMode } from '@/hooks/useOfflineMode'
 import { getRecurrenceRule, getReminders, type Calendar, type CalendarEvent, type EventReminder } from '@/lib/calendar'
 import { formatReminderOffset } from '@/lib/event-reminder-options'
 import { getReminderTriggerAt, REMINDER_DATE_FORMAT } from '@/lib/reminders'
@@ -24,12 +26,15 @@ function formatDatetime(isoString: string, isAllDay: boolean): string {
 interface Props {
   event: CalendarEvent
   calendars: Calendar[]
+  creatorName?: string | null
   onClose: () => void
   onEdit: () => void
+  onDuplicate?: () => void
   onDelete: () => Promise<void | false>
 }
 
-export function EventDetailSheet({ event, calendars, onClose, onEdit, onDelete }: Props) {
+export function EventDetailSheet({ event, calendars, creatorName, onClose, onEdit, onDuplicate, onDelete }: Props) {
+  const { isOffline } = useOfflineMode()
   const [recurrenceRule, setRecurrenceRule] = useState<RecurrenceRule | null>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [deleting, setDeleting] = useState(false)
@@ -56,6 +61,8 @@ export function EventDetailSheet({ event, calendars, onClose, onEdit, onDelete }
   }, [confirmDelete])
 
   const cal = event.calendar_id ? calendars.find((c) => c.id === event.calendar_id) : null
+  const trimmedCreatorName = creatorName?.trim() || null
+  const creatorInitial = trimmedCreatorName ? Array.from(trimmedCreatorName)[0]?.toUpperCase() : null
 
   useEffect(() => {
     if (!event.series_id) {
@@ -144,6 +151,27 @@ export function EventDetailSheet({ event, calendars, onClose, onEdit, onDelete }
             </div>
           )}
 
+          {/* 작성자 */}
+          {trimmedCreatorName && (
+            <div className="flex items-center gap-3">
+              <span
+                aria-hidden="true"
+                className="grid size-5 shrink-0 place-items-center overflow-hidden rounded-full bg-stone-200 text-[11px] font-bold text-stone-700 dark:bg-stone-700 dark:text-stone-200"
+              >
+                {event.created_by ? (
+                  <Photo tab="calendar" kind="profile" id={event.created_by}>
+                    {creatorInitial}
+                  </Photo>
+                ) : (
+                  creatorInitial
+                )}
+              </span>
+              <span className="text-sm text-stone-600 dark:text-stone-300">
+                작성자 · {trimmedCreatorName}
+              </span>
+            </div>
+          )}
+
           {recurrenceRule && (
             <div className="flex items-start gap-3">
               <RefreshCw size={16} className="text-stone-600 dark:text-stone-400 mt-0.5 shrink-0" />
@@ -187,7 +215,7 @@ export function EventDetailSheet({ event, calendars, onClose, onEdit, onDelete }
               <button
                 type="button"
                 onClick={handleDelete}
-                disabled={deleting}
+                disabled={deleting || isOffline}
                 className="min-h-11 flex-1 rounded-xl bg-red-700 text-white dark:bg-red-300 dark:text-red-950 text-sm font-semibold disabled:opacity-50"
               >
                 {deleting ? '삭제 중…' : '삭제 확인'}
@@ -199,19 +227,34 @@ export function EventDetailSheet({ event, calendars, onClose, onEdit, onDelete }
                 ref={deleteButtonRef}
                 type="button"
                 onClick={() => setConfirmDelete(true)}
-                className="flex min-h-11 items-center justify-center gap-1.5 rounded-xl px-2 text-sm font-medium text-red-700 hover:bg-red-50 dark:text-red-300 dark:hover:bg-red-950/50"
+                disabled={isOffline}
+                className="flex min-h-11 items-center justify-center gap-1.5 rounded-xl px-2 text-sm font-medium text-red-700 hover:bg-red-50 disabled:opacity-40 dark:text-red-300 dark:hover:bg-red-950/50"
               >
                 <Trash2 size={15} />
                 일정 삭제
               </button>
-              <button
-                type="button"
-                onClick={onEdit}
-                className="flex min-h-11 items-center justify-center gap-1.5 rounded-xl bg-accent-700 px-4 text-sm font-semibold text-white hover:brightness-90 dark:bg-accent-300 dark:text-stone-950 dark:hover:brightness-110"
-              >
-                <Pencil size={15} />
-                일정 수정
-              </button>
+              <div className="flex items-center gap-2">
+                {onDuplicate && (
+                  <button
+                    type="button"
+                    onClick={onDuplicate}
+                    disabled={isOffline}
+                    className="flex min-h-11 items-center justify-center gap-1.5 rounded-xl bg-stone-100 px-3 text-sm font-semibold text-stone-700 hover:bg-stone-200 disabled:opacity-40 dark:bg-stone-800 dark:text-stone-200 dark:hover:bg-stone-700"
+                  >
+                    <Copy size={15} />
+                    복제
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={onEdit}
+                  disabled={isOffline}
+                  className="flex min-h-11 items-center justify-center gap-1.5 rounded-xl bg-accent-700 px-4 text-sm font-semibold text-white hover:brightness-90 disabled:opacity-40 dark:bg-accent-300 dark:text-stone-950 dark:hover:brightness-110"
+                >
+                  <Pencil size={15} />
+                  일정 수정
+                </button>
+              </div>
             </div>
           )}
         </div>
@@ -221,11 +264,16 @@ export function EventDetailSheet({ event, calendars, onClose, onEdit, onDelete }
 }
 
 function EventReminders({ event }: { event: CalendarEvent }) {
+  const { isOffline } = useOfflineMode()
   const { value: reminders, error, loading, reload } = useAsyncData<EventReminder[]>({
-    enabled: true,
+    enabled: !isOffline,
     initialValue: [],
     load: () => getReminders(event.id),
   })
+
+  if (isOffline) {
+    return null
+  }
 
   if (error) {
     return (

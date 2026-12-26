@@ -112,7 +112,7 @@ describe('POST /api/events (recurring)', () => {
     startAt: '2026-04-17T09:00:00.000Z',
     endAt: '2026-04-17T10:00:00.000Z',
     isAllDay: false,
-    reminderMinutes: [],
+    reminderOffsets: [],
     recurrence: { freq: 'weekly', interval: 1, daysOfWeek: [5] },
   }
 
@@ -199,7 +199,7 @@ describe('PATCH /api/events/[id] (regular -> recurring)', () => {
     localStartDate: '2099-04-17',
     localEndDate: '2099-04-17',
     isAllDay: false,
-    reminderMinutes: [10],
+    reminderOffsets: [10],
     labelColor: null,
     recurrence: { freq: 'weekly', interval: 1 },
   }
@@ -419,13 +419,13 @@ describe('PATCH /api/events/[id] (series scope)', () => {
     )
   })
 
-  it('반복 일정의 reminderMinutes만 변경하면 알림을 보내지 않는다', async () => {
+  it('반복 일정의 reminderOffsets만 변경하면 알림을 보내지 않는다', async () => {
     mockRpc.mockResolvedValue({
       data: { is_changed: false, family_id: FAMILY_ID, new_calendar_id: null, new_title: '회의', new_start_at: '2026-04-17T09:00:00Z', series_id: SERIES_ID },
       error: null,
     })
     const body = {
-      reminderMinutes: [30],
+      reminderOffsets: [30],
       scope: 'all',
       anchorOccurrenceDate: '2026-04-17',
       localStartDate: '2026-04-17',
@@ -815,7 +815,7 @@ describe('lunar yearly recurrence API', () => {
     const res = await POST(makeRequest('POST', 'http://localhost/api/events', {
       calendarId: null, title: '추석', description: null,
       startAt: '2026-09-25T00:00:00.000Z', endAt: '2026-09-25T00:00:00.000Z',
-      isAllDay: true, reminderMinutes: [],
+      isAllDay: true, reminderOffsets: [],
       recurrence: { freq: 'lunar_yearly', interval: 1, lunarMonth: 8, lunarDay: 15, lunarLeap: false, endDate: '2030-12-31' },
     }))
     expect(res.status).toBe(201)
@@ -830,7 +830,7 @@ describe('lunar yearly recurrence API', () => {
     const res = await POST(makeRequest('POST', 'http://localhost/api/events', {
       calendarId: null, title: '추석', description: null,
       startAt: '2026-09-25T00:00:00.000Z', endAt: '2026-09-25T00:00:00.000Z',
-      isAllDay: true, reminderMinutes: [],
+      isAllDay: true, reminderOffsets: [],
       recurrence: { freq: 'lunar_yearly', interval: 2 },
     }))
     expect(res.status).toBe(400)
@@ -846,7 +846,7 @@ describe('lunar yearly recurrence API', () => {
       calendarId: null, title: '추석', description: null,
       startAt: '2027-09-15T00:00:00.000Z', endAt: '2027-09-15T00:00:00.000Z',
       localStartDate: '2027-09-15', localEndDate: '2027-09-15',
-      isAllDay: true, reminderMinutes: [],
+      isAllDay: true, reminderOffsets: [],
       recurrence: { freq: 'lunar_yearly', interval: 1, lunarMonth: 8, lunarDay: 15, lunarLeap: false, endDate: '2030-12-31' },
     }), makeParams(EVENT_ID))
     expect(res.status).toBe(204)

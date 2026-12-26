@@ -51,6 +51,8 @@ describe('useUserPreferences', () => {
       app_theme: 'tangerine',
       show_lunar: false,
       last_label_color: null,
+      notify_event_changes: true,
+      notify_daily_digest: true,
       created_at: '',
       updated_at: '',
     }
@@ -86,6 +88,8 @@ describe('useUserPreferences', () => {
       app_theme: 'tangerine',
       show_lunar: false,
       last_label_color: null,
+      notify_event_changes: true,
+      notify_daily_digest: true,
       created_at: '',
       updated_at: '',
     }
@@ -109,6 +113,8 @@ describe('useUserPreferences', () => {
       app_theme: 'ocean',
       show_lunar: false,
       last_label_color: null,
+      notify_event_changes: true,
+      notify_daily_digest: true,
       created_at: '',
       updated_at: '',
     }
@@ -135,6 +141,8 @@ describe('useUserPreferences', () => {
       app_theme: 'violet',
       show_lunar: false,
       last_label_color: null,
+      notify_event_changes: true,
+      notify_daily_digest: true,
       created_at: '',
       updated_at: '',
     }
@@ -153,7 +161,7 @@ describe('useUserPreferences', () => {
   it('늦은 라벨 응답은 새 테마나 변경된 계정의 설정을 덮어쓰지 않는다', async () => {
     const original = {
       user_id: 'user-1', holiday_countries: ['KR'], app_theme: 'ocean', show_lunar: false,
-      last_label_color: null, created_at: '', updated_at: '',
+      last_label_color: null, notify_event_changes: true, notify_daily_digest: true, created_at: '', updated_at: '',
     }
     const changed = { ...original, app_theme: 'celadon' }
     const other = { ...original, user_id: 'user-2', app_theme: 'rose' }
@@ -202,6 +210,8 @@ describe('useUserPreferences', () => {
       app_theme: 'ocean',
       show_lunar: false,
       last_label_color: null,
+      notify_event_changes: true,
+      notify_daily_digest: true,
       created_at: '',
       updated_at: '',
     }

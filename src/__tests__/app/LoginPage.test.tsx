@@ -70,12 +70,22 @@ describe('LoginPage', () => {
     expect(mockReplace).toHaveBeenCalledWith('/calendar')
   })
 
-  it('하단에 초대제 안내와 Koko 소개·개인정보처리방침·이용약관 링크를 표시한다', () => {
+  it('첫 로그인 화면에 브랜드 헤드라인, Google 로그인 버튼, 비공개 안내와 약관 링크를 표시한다', () => {
     render(<LoginPage />)
 
-    expect(screen.getByText('초대된 가족만 이용할 수 있어요.')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('우리 가족의 하루를한곳에 담아두세요')
+    expect(screen.getByRole('button', { name: 'Google로 로그인' })).toBeInTheDocument()
+    expect(screen.getByText('초대받은 가족만 사용할 수 있는 비공개 공간이에요.')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Koko 소개 보기' })).toHaveAttribute('href', '/about')
     expect(screen.getByRole('link', { name: '개인정보처리방침' })).toHaveAttribute('href', '/privacy')
     expect(screen.getByRole('link', { name: '이용약관' })).toHaveAttribute('href', '/terms')
+  })
+
+  it('unauthorized 에러 시 초대 전용 안내 배너를 표시한다', () => {
+    mockErrorParam = 'unauthorized'
+
+    render(<LoginPage />)
+
+    expect(screen.getByRole('alert')).toHaveTextContent('이 서비스는 초대된 가족만 이용할 수 있어요')
   })
 })

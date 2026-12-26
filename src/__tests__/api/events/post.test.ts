@@ -50,7 +50,7 @@ const baseBody = {
   startAt: '2026-04-15T09:00:00.000Z',
   endAt: null,
   isAllDay: false,
-  reminderMinutes: [],
+  reminderOffsets: [],
 }
 
 beforeEach(() => {
@@ -95,10 +95,13 @@ describe('POST /api/events', () => {
     expect(res.status).toBe(201)
     const json = await res.json() as { id: string }
     expect(json.id).toBe('evt-1')
+    expect(mockSendEventNotification).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'created', eventId: 'evt-1' })
+    )
   })
 
   it('create_event_authorized RPC를 호출한다', async () => {
-    await POST(makeRequest({ ...baseBody, reminderMinutes: [30, 60] }))
+    await POST(makeRequest({ ...baseBody, reminderOffsets: [30, 60] }))
     expect(mockRpc).toHaveBeenCalledWith(
       'create_event_authorized',
       expect.objectContaining({ p_reminder_minutes: [30, 60] })

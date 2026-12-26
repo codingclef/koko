@@ -39,8 +39,6 @@ export const CALENDAR_COLOR_NAMES: Record<string, string> = {
   '#eab308': '노란색',
 }
 
-export { LABEL_COLORS, LABEL_COLOR_NAMES } from './label-colors'
-
 export function moveEventToDate(event: CalendarEvent, targetDate: Date): CalendarEvent {
   const start = new Date(event.start_at)
   if (
@@ -179,6 +177,54 @@ export async function getEventsByRange(
 
   if (error) throw error
   return data ?? []
+}
+
+export async function getCalendarEventsForExport(
+  familyId: string,
+  calendarId: string | null
+): Promise<CalendarEvent[]> {
+  const events: CalendarEvent[] = []
+  const seenIds = new Set<string>()
+  const pageSize = 500
+  const maxPages = 200
+  let cursor: { start_at: string; id: string } | null = null
+
+  for (let page = 0; page < maxPages; page += 1) {
+    let query = supabase
+      .from('events')
+      .select('*')
+      .eq('family_id', familyId)
+      .eq('is_cancelled', false)
+
+    query = calendarId === null
+      ? query.is('calendar_id', null)
+      : query.eq('calendar_id', calendarId)
+
+    if (cursor) {
+      query = query.or(
+        `start_at.gt."${cursor.start_at}",and(start_at.eq."${cursor.start_at}",id.gt."${cursor.id}")`
+      )
+    }
+
+    const { data, error } = await query
+      .order('start_at', { ascending: true })
+      .order('id', { ascending: true })
+      .limit(pageSize)
+
+    if (error) throw error
+    const rows = data ?? []
+    for (const row of rows) {
+      if (seenIds.has(row.id)) continue
+      seenIds.add(row.id)
+      events.push(row)
+    }
+    if (rows.length < pageSize) return events
+
+    const last = rows[rows.length - 1]
+    cursor = { start_at: last.start_at, id: last.id }
+  }
+
+  return events
 }
 
 export async function getEventSuggestions(

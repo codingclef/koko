@@ -7,6 +7,11 @@ jest.mock('@/lib/calendar', () => ({
   REMINDER_OPTIONS: [],
 }))
 
+const mockUsePhoto = jest.fn()
+jest.mock('@/hooks/usePhoto', () => ({
+  usePhoto: (...args: unknown[]) => mockUsePhoto(...args),
+}))
+
 const { getRecurrenceRule, getReminders } = jest.requireMock('@/lib/calendar') as {
   getReminders: jest.Mock
   getRecurrenceRule: jest.Mock
@@ -60,6 +65,7 @@ describe('EventDetailSheet', () => {
   beforeEach(() => {
     jest.clearAllMocks()
     getRecurrenceRule.mockResolvedValue(null)
+    mockUsePhoto.mockReturnValue({ enabled: false, write: jest.fn(), reload: jest.fn() })
   })
 
   it('알람만 재조회하고 중복 클릭을 막으며 재실패 후에도 복구한다', async () => {
@@ -185,5 +191,94 @@ describe('EventDetailSheet', () => {
     expect(note.firstChild?.nodeValue).toBe('첫 줄\n둘째 줄')
     expect(note).toHaveClass('whitespace-pre-wrap')
     expect(note).toHaveClass('break-words')
+  })
+
+  it('작성자 이름이 있으면 이니셜과 작성자 정보를 표시하고 없으면 생략한다', () => {
+    const { rerender } = render(<EventDetailSheet {...defaultProps} creatorName="민지" />)
+    expect(screen.getByText('작성자 · 민지')).toBeInTheDocument()
+    expect(screen.getByText('민')).toBeInTheDocument()
+
+    rerender(<EventDetailSheet {...defaultProps} creatorName={null} />)
+    expect(screen.queryByText(/작성자 ·/)).not.toBeInTheDocument()
+
+    rerender(<EventDetailSheet {...defaultProps} creatorName="   " />)
+    expect(screen.queryByText(/작성자 ·/)).not.toBeInTheDocument()
+  })
+
+  it('작성자의 공개 프로필 사진이 있으면 사진을 표시하고 비공개이거나 created_by가 없으면 이니셜을 표시한다', () => {
+    mockUsePhoto.mockReturnValue({
+      src: 'blob:creator-photo',
+      revision: 'rev-1',
+      shared: true,
+      enabled: true,
+      write: jest.fn(),
+      reload: jest.fn(),
+    })
+
+    const { container, rerender } = render(<EventDetailSheet {...defaultProps} creatorName="Jay" />)
+    expect(mockUsePhoto).toHaveBeenCalledWith({ tab: 'calendar', kind: 'profile', id: 'user-1' })
+    const img = container.querySelector('img')
+    expect(img).not.toBeNull()
+    expect(img).toHaveAttribute('src', 'blob:creator-photo')
+    expect(screen.queryByText('J')).not.toBeInTheDocument()
+
+    // 비공개 프로필 사진은 공유 화면에서 노출하지 않고 이니셜 폴백을 유지한다
+    mockUsePhoto.mockReturnValue({
+      src: 'blob:private-photo',
+      revision: 'rev-2',
+      shared: false,
+      enabled: true,
+      write: jest.fn(),
+      reload: jest.fn(),
+    })
+    rerender(<EventDetailSheet {...defaultProps} creatorName="Jay" />)
+    expect(container.querySelector('img')).toBeNull()
+    expect(screen.getByText('J')).toBeInTheDocument()
+
+    // 타 가족 구성원의 공개 프로필은 서버가 revision/shared 헤더를 생략하므로 revision: null 형태로도 정상 표시된다
+    mockUsePhoto.mockClear()
+    mockUsePhoto.mockReturnValue({
+      src: 'blob:other-member-photo',
+      revision: null,
+      shared: false,
+      enabled: true,
+      write: jest.fn(),
+      reload: jest.fn(),
+    })
+    rerender(
+      <EventDetailSheet
+        {...defaultProps}
+        event={{ ...defaultProps.event, id: 'evt-2', created_by: 'user-2' }}
+        creatorName="민지"
+      />
+    )
+    expect(mockUsePhoto).toHaveBeenCalledWith({ tab: 'calendar', kind: 'profile', id: 'user-2' })
+    const otherImg = container.querySelector('img')
+    expect(otherImg).not.toBeNull()
+    expect(otherImg).toHaveAttribute('src', 'blob:other-member-photo')
+
+    // created_by가 비어 있으면 Photo 조회 없이 이니셜만 표시한다
+    mockUsePhoto.mockClear()
+    rerender(
+      <EventDetailSheet
+        {...defaultProps}
+        event={{ ...defaultProps.event, created_by: '' }}
+        creatorName="Jay"
+      />
+    )
+    expect(mockUsePhoto).not.toHaveBeenCalled()
+    expect(screen.getByText('J')).toBeInTheDocument()
+  })
+
+  it('복제 버튼 클릭 시 onDuplicate를 호출하고 onDuplicate가 없으면 숨긴다', () => {
+    const onDuplicate = jest.fn()
+    const { rerender } = render(<EventDetailSheet {...defaultProps} onDuplicate={onDuplicate} />)
+
+    const duplicateButton = screen.getByRole('button', { name: '복제' })
+    fireEvent.click(duplicateButton)
+    expect(onDuplicate).toHaveBeenCalledTimes(1)
+
+    rerender(<EventDetailSheet {...defaultProps} />)
+    expect(screen.queryByRole('button', { name: '복제' })).not.toBeInTheDocument()
   })
 })

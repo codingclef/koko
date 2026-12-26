@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { Plus, ListChecks, AlertTriangle, ListFilter } from 'lucide-react'
+import { Plus, ListChecks, AlertTriangle, ListFilter, Search } from 'lucide-react'
 import {
   DndContext,
   PointerSensor,
@@ -26,17 +26,24 @@ import {
   renameReminderList,
   reorderReminderLists,
 } from '@/lib/reminder-lists'
-import { getFamilyMembers, type FamilyMember } from '@/lib/calendar'
+import { getFamilyMembers } from '@/lib/calendar'
+import { useFamilyMembers } from '@/hooks/useFamilyMembers'
 import { ReminderListCard, createReminderRenameDraftStore, type ReminderRenameDraftStore } from '@/components/reminders/ReminderListCard'
 import { ReminderDetailView, type ReminderPreviewRead } from '@/components/reminders/ReminderDetailView'
 import { CreateReminderListModal } from '@/components/reminders/CreateReminderListModal'
 import { ReminderGroupListSheet } from '@/components/reminders/ReminderGroupListSheet'
 import { DeletionStatus, type DeletionStatusHandle } from '@/components/reminders/DeletionStatus'
 import { useRealtimeSync } from '@/hooks/useRealtimeSync'
+import { useOfflineMode } from '@/hooks/useOfflineMode'
+import {
+  clearOfflineCache,
+  readOfflineReminderLists,
+  writeOfflineReminderLists,
+} from '@/lib/offline-cache'
 import type { DeleteReminderGroupResult, ReminderListWithPreview, ListType, ReminderItem, ReminderGroup } from '@/lib/reminder-lists'
 import { toDisplayColor } from '@/lib/label-colors'
 
-type Props = AuthState & { isActive?: boolean }
+type Props = AuthState & { isActive?: boolean; onOpenSearch?: () => void }
 type ReminderGroupFilter = 'all' | 'family' | string
 
 function isReminderReadAccessError(error: unknown) {
@@ -61,15 +68,36 @@ export function ReminderTab(props: Props) {
   return <ScopedReminderTab key={scope ?? 'unscoped'} {...props} />
 }
 
-function ScopedReminderTab({ user, familyId, isActive = true }: Props) {
+function ScopedReminderTab({ user, familyId, isActive = true, onOpenSearch }: Props) {
   const router = useRouter()
   const searchParams = useSearchParams()
+  const { isOffline, markSynced, enterOfflineFallback } = useOfflineMode()
+  const wasOfflineRef = useRef(isOffline)
   // Keep-alive tabs retain list state. A new account/family episode must read it again.
   const [lists, updateLists] = useState<ReminderListWithPreview[]>([])
   const [fetchError, setFetchError] = useState(false)
   const [listsLoaded, setListsLoaded] = useState(false)
   const [groups, setGroups] = useState<ReminderGroup[]>([])
-  const [familyMembers, setFamilyMembers] = useState<FamilyMember[]>([])
+  const groupsRef = useRef(groups)
+  const listsRef = useRef(lists)
+  const listsLoadedRef = useRef(listsLoaded)
+  useEffect(() => {
+    groupsRef.current = groups
+  }, [groups])
+  useEffect(() => {
+    listsRef.current = lists
+    listsLoadedRef.current = listsLoaded
+  }, [lists, listsLoaded])
+  const logFamilyMembersError = useCallback((error: unknown) => {
+    console.error('[ReminderTab] getFamilyMembers failed:', error)
+  }, [])
+  const {
+    members: familyMembers,
+    loadFamilyMembers,
+  } = useFamilyMembers(familyId, {
+    fetcher: getFamilyMembers,
+    onError: logFamilyMembersError,
+  })
   const [mutationError, setMutationError] = useState<string | null>(null)
   const [showModal, setShowModal] = useState(false)
   const [showGroupList, setShowGroupList] = useState(false)
@@ -138,6 +166,11 @@ function ScopedReminderTab({ user, familyId, isActive = true }: Props) {
         }
         setFetchError(false)
         setListsLoaded(true)
+        if (user?.id) {
+          const now = Date.now()
+          markSynced(now)
+          void writeOfflineReminderLists(user.id, familyId, { lists: nextLists, groups: groupsRef.current }, now)
+        }
       })
       .catch((e) => {
         if (!requests.active || requestId < requests.firstValid) return
@@ -152,13 +185,32 @@ function ScopedReminderTab({ user, familyId, isActive = true }: Props) {
           appliedPreviewsRef.current.clear()
           setListsLoaded(false)
           setFetchError(true)
+          void clearOfflineCache().catch(() => {})
           return
         }
         if (requestId < requests.renameReadFloor || requestId <= requests.deniedThrough || requestId !== requests.latest) return
+        if (user?.id) {
+          void readOfflineReminderLists(user.id, familyId).then((snapshot) => {
+            if (!requests.active || requestId < requests.firstValid || requestId !== requests.latest) return
+            if (snapshot) {
+              requests.applied = requestId
+              requests.required = 0
+              updateLists(snapshot.lists)
+              setGroups(snapshot.groups)
+              setFetchError(false)
+              setListsLoaded(true)
+              enterOfflineFallback(snapshot.savedAt)
+              return
+            }
+            console.error('[ReminderTab] getReminderListsWithPreviews failed:', e)
+            if (requests.required !== 0 || requests.applied < requests.firstValid) setFetchError(true)
+          })
+          return
+        }
         console.error('[ReminderTab] getReminderListsWithPreviews failed:', e)
         if (requests.required !== 0 || requests.applied < requests.firstValid) setFetchError(true)
       })
-  }, [familyId, nextPreviewReadOrder, renameDrafts])
+  }, [enterOfflineFallback, familyId, markSynced, nextPreviewReadOrder, renameDrafts, user])
 
   const refresh = useCallback((requireFresh = false) => {
     const requests = listRequestsRef.current
@@ -182,32 +234,36 @@ function ScopedReminderTab({ user, familyId, isActive = true }: Props) {
     }
   }, [renameDrafts])
   const groupRequestRef = useRef(0)
-  const refreshGroups = useCallback(() => {
+  const refreshGroups = useCallback((forceMembers = false) => {
     if (!familyId) return Promise.resolve()
     const request = ++groupRequestRef.current
-    return Promise.allSettled([getReminderGroups(familyId), getFamilyMembers(familyId)])
-      .then(([groupsResult, membersResult]) => {
+    return Promise.allSettled([
+      getReminderGroups(familyId),
+      loadFamilyMembers({ force: forceMembers, silent: true }),
+    ])
+      .then(([groupsResult]) => {
         if (request !== groupRequestRef.current) return
         if (groupsResult.status === 'fulfilled') {
           setGroups(groupsResult.value)
+          if (user?.id && listsLoadedRef.current) {
+            void writeOfflineReminderLists(user.id, familyId, {
+              lists: listsRef.current,
+              groups: groupsResult.value,
+            })
+          }
         } else {
-          setGroups([])
+          if (isReminderReadAccessError(groupsResult.reason)) {
+            setGroups([])
+          }
           console.error('[ReminderTab] getReminderGroups failed:', groupsResult.reason)
         }
-
-        if (membersResult.status === 'fulfilled') {
-          setFamilyMembers(membersResult.value)
-        } else {
-          setFamilyMembers([])
-          console.error('[ReminderTab] getFamilyMembers failed:', membersResult.reason)
-        }
       })
-  }, [familyId])
+  }, [familyId, loadFamilyMembers, user])
 
   const refreshReminderData = useCallback(() => {
     setListRefreshVersion((version) => version + 1)
     refresh(showGroupList || activeGroupId !== 'all')
-    void refreshGroups()
+    void refreshGroups(true)
   }, [activeGroupId, refresh, refreshGroups, showGroupList])
 
   const broadcast = useRealtimeSync(
@@ -240,7 +296,7 @@ function ScopedReminderTab({ user, familyId, isActive = true }: Props) {
     type: ListType,
     reminderGroupId: string | null
   ): Promise<boolean> => {
-    if (!familyId || !user) return false
+    if (!familyId || !user || isOffline) return false
 
     setMutationError(null)
     const optimisticList: ReminderListWithPreview = {
@@ -271,7 +327,7 @@ function ScopedReminderTab({ user, familyId, isActive = true }: Props) {
   }
 
   const handleDelete = async (listId: string) => {
-    if (!familyId) return
+    if (!familyId || isOffline) return
     const currentStatus = deletionStatusRef.current
     setMutationError(null)
     const previousLists = lists
@@ -296,7 +352,7 @@ function ScopedReminderTab({ user, familyId, isActive = true }: Props) {
 
   const handleRename = async (listId: string, name: string): Promise<boolean> => {
     const requests = listRequestsRef.current
-    if (!familyId || !scopeActiveRef.current || requests.required !== 0) return false
+    if (!familyId || !scopeActiveRef.current || requests.required !== 0 || isOffline) return false
     const accessGeneration = requests.accessGeneration
     setMutationError(null)
 
@@ -355,7 +411,7 @@ function ScopedReminderTab({ user, familyId, isActive = true }: Props) {
   }, [familyId, user?.id])
 
   const handleGroupDelete = async (reminderGroupId: string): Promise<DeleteReminderGroupResult> => {
-    if (!familyId || !user || !scopeActiveRef.current) return 'unavailable'
+    if (!familyId || !user || !scopeActiveRef.current || isOffline) return 'unavailable'
     setMutationError(null)
     const result = await deleteReminderGroup(familyId, reminderGroupId)
     if (result === 'deleted' && scopeActiveRef.current) {
@@ -366,6 +422,7 @@ function ScopedReminderTab({ user, familyId, isActive = true }: Props) {
   }
 
   const handleDragEnd = async (event: DragEndEvent) => {
+    if (isOffline) return
     const { active, over } = event
     if (!over || active.id === over.id) return
 
@@ -457,11 +514,27 @@ function ScopedReminderTab({ user, familyId, isActive = true }: Props) {
     }
   }, [activeListId])
 
+  useEffect(() => {
+    const wasOffline = wasOfflineRef.current
+    wasOfflineRef.current = isOffline
+    if (!wasOffline || isOffline || !familyId) return
+    let cancelled = false
+    queueMicrotask(() => {
+      if (cancelled) return
+      refresh(true)
+      void refreshGroups(true)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [familyId, isOffline, refresh, refreshGroups])
+
   return (
     <div data-testid="reminder-tab-container" className="min-h-full px-4 pt-2 pb-24">
       <div inert={showGroupList}>
         <ReminderListView
           loading={loading}
+          isOffline={isOffline}
           lists={listsLoaded ? lists : []}
           visibleLists={visibleLists}
           fetchError={fetchError}
@@ -472,14 +545,15 @@ function ScopedReminderTab({ user, familyId, isActive = true }: Props) {
           groupCount={groups.length}
           activeGroupId={activeGroupId}
           sensors={sensors}
-          onGroupManageClick={() => setShowGroupList(true)}
+          onOpenSearch={onOpenSearch}
+          onGroupManageClick={() => { if (!isOffline) setShowGroupList(true) }}
           onGroupFilterChange={(groupId) => {
             setActiveGroupId(groupId)
             // Refresh non-default filters; selecting another filter cannot bypass a failed read.
-            if (groupId !== 'all' || listRequestsRef.current.required !== 0) refresh(true)
+            if (!isOffline && (groupId !== 'all' || listRequestsRef.current.required !== 0)) refresh(true)
           }}
           onRetry={() => refresh(true)}
-          onCreateClick={() => setShowModal(true)}
+          onCreateClick={() => { if (!isOffline) setShowModal(true) }}
           onDelete={handleDelete}
           onRename={handleRename}
           onDragEnd={handleDragEnd}
@@ -519,6 +593,7 @@ function ScopedReminderTab({ user, familyId, isActive = true }: Props) {
         <ReminderDetailView
           key={activeListId}
           listId={activeListId}
+          familyId={familyId}
           isActive={isActive}
           user={user}
           groups={groups}
@@ -538,6 +613,7 @@ function ScopedReminderTab({ user, familyId, isActive = true }: Props) {
 
 interface ReminderListViewProps {
   loading: boolean
+  isOffline?: boolean
   lists: ReminderListWithPreview[]
   visibleLists: ReminderListWithPreview[]
   fetchError: boolean
@@ -548,6 +624,7 @@ interface ReminderListViewProps {
   groupCount: number
   activeGroupId: ReminderGroupFilter
   sensors: ReturnType<typeof useSensors>
+  onOpenSearch?: () => void
   onGroupManageClick: () => void
   onRetry: () => void
   onGroupFilterChange: (groupId: ReminderGroupFilter) => void
@@ -560,6 +637,7 @@ interface ReminderListViewProps {
 
 function ReminderListView({
   loading,
+  isOffline = false,
   lists,
   visibleLists,
   fetchError,
@@ -570,6 +648,7 @@ function ReminderListView({
   groupCount,
   activeGroupId,
   sensors,
+  onOpenSearch,
   onGroupManageClick,
   onRetry,
   onGroupFilterChange,
@@ -592,9 +671,21 @@ function ReminderListView({
           )}
         </div>
         <div className="flex items-center gap-2">
+          {onOpenSearch && (
+            <button
+              type="button"
+              onClick={onOpenSearch}
+              disabled={isOffline}
+              className="w-11 h-11 flex items-center justify-center rounded-full text-stone-600 transition-colors hover:bg-stone-100 hover:text-stone-800 disabled:opacity-40 dark:text-stone-400 dark:hover:bg-stone-900 dark:hover:text-stone-200 koko-home-header-clearance"
+              aria-label="검색"
+            >
+              <Search size={19} aria-hidden="true" />
+            </button>
+          )}
           <button
             onClick={onGroupManageClick}
-            className="w-11 h-11 flex items-center justify-center rounded-full text-stone-600 transition-colors hover:bg-stone-100 hover:text-stone-800 dark:text-stone-400 dark:hover:bg-stone-900 dark:hover:text-stone-200 koko-home-header-clearance"
+            disabled={isOffline}
+            className="w-11 h-11 flex items-center justify-center rounded-full text-stone-600 transition-colors hover:bg-stone-100 hover:text-stone-800 disabled:opacity-40 dark:text-stone-400 dark:hover:bg-stone-900 dark:hover:text-stone-200 koko-home-header-clearance"
             aria-label="리마인더 그룹 관리"
           >
             <ListFilter size={19} />
@@ -604,8 +695,8 @@ function ReminderListView({
           </button>
           <button
             onClick={onCreateClick}
-            disabled={loading}
-            className="w-11 h-11 flex items-center justify-center rounded-full bg-accent-700 text-white transition-colors dark:bg-accent-300 dark:text-stone-950 koko-home-header-clearance"
+            disabled={loading || isOffline}
+            className="w-11 h-11 flex items-center justify-center rounded-full bg-accent-700 text-white transition-colors disabled:opacity-40 dark:bg-accent-300 dark:text-stone-950 koko-home-header-clearance"
             aria-label="새 리마인더 추가"
           >
             <Plus size={20} />

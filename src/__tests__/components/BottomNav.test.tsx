@@ -1,60 +1,35 @@
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { BottomNav } from '@/components/BottomNav'
-
-jest.mock('next/navigation', () => ({
-  usePathname: jest.fn(),
-}))
-
-import { usePathname } from 'next/navigation'
-const mockUsePathname = usePathname as jest.Mock
 
 describe('BottomNav', () => {
   it('캘린더 높이를 줄이는 별도 하단 패딩을 예약하지 않는다', () => {
-    mockUsePathname.mockReturnValue('/')
-    const { container } = render(<BottomNav />)
+    const { container } = render(<BottomNav activeTab="calendar" onTabChange={jest.fn()} />)
 
     expect((container.querySelector('nav') as HTMLElement).style.paddingBottom).toBe('')
   })
 
-  it('리마인더와 설정 탭이 렌더링된다', () => {
-    mockUsePathname.mockReturnValue('/')
-    render(<BottomNav />)
-    expect(screen.getByText('리마인더')).toBeInTheDocument()
-    expect(screen.getByText('설정')).toBeInTheDocument()
+  it('캘린더, 리마인더, 설정 탭 버튼이 렌더링된다', () => {
+    render(<BottomNav activeTab="calendar" onTabChange={jest.fn()} />)
+    expect(screen.getByRole('button', { name: '캘린더' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '리마인더' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '설정' })).toBeInTheDocument()
   })
 
-  it('/reminders 경로에서 리마인더 탭이 활성화된다', () => {
-    mockUsePathname.mockReturnValue('/reminders')
-    render(<BottomNav />)
-    const reminderLink = screen.getByText('리마인더').closest('a')
-    expect(reminderLink).toHaveAttribute('aria-current', 'page')
+  it('activeTab에 해당하는 탭에만 aria-current="page"가 설정된다', () => {
+    render(<BottomNav activeTab="reminders" onTabChange={jest.fn()} />)
+    expect(screen.getByRole('button', { name: '리마인더' })).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByRole('button', { name: '캘린더' })).not.toHaveAttribute('aria-current')
+    expect(screen.getByRole('button', { name: '설정' })).not.toHaveAttribute('aria-current')
   })
 
-  it('/reminders/list-1 경로에서도 리마인더 탭이 활성화된다', () => {
-    mockUsePathname.mockReturnValue('/reminders/list-1')
-    render(<BottomNav />)
-    const reminderLink = screen.getByText('리마인더').closest('a')
-    expect(reminderLink).toHaveAttribute('aria-current', 'page')
-  })
+  it('탭 버튼을 누르면 해당 탭 id로 onTabChange를 호출한다', () => {
+    const onTabChange = jest.fn()
+    render(<BottomNav activeTab="calendar" onTabChange={onTabChange} />)
 
-  it('/settings 경로에서 설정 탭이 활성화된다', () => {
-    mockUsePathname.mockReturnValue('/settings')
-    render(<BottomNav />)
-    const settingsLink = screen.getByText('설정').closest('a')
-    expect(settingsLink).toHaveAttribute('aria-current', 'page')
-  })
+    fireEvent.click(screen.getByRole('button', { name: '리마인더' }))
+    expect(onTabChange).toHaveBeenCalledWith('reminders')
 
-  it('활성화되지 않은 탭은 기본 색상이다', () => {
-    mockUsePathname.mockReturnValue('/reminders')
-    render(<BottomNav />)
-    const settingsLink = screen.getByText('설정').closest('a')
-    expect(settingsLink).not.toHaveAttribute('aria-current', 'page')
-  })
-
-  it('링크의 href가 올바르다', () => {
-    mockUsePathname.mockReturnValue('/')
-    render(<BottomNav />)
-    expect(screen.getByText('리마인더').closest('a')).toHaveAttribute('href', '/reminders')
-    expect(screen.getByText('설정').closest('a')).toHaveAttribute('href', '/settings')
+    fireEvent.click(screen.getByRole('button', { name: '설정' }))
+    expect(onTabChange).toHaveBeenCalledWith('settings')
   })
 })
