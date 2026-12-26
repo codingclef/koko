@@ -76,6 +76,7 @@ describe('LoginPage', () => {
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('우리 가족의 하루를한곳에 담아두세요')
     expect(screen.getByRole('button', { name: 'Google로 로그인' })).toBeInTheDocument()
     expect(screen.getByText('초대받은 가족만 사용할 수 있는 비공개 공간이에요.')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Koko 소개 보기' })).toHaveAttribute('href', '/about')
     expect(screen.getByRole('link', { name: '개인정보처리방침' })).toHaveAttribute('href', '/privacy')
     expect(screen.getByRole('link', { name: '이용약관' })).toHaveAttribute('href', '/terms')
   })

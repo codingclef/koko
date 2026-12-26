@@ -135,7 +135,15 @@ function LoginInner() {
       <div className="flex-[1.3]" aria-hidden="true" />
 
       <footer className="relative z-10 mx-auto w-full max-w-[340px] pt-4 text-center">
-        <nav aria-label="법적 안내" className="flex items-center justify-center gap-2 text-[11.5px] text-stone-500 dark:text-stone-400">
+        <nav aria-label="서비스 및 법적 안내" className="flex flex-wrap items-center justify-center gap-2 text-[11.5px] text-stone-500 dark:text-stone-400">
+          <Link
+            href="/about"
+            prefetch={false}
+            className="font-semibold text-orange-600 underline decoration-orange-500/50 underline-offset-4 transition-colors hover:text-orange-700 dark:text-orange-400 dark:hover:text-orange-300"
+          >
+            Koko 소개 보기
+          </Link>
+          <span aria-hidden="true" className="text-stone-400 dark:text-stone-500">·</span>
           <Link
             href="/privacy"
             className="underline decoration-stone-400/50 underline-offset-4 transition-colors hover:text-stone-700 dark:hover:text-stone-100"

@@ -60,6 +60,8 @@ Koko는 가족 단위로 일정을 공유하고 리마인더와 설정을 함께
   - 앱 초대 링크 진입점. 로그인 후 callback 판정으로 이어짐
 - `src/app/reminders/[id]/page.tsx`
   - 리마인더 상세 링크를 `?tab=reminders&list=...` 형태로 브리지
+- `src/app/about/page.tsx`
+  - 포트폴리오·외부 방문자용 공개 소개 페이지(한·일 전환, 캘린더·리마인더·테마 인터랙티브 미리보기)
 - `src/app/privacy/page.tsx`
 - `src/app/terms/page.tsx`
 

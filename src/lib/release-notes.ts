@@ -9,6 +9,13 @@ export interface ReleaseNote {
  */
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
   {
+    version: '0.17.0',
+    items: [
+      '로그인 없이도 Koko의 캘린더·리마인더·테마·설계를 직접 체험할 수 있는 공개 소개 페이지(/about)를 추가하고, 한국어·일본어 전환을 지원해요.',
+      '로그인 화면 하단에서 Koko 소개 페이지로 바로 이동할 수 있어요.',
+    ],
+  },
+  {
     version: '0.16.2',
     items: [
       '첫 로그인 화면의 로고 주변 테두리를 없애고, 초대 전용 안내 문구를 로그인 버튼 바로 아래로 옮겨 더 잘 보이도록 다듬었어요.',
