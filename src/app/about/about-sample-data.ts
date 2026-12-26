@@ -50,13 +50,12 @@ export const INITIAL_CALENDAR_EVENTS: readonly SampleCalendarEvent[] = [
     title: { ko: '가족 나들이', ja: '家族でお出かけ' },
   },
   {
-    id: 'recycle-base',
-    day: 6,
-    scope: 'family',
+    id: 'piano',
+    day: 7,
+    scope: 'personal',
     tone: 'teal',
-    time: '08:00',
-    recurring: 'weeklyWed',
-    title: { ko: '분리수거', ja: '資源ごみ' },
+    time: '16:00',
+    title: { ko: '피아노 레슨', ja: 'ピアノ教室' },
   },
   {
     id: 'clinic',
@@ -99,9 +98,9 @@ export const QUICK_ADD_RECYCLE_EVENT: SampleCalendarEvent = {
   day: 6,
   scope: 'family',
   tone: 'teal',
-  time: '08:30',
+  time: '08:00',
   recurring: 'weeklyWed',
-  title: { ko: '매주 수요일 분리수거', ja: '資源ごみの日' },
+  title: { ko: '분리수거', ja: '資源ごみ' },
 }
 
 export type SampleReminderGroup = 'all' | 'life' | 'grocery'

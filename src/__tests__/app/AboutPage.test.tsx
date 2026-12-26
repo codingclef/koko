@@ -39,9 +39,14 @@ describe('AboutPage', () => {
     fireEvent.click(screen.getByRole('button', { name: '내 일정' }))
     expect(screen.getByText('선택한 날짜에 등록된 예시 일정이 없어요.')).toBeInTheDocument()
 
-    // 빠른 추가 후 초기화
+    // 빠른 추가 시 캘린더 셀 칩과 하단 목록에 모두 즉시 표시
+    fireEvent.click(screen.getByRole('button', { name: '+ 저녁 외식 추가' }))
+    expect(screen.getByText('5월 9일 (토) 일정 · 3건')).toBeInTheDocument()
+    expect(screen.getAllByText('저녁 외식')).toHaveLength(2)
+
     fireEvent.click(screen.getByRole('button', { name: '+ 매주 수요일 분리수거' }))
-    expect(screen.getByText('5월 6일 (수) 일정 · 2건')).toBeInTheDocument()
+    expect(screen.getByText('5월 6일 (수) 일정 · 1건')).toBeInTheDocument()
+    expect(screen.getAllByText('분리수거')).toHaveLength(2)
 
     fireEvent.click(screen.getByRole('button', { name: '초기화' }))
     expect(screen.getByText('5월 9일 (토) 일정 · 2건')).toBeInTheDocument()

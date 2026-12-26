@@ -297,7 +297,7 @@ export function AboutDemo({
                     ) : null}
                   </div>
                   <div className="flex flex-col gap-0.5">
-                    {dayEvents.slice(0, 2).map((event) => (
+                    {dayEvents.slice(0, 3).map((event) => (
                       <span
                         key={event.id}
                         className={`truncate rounded px-1 py-0.5 text-[10px] font-bold leading-tight ${TONE_CHIP_CLASS[event.tone]}`}
